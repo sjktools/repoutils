@@ -185,8 +185,9 @@ jobs:
   With `--lock-file`, the command copies that file to `uv.lock`, and does not run `uv`.
   The command makes all other changes itself.
 - The `uv-bump-push` action checks out the default branch with the token, and fails if that branch is no longer at the commit of the run.
-  Pass `branch` to open the pull request into another branch.
+  It opens the pull request into the default branch.
   Make the action the only step of the job.
+- A project without `uv.lock` works too: the `bump` job then passes no `uv.lock`, and the `push` job passes no `--lock-file`.
 - Both actions run `repoutils` from their own commit with the `python3` of the runner, so the project needs no `repoutils` installed.
 - The actions do not check the branch of the run, so the `if` of the `bump` job must.
 - Store the token in an environment that only the default branch can deploy to.

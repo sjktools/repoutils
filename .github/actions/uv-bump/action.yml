@@ -2,7 +2,8 @@ name: Bump uv
 description: >-
   Bumps the project's uv to the version Dependabot's newest uv run used, with
   `repoutils dependabot-uv bump`, which re-locks uv.lock with that uv, and
-  uploads uv.lock as the artifact uv-lock for the uv-bump-push action. Outputs
+  uploads uv.lock, if the project has one, as the artifact uv-lock for the
+  uv-bump-push action. Outputs
   bumped, true or false, and version, the uv version it bumped to.
 
 # The bump job of a Bump uv workflow (see the README). Re-locking runs the new
@@ -46,10 +47,14 @@ runs:
         if git diff --quiet; then
           echo "bumped=false" >> "$GITHUB_OUTPUT"
         else
-          mkdir "$RUNNER_TEMP/uv-bump"
-          cp uv.lock "$RUNNER_TEMP/uv-bump/uv.lock"
           version=$(python3 -c \
             'from pathlib import Path; from repoutils.commands.check_pins import uv_minimum; print(uv_minimum(Path()))')
+          # The version too, so the artifact isn't empty for a project with no uv.lock.
+          mkdir "$RUNNER_TEMP/uv-bump"
+          echo "$version" > "$RUNNER_TEMP/uv-bump/version"
+          if [ -f uv.lock ]; then
+            cp uv.lock "$RUNNER_TEMP/uv-bump/uv.lock"
+          fi
           {
             echo "bumped=true"
             echo "version=$version"
@@ -61,6 +66,6 @@ runs:
       uses: actions/upload-artifact@v7.0.2
       with:
         name: uv-lock
-        path: ${{ runner.temp }}/uv-bump/uv.lock
+        path: ${{ runner.temp }}/uv-bump/
         retention-days: 1
         if-no-files-found: error

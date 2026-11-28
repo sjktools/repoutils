@@ -1,7 +1,8 @@
 name: Open a uv bump pull request
 description: >-
   Makes the uv-bump action's changes again on the default branch, takes
-  uv.lock from that action's artifact as data, and opens the pull request,
+  uv.lock, if the project has one, from that action's artifact as data, and
+  opens the pull request,
   with `repoutils dependabot-uv bump --pr --version <version> --lock-file
   <file>`.
 
@@ -20,10 +21,6 @@ inputs:
       and opens the pull request. The pull request changes the setup-uv pins
       in .github/workflows, so it also needs Workflows write.
     required: true
-  branch:
-    description: The branch to open the pull request into (default, the repository's default branch).
-    required: false
-    default: ${{ github.event.repository.default_branch }}
 
 runs:
   using: composite
@@ -45,19 +42,20 @@ runs:
         name: uv-lock
         path: ${{ runner.temp }}/uv-bump
 
-    # The stored token is what `bump --pr` pushes with.
-    - name: Check out the branch
+    # The default branch, which the pull request goes into. The stored token
+    # is what `bump --pr` pushes with.
+    - name: Check out the default branch
       uses: actions/checkout@v7.0.1
       with:
-        ref: ${{ inputs.branch }}
+        ref: ${{ github.event.repository.default_branch }}
         token: ${{ inputs.token }}
         persist-credentials: true
 
     # The uv-bump action re-locked the run's commit.
-    - name: Check the branch hasn't moved on
+    - name: Check the default branch hasn't moved on
       shell: bash
       env:
-        BRANCH: ${{ inputs.branch }}
+        BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
           echo "::error::$BRANCH isn't at the run's commit, $GITHUB_SHA, so run the workflow again on $BRANCH."
@@ -76,5 +74,12 @@ runs:
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        python3 -m repoutils dependabot-uv bump --pr \
-          --version "$VERSION" --lock-file "$RUNNER_TEMP/uv-bump/uv.lock"
+        lock=()
+        if [ -f "$RUNNER_TEMP/uv-bump/uv.lock" ]; then
+          lock=(--lock-file "$RUNNER_TEMP/uv-bump/uv.lock")
+        elif [ -f uv.lock ]; then
+          # Re-locking here would run the new uv alongside the token.
+          echo "::error::The bump job's artifact has no uv.lock, but the project has one, so this job won't re-lock it."
+          exit 1
+        fi
+        python3 -m repoutils dependabot-uv bump --pr --version "$VERSION" "${lock[@]}"

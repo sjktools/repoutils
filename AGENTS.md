@@ -219,7 +219,7 @@ That action then opens the PR with the `UV_BUMP_TOKEN` secret.
 That secret lives in the `uv-bump` environment, which only `main` can deploy to.
 It needs Contents and Pull requests write, and Workflows write, as the PR changes the `setup-uv` pins.
 Downstreams use both actions too.
-So the `bump` job's `if` checks the default branch, and the actions don't.
+The actions don't check the branch, so each workflow's `bump` job checks the default branch in its `if`.
 
 `bump-downstream.yml` runs when Publish succeeds on a `v*` tag.
 It opens a PR in each repository that the `DOWNSTREAM_REPOS` variable names, with `repoutils downstream bump --pr`.

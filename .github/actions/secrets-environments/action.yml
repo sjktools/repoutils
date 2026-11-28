@@ -1,0 +1,34 @@
+name: List the environments with secrets
+description: >-
+  Lists the environments that pyproject.toml lists secrets for, with
+  `repoutils secrets environments --with-repository`, as a JSON array that
+  starts with "" for the repository's own secrets, for the matrix of the jobs
+  that run the inspect-secrets or export-secrets action.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. It checks out only the caller's pyproject.toml into the
+# workspace, so make it the job's only step. The job needs contents read.
+outputs:
+  environments:
+    description: The JSON array, for fromJSON in a matrix.
+    value: ${{ steps.list.outputs.environments }}
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout pyproject.toml
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: /pyproject.toml
+        sparse-checkout-cone-mode: false
+
+    - name: List the environments
+      id: list
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        environments=$(python3 -m repoutils secrets environments --with-repository)
+        echo "environments=$environments" >> "$GITHUB_OUTPUT"

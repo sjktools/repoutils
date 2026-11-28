@@ -1339,7 +1339,7 @@ The command ignores `GITHUB_TOKEN` (which GitHub provides automatically) and ign
 `repoutils secrets environments` also requires no GitHub token.
 It prints the environments in `[tool.repoutils.secrets]` as a JSON array, such as `["release", "autofix"]`, for a workflow matrix that runs `inspect` once for each environment.
 With `--with-repository`, the array starts with `""`, which stands for a job that deploys to no environment and inspects the repository secrets.
-The `inspect-secrets.yml` workflow of this repository passes that array to its matrix with `fromJSON`, so the jobs always match `pyproject.toml`.
+The `inspect-secrets.yml` and `export-secrets.yml` workflows of this repository pass that array to their matrices with `fromJSON`, so the jobs always match `pyproject.toml`.
 
 `repoutils secrets inspect` runs inside a GitHub Actions workflow and reports metadata about each secret without printing secret values.
 Use `inspect` to identify which token or key a secret contains and to detect tokens that will expire soon.
@@ -1439,6 +1439,36 @@ As in a real export, the plaintext reaches `age` only on its standard input.
 The command writes the encrypted file only to the runner, so add a workflow step after `export` to upload that file as a workflow artifact.
 Any signed-in GitHub user can download artifacts from a public repository, so set a short `retention-days` and delete the artifact after download.
 Deleting old artifacts prevents a future compromise of the private key from decrypting earlier backups left on GitHub.
+
+The `export-secrets` composite action of this repository runs `export` as the only step of a job, with the `python3` of the runner, and installs nothing but a pinned `age`.
+It checks out `pyproject.toml`, so the job needs the Contents `read` permission.
+It exports the secrets with `--armor` to the file `secrets-<job>.toml.age` (`secrets-<job>-<environment>.toml.age` with an environment), and uploads that file as the artifact `secrets-<job>` (`secrets-<job>-<environment>`), kept for one day.
+When that name is over 200 bytes, the action cuts the file name to 180 bytes and adds 12 hexadecimal digits of the SHA-256 hash of the name, so the file name stays within the limit of the file system.
+It names the artifact of the step summary `step-summaries-<job>` in the same way, and percent-encodes the environment in both names, as the `inspect-secrets` action does.
+The step summary links to the artifact, and gives the command that deletes it.
+Pass it these inputs:
+
+- `secrets-json: ${{ toJSON(secrets) }}`, as a composite action cannot read the secrets.
+- `export-key`, the GitHub key to encrypt to, as `USER/SHA256:...`, such as `${{ vars.SECRETS_EXPORT_KEY }}`.
+  The action fails if it is empty.
+- `environment` and `secret-names`, where the job has them.
+
+The `secrets-environments` composite action gives the array that `secrets environments --with-repository` prints, as its output `environments`, for the matrix of the jobs that run `export-secrets` or `inspect-secrets`.
+It checks out `pyproject.toml` in the same way.
+
+The `export-secrets-test` composite action runs `export --self-test` in the same way, for a CI job on every pull request.
+Pass it the same key as `export-key`, and `require-key: false` in a run that may not get the variables of the repository, such as a run for a fork or for Dependabot.
+With `require-key: false`, the action warns if `export-key` is empty and tests only the throwaway key.
+Otherwise it fails if `export-key` is empty.
+
+To export the secrets of another repository:
+
+1. Copy `export-secrets.yml`, under the same name, or pass `export-remote` the name that you give it with `--workflow`.
+   If the default branch of the repository is not `main`, change `refs/heads/main` in the `if` of the `plan` job to that branch.
+   The actions do not check the branch, so the workflow must.
+2. Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`.
+3. Set the `SECRETS_EXPORT_KEY` variable, list it in `[tool.repoutils.variables]`, and list the secrets in `[tool.repoutils.secrets]`.
+4. Run `repoutils secrets export-remote --repo OWNER/NAME`, which starts the workflow on the default branch of that repository.
 
 `repoutils secrets export-remote` runs `export` from your own machine, and prints the decrypted secrets.
 It starts the workflow that runs `export` (`--workflow FILE`, default `export-secrets.yml`) and waits for the run, in the same way as `inspect-remote`, with the same `--ref`, `--run-id`, `--timeout` and `--interval` options.

@@ -257,12 +257,14 @@ On a PR that changes either workflow, its self-test posts its report with the `p
 Update it when a workflow starts or stops using one, as `just secrets-workflows-check` fails if the two differ.
 A workflow that uses an Actions variable (`vars.NAME`) needs it listed in `[tool.repoutils.variables]` in the same way, which `just variables-workflows-check` checks.
 `inspect-secrets.yml`, run by hand from `main`, reports what each of them is with `repoutils secrets inspect`.
-Its `plan` job lists the environments that `[tool.repoutils.secrets]` gives secrets to, with `repoutils secrets environments`.
+Its `plan` job lists the environments that `[tool.repoutils.secrets]` gives secrets to, with the `secrets-environments` action, which runs `repoutils secrets environments`.
 Its matrix then has a job for the repository and one for each of those environments.
 Each of them runs the `inspect-secrets` action, which also uploads the job's step summary.
 `export-secrets.yml` is run the same way, and backs up their values with `repoutils secrets export`, encrypted to the GitHub key that the `SECRETS_EXPORT_KEY` variable names.
-`ci.yml`'s `secrets-export` job checks on every PR that this still works, with `just secrets-export-test`, which runs `secrets export --self-test` to round-trip made-up secrets.
-Both install age with the `.github/actions/install-age` action, which pins its release by version and SHA-256, so update both together.
+Each of its matrix jobs runs the `export-secrets` action, which uploads the encrypted file and the step summary.
+`ci.yml`'s `secrets-export` job checks on every PR that this still works, with the `export-secrets-test` action, which runs `secrets export --self-test` to round-trip made-up secrets.
+Both actions install age with `.github/actions/export-secrets/install-age.sh`, which pins its release by version and SHA-256.
+Downstreams use both actions too, so the `main` check stays in each workflow's `if`, and out of the actions.
 
 GitHub's API doesn't serve step summaries, so every job that writes one also uploads it as an artifact.
 A step that writes to `$GITHUB_STEP_SUMMARY`, itself or through a command such as `secrets inspect`, starts with a `trap` that copies that file to `$RUNNER_TEMP/step-summaries/<name>.md` when the step exits.

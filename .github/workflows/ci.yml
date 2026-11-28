@@ -495,41 +495,15 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
-      # The same pinned age the Export Secrets workflow installs.
-      - name: Install age
-        uses: $/.github/actions/install-age
-
-      # A fork's or Dependabot's run may not get the repository's variables, so
-      # only main's runs and this repository's own PRs need the key.
+      # Runs this commit's repoutils with the same pinned age the Export
+      # Secrets workflow installs. A fork's or Dependabot's run may not get the
+      # repository's variables, so only main's runs and this repository's own
+      # PRs need the key.
       - name: Round-trip made-up secrets through secrets export
-        env:
-          SECRETS_EXPORT_KEY: ${{ vars.SECRETS_EXPORT_KEY }}
-          NEEDS_KEY: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        run: |
-          if [ -z "$SECRETS_EXPORT_KEY" ]; then
-            if [ "$NEEDS_KEY" = true ]; then
-              echo "::error::Set the SECRETS_EXPORT_KEY variable to USER/SHA256:FINGERPRINT, the GitHub key the Export Secrets workflow encrypts to."
-              exit 1
-            fi
-            echo "::warning::SECRETS_EXPORT_KEY isn't set in this run, so only the throwaway key is tested."
-          fi
-          just secrets-export-test "$SECRETS_EXPORT_KEY"
+        uses: $/.github/actions/export-secrets-test
+        with:
+          export-key: ${{ vars.SECRETS_EXPORT_KEY }}
+          require-key: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
 
   # Runs on a Dependabot branch, whose bumped dependency we don't trust:
   # checkout doesn't persist credentials, and nothing installs the project or

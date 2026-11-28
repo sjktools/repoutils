@@ -37,10 +37,8 @@ runs:
         sparse-checkout: /pyproject.toml
         sparse-checkout-cone-mode: false
 
-    # The environment keeps the name unique when a matrix runs one job for
-    # each. Percent-encoding keeps it valid, as an artifact's name can't hold
-    # some characters, such as /, that an environment's name can, and keeps
-    # two environments' names apart.
+    # artifact-name.sh adds the environment, percent-encoded, so a matrix that
+    # runs one job for each gives each its own artifact.
     - name: Name the artifact
       id: artifact
       shell: bash
@@ -48,18 +46,7 @@ runs:
         JOB: ${{ github.job }}
         ENVIRONMENT: ${{ inputs.environment }}
       run: |
-        name="step-summaries-$JOB"
-        if [ -n "$ENVIRONMENT" ]; then
-          encoded=""
-          for ((i = 0; i < ${#ENVIRONMENT}; i++)); do
-            c=${ENVIRONMENT:i:1}
-            case "$c" in
-              [%\"/:\<\>\|*?\\]) encoded+=$(printf '%%%02X' "'$c") ;;
-              *) encoded+=$c ;;
-            esac
-          done
-          name+="-$encoded"
-        fi
+        name=$(bash "$GITHUB_ACTION_PATH/artifact-name.sh" step-summaries)
         echo "name=$name" >> "$GITHUB_OUTPUT"
 
     - name: Inspect the secrets

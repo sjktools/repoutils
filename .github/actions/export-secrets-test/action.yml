@@ -1,0 +1,63 @@
+name: Test exporting secrets
+description: >-
+  Checks that `repoutils secrets export` round-trips made-up values of the
+  secrets pyproject.toml lists through age, with `secrets export --self-test`,
+  so a pull request can't break the export unnoticed. It never reads a real
+  secret.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing but age, the same age the export-secrets action installs.
+# It checks out only the caller's pyproject.toml into the workspace, so make it
+# the job's only step. The job needs contents read.
+inputs:
+  export-key:
+    description: >-
+      The key that the export-secrets action encrypts to, as
+      USER/SHA256:FINGERPRINT, such as from a variable, which this checks
+      GitHub still serves. Empty to test only with a throwaway key.
+    required: false
+    default: ""
+  require-key:
+    description: >-
+      `true` to fail if export-key is empty, as in a run that gets the
+      repository's variables, or `false` to warn instead, as in a fork's or
+      Dependabot's run, which may not get them.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout pyproject.toml
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: /pyproject.toml
+        sparse-checkout-cone-mode: false
+
+    - name: Install age
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../export-secrets/install-age.sh"
+
+    - name: Round-trip made-up secrets through secrets export
+      shell: bash
+      env:
+        EXPORT_KEY: ${{ inputs.export-key }}
+        REQUIRE_KEY: ${{ inputs.require-key }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        case "$REQUIRE_KEY" in
+          true | false) ;;
+          *) echo "::error::require-key must be true or false, not '$REQUIRE_KEY'."; exit 1 ;;
+        esac
+        args=()
+        if [ -n "$EXPORT_KEY" ]; then
+          args+=("--github-key=$EXPORT_KEY")
+        elif [ "$REQUIRE_KEY" = true ]; then
+          echo "::error::Pass export-key as USER/SHA256:FINGERPRINT, the GitHub key the export-secrets action encrypts to."
+          exit 1
+        else
+          echo "::warning::No export-key was given, so only the throwaway key is tested."
+        fi
+        python3 -m repoutils secrets export --self-test "${args[@]}"

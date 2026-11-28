@@ -1,0 +1,71 @@
+name: Bump uv
+description: >-
+  Bumps the project's uv to the version Dependabot's newest uv run used, with
+  `repoutils dependabot-uv bump`, which re-locks uv.lock with that uv, and
+  uploads uv.lock, if the project has one, as the artifact uv-lock for the
+  uv-bump-push action. Outputs
+  bumped, true or false, and version, the uv version it bumped to.
+
+# The bump job of a Bump uv workflow (see the README). Re-locking runs the new
+# uv, which can build packages, so the job must hold no token that can write,
+# and this action takes none: it reads Dependabot's run logs with the job's
+# GITHUB_TOKEN, which needs actions read and contents read. It runs repoutils
+# from this action's own commit, with the runner's python3. The caller checks
+# out the commit the run is on (actions/checkout with no ref, and
+# persist-credentials false) and installs its current uv with setup-uv, whose
+# pin the bump moves too, and which runs the new uv with `uv tool run`.
+outputs:
+  bumped:
+    description: true if the bump changed anything, else false.
+    value: ${{ steps.bump.outputs.bumped }}
+  version:
+    description: The uv version it bumped to, if bumped is true.
+    value: ${{ steps.bump.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    # The uv-bump-push action checks the default branch is still at the run's
+    # commit, so this must have re-locked that commit.
+    - name: Check the checkout is at the run's commit
+      shell: bash
+      run: |
+        if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+          echo "::error::The checkout isn't at the run's commit, $GITHUB_SHA: check it out with actions/checkout and no ref."
+          exit 1
+        fi
+
+    - name: Bump uv
+      id: bump
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        python3 -m repoutils dependabot-uv bump
+        if git diff --quiet; then
+          echo "bumped=false" >> "$GITHUB_OUTPUT"
+        else
+          version=$(python3 -c \
+            'from pathlib import Path; from repoutils.commands.check_pins import uv_minimum; print(uv_minimum(Path()))')
+          # The version too, so the artifact isn't empty for a project with no uv.lock.
+          mkdir "$RUNNER_TEMP/uv-bump"
+          echo "$version" > "$RUNNER_TEMP/uv-bump/version"
+          if [ -f uv.lock ]; then
+            cp uv.lock "$RUNNER_TEMP/uv-bump/uv.lock"
+          fi
+          {
+            echo "bumped=true"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload uv.lock
+      if: steps.bump.outputs.bumped == 'true'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: uv-lock
+        path: ${{ runner.temp }}/uv-bump/
+        retention-days: 1
+        if-no-files-found: error

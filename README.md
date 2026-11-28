@@ -117,19 +117,80 @@ The `ci.yml` workflow in this repository shows these jobs.
 ### Bumping uv with Dependabot
 
 `dependabot-uv bump --pr` can run on a schedule, so that the `uv` version of the project follows the `uv` version of Dependabot.
-The `.github/workflows/bump-uv.yml` workflow in this repository shows how.
-Copy it to another project, and change its `setup-uv` version and the way that it runs `repoutils`.
+The `uv-bump` and `uv-bump-push` composite actions of this repository run the two jobs of this workflow:
+
+```yaml
+name: Bump uv
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: bump-uv
+
+permissions: {}
+
+jobs:
+  bump:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      bumped: ${{ steps.bump.outputs.bumped }}
+      version: ${{ steps.bump.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # The minimum in pyproject.toml's [tool.uv] required-version.
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: false
+
+      - id: bump
+        uses: sjktools/repoutils/.github/actions/uv-bump@v<version>
+
+  push:
+    needs: bump
+    if: needs.bump.outputs.bumped == 'true'
+    runs-on: ubuntu-latest
+    environment: uv-bump
+    permissions:
+      contents: read
+    timeout-minutes: 5
+
+    steps:
+      - uses: sjktools/repoutils/.github/actions/uv-bump-push@v<version>
+        with:
+          version: ${{ needs.bump.outputs.version }}
+          token: ${{ secrets.UV_BUMP_TOKEN }}
+```
 
 - Schedule the workflow a few hours after the weekly `uv` update of Dependabot.
   Set `day` and `time` for the `uv` entry in `.github/dependabot.yml`, so that the update runs at a known time.
-- Split the workflow into two jobs, so that no job runs the new `uv` while it holds a token that can push.
-- The first job runs `dependabot-uv bump` with a read-only `GITHUB_TOKEN` that has the Actions `read` and Contents `read` permissions.
-  That command re-locks `uv.lock` with the new `uv`.
-  The job passes `uv.lock` to the second job as an artifact.
-- The second job runs `dependabot-uv bump --pr --version <version> --lock-file <file>`, with the `uv` version that the first job found.
+- The workflow has two jobs, so that no job runs the new `uv` while it holds a token that can push.
+- The `bump` job runs `dependabot-uv bump` with a read-only `GITHUB_TOKEN` that has the Actions `read` and Contents `read` permissions.
+  That command re-locks `uv.lock` with the new `uv`, which it runs with the `uv` of the `setup-uv` step.
+  The `uv-bump` action passes `uv.lock` to the `push` job as the artifact `uv-lock`.
+  Check out the commit of the run, as `actions/checkout` does with no `ref`, because the action fails on any other commit.
+- The `push` job runs `dependabot-uv bump --pr --version <version> --lock-file <file>`, with the `uv` version that the `bump` job found.
   With `--lock-file`, the command copies that file to `uv.lock`, and does not run `uv`.
   The command makes all other changes itself.
-- The second job uses a token that is stored in an environment that only the default branch can deploy to.
+- The `uv-bump-push` action checks out the default branch with the token, and fails if that branch is no longer at the commit of the run.
+  It opens the pull request into the default branch.
+  Make the action the only step of the job.
+- A project without `uv.lock` works too: the `bump` job then passes no `uv.lock`, and the `push` job passes no `--lock-file`.
+- Both actions run `repoutils` from their own commit with the `python3` of the runner, so the project needs no `repoutils` installed.
+- The actions do not check the branch of the run, so the `if` of the `bump` job must.
+- Store the token in an environment that only the default branch can deploy to.
   The pull request changes workflow files, so the token needs the Workflows `write` permission.
   The token also needs the Contents `write` and Pull requests `write` permissions.
 - Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.
@@ -245,7 +306,7 @@ jobs:
 
 - The workflow runs only on the default branch, and only the `repoutils` version in the `uv.lock` of the default branch.
   It runs no other code from the project, and no code from the projects whose releases it pins.
-  One job is therefore enough, unlike the two jobs of `bump-uv.yml`.
+  One job is therefore enough, unlike the two jobs of the Bump uv workflow.
 - `repoutils` uses only the standard library, so `python3` runs it from its wheel without installing anything.
 - Store the token in an environment that only the default branch can deploy to.
   The token needs the Contents `write` and Pull requests `write` permissions.

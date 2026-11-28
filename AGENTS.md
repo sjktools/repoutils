@@ -212,10 +212,14 @@ If the fix run was started by `github-actions[bot]`, or no push run appears with
 `fix-push.yml` runs one at a time for each fix run, so if GitHub's own push run also turns up late, the second run finds the fixes pushed and stops without a comment.
 
 `bump-uv.yml` runs weekly, after Dependabot's uv run, and opens a PR that bumps uv to Dependabot's version with `repoutils dependabot-uv bump --pr`.
-Its `bump` job re-locks with the new uv and no token that can write, and hands `uv.lock` to its `push` job as an artifact.
-The `push` job makes the other changes for the same version with main's repoutils and `--lock-file`, then opens the PR with the `UV_BUMP_TOKEN` secret.
+Its `bump` job runs the `uv-bump` action, which re-locks with the new uv and no token that can write.
+That action hands `uv.lock` to the `push` job as an artifact.
+The `push` job runs the `uv-bump-push` action, which makes the other changes for the same version with `--lock-file` and the action's own repoutils.
+That action then opens the PR with the `UV_BUMP_TOKEN` secret.
 That secret lives in the `uv-bump` environment, which only `main` can deploy to.
 It needs Contents and Pull requests write, and Workflows write, as the PR changes the `setup-uv` pins.
+Downstreams use both actions too.
+The actions don't check the branch, so each workflow's `bump` job checks the default branch in its `if`.
 
 `bump-downstream.yml` runs when Publish succeeds on a `v*` tag.
 It opens a PR in each repository that the `DOWNSTREAM_REPOS` variable names, with `repoutils downstream bump --pr`.

@@ -1,0 +1,85 @@
+name: Open a uv bump pull request
+description: >-
+  Makes the uv-bump action's changes again on the default branch, takes
+  uv.lock, if the project has one, from that action's artifact as data, and
+  opens the pull request,
+  with `repoutils dependabot-uv bump --pr --version <version> --lock-file
+  <file>`.
+
+# The push job of a Bump uv workflow (see the README), in an environment that
+# only the default branch can deploy to, which holds the token. It runs only
+# repoutils, from this action's own commit, with the runner's python3,
+# installing nothing, and runs no uv. It checks out the default branch into
+# the workspace with the token, so make it the job's only step.
+inputs:
+  version:
+    description: The uv version to bump to, the uv-bump action's version output.
+    required: true
+  token:
+    description: >-
+      A token with Contents and Pull requests write, which pushes the branch
+      and opens the pull request. The pull request changes the setup-uv pins
+      in .github/workflows, so it also needs Workflows write.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the token is set
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error::The token input is empty: is the secret set in the job's environment?"
+          exit 1
+        fi
+
+    # If this fails, the bump job found nothing to bump, or failed.
+    - name: Download uv.lock
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: uv-lock
+        path: ${{ runner.temp }}/uv-bump
+
+    # The default branch, which the pull request goes into. The stored token
+    # is what `bump --pr` pushes with.
+    - name: Check out the default branch
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        token: ${{ inputs.token }}
+        persist-credentials: true
+
+    # The uv-bump action re-locked the run's commit.
+    - name: Check the default branch hasn't moved on
+      shell: bash
+      env:
+        BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+          echo "::error::$BRANCH isn't at the run's commit, $GITHUB_SHA, so run the workflow again on $BRANCH."
+          exit 1
+        fi
+
+    # The version the bump job re-locked with, rather than Dependabot's again,
+    # which may have changed since.
+    - name: Open the pull request
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        lock=()
+        if [ -f "$RUNNER_TEMP/uv-bump/uv.lock" ]; then
+          lock=(--lock-file "$RUNNER_TEMP/uv-bump/uv.lock")
+        elif [ -f uv.lock ]; then
+          # Re-locking here would run the new uv alongside the token.
+          echo "::error::The bump job's artifact has no uv.lock, but the project has one, so this job won't re-lock it."
+          exit 1
+        fi
+        python3 -m repoutils dependabot-uv bump --pr --version "$VERSION" "${lock[@]}"

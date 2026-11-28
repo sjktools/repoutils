@@ -1442,7 +1442,7 @@ Deleting old artifacts prevents a future compromise of the private key from decr
 
 The `export-secrets` composite action of this repository runs `export` as the only step of a job, with the `python3` of the runner, and installs nothing but a pinned `age`.
 It checks out `pyproject.toml`, so the job needs the Contents `read` permission.
-It exports the secrets with `--armor` to the file `secrets-<job>.toml.age` (`secrets-<job>-<environment>.toml.age` with an environment), and uploads that file as an artifact of the same name, kept for one day.
+It exports the secrets with `--armor` to the file `secrets-<job>.toml.age` (`secrets-<job>-<environment>.toml.age` with an environment), and uploads that file as the artifact `secrets-<job>` (`secrets-<job>-<environment>`), kept for one day.
 It names the artifact of the step summary `step-summaries-<job>` in the same way, and percent-encodes the environment in both names, as the `inspect-secrets` action does.
 The step summary links to the artifact, and gives the command that deletes it.
 Pass it these inputs:
@@ -1466,7 +1466,7 @@ To export the secrets of another repository:
    If the default branch of the repository is not `main`, change `refs/heads/main` in the `if` of the `plan` job to that branch.
    The actions do not check the branch, so the workflow must.
 2. Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`.
-3. Set the `SECRETS_EXPORT_KEY` variable, and list the secrets in `[tool.repoutils.secrets]`.
+3. Set the `SECRETS_EXPORT_KEY` variable, list it in `[tool.repoutils.variables]`, and list the secrets in `[tool.repoutils.secrets]`.
 4. Run `repoutils secrets export-remote --repo OWNER/NAME`, which starts the workflow on the default branch of that repository.
 
 `repoutils secrets export-remote` runs `export` from your own machine, and prints the decrypted secrets.

@@ -72,9 +72,19 @@ runs:
       run: |
         secrets=$(bash "$GITHUB_ACTION_PATH/../inspect-secrets/artifact-name.sh" secrets)
         summaries=$(bash "$GITHUB_ACTION_PATH/../inspect-secrets/artifact-name.sh" step-summaries)
+        # The file is named after the artifact, but a long environment name
+        # could take it, or the temporary name `secrets export` writes it
+        # under first, past the 255 bytes a file name can have. So a long name
+        # is cut short, and keeps its own SHA-256 to stay apart from others.
+        file=$secrets
+        if [ "$(printf '%s' "$file" | LC_ALL=C wc -c)" -gt 200 ]; then
+          hash=$(printf '%s' "$file" | sha256sum | cut -c1-12)
+          file="$(printf '%s' "$file" | LC_ALL=C cut -b1-180)-$hash"
+        fi
         {
           echo "secrets=$secrets"
           echo "summaries=$summaries"
+          echo "file=$file.toml.age"
         } >> "$GITHUB_OUTPUT"
 
     - name: Export the secrets
@@ -84,7 +94,7 @@ runs:
         SECRET_NAMES: ${{ inputs.secret-names }}
         EXPORT_KEY: ${{ inputs.export-key }}
         ENVIRONMENT: ${{ inputs.environment }}
-        OUTPUT: ${{ runner.temp }}/${{ steps.artifact.outputs.secrets }}.toml.age
+        OUTPUT: ${{ runner.temp }}/${{ steps.artifact.outputs.file }}
         PYTHONPATH: ${{ github.action_path }}/../../../src
         PYTHONSAFEPATH: "1"
       run: |
@@ -100,7 +110,7 @@ runs:
       uses: actions/upload-artifact@v7.0.2
       with:
         name: ${{ steps.artifact.outputs.secrets }}
-        path: ${{ runner.temp }}/${{ steps.artifact.outputs.secrets }}.toml.age
+        path: ${{ runner.temp }}/${{ steps.artifact.outputs.file }}
         retention-days: 1
         if-no-files-found: error
 

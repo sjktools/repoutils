@@ -1443,6 +1443,7 @@ Deleting old artifacts prevents a future compromise of the private key from decr
 The `export-secrets` composite action of this repository runs `export` as the only step of a job, with the `python3` of the runner, and installs nothing but a pinned `age`.
 It checks out `pyproject.toml`, so the job needs the Contents `read` permission.
 It exports the secrets with `--armor` to the file `secrets-<job>.toml.age` (`secrets-<job>-<environment>.toml.age` with an environment), and uploads that file as the artifact `secrets-<job>` (`secrets-<job>-<environment>`), kept for one day.
+When that name is over 200 bytes, the action cuts the file name to 180 bytes and adds 12 hexadecimal digits of the SHA-256 hash of the name, so the file name stays within the limit of the file system.
 It names the artifact of the step summary `step-summaries-<job>` in the same way, and percent-encodes the environment in both names, as the `inspect-secrets` action does.
 The step summary links to the artifact, and gives the command that deletes it.
 Pass it these inputs:

@@ -218,7 +218,7 @@ def test_run_antigravity_success_and_flags(
     assert result == "## Plan\nStep 1"
     assert seen_cmd[0] == "agy"
     assert "--model" in seen_cmd and "m1" in seen_cmd
-    assert "--mode" in seen_cmd and "plan" in seen_cmd
+    assert "--mode" not in seen_cmd
     assert "--sandbox" not in seen_cmd
     assert "--dangerously-skip-permissions" not in seen_cmd
     assert "--disable-slash-commands" in seen_cmd
@@ -245,6 +245,119 @@ def test_run_antigravity_success_and_flags(
     assert "--model" not in seen_cmd
     assert "--sandbox" in seen_cmd
     assert "--dangerously-skip-permissions" in seen_cmd
+
+
+def test_stream_tool_details(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    long_cmd = "echo " + "x" * 150
+    events: list[dict[str, Any]] = [
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "git status\n--short"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": long_cmd}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "read_file",
+                "tool_info": {
+                    "name": "read_file",
+                    "parameters": {"Path": str(tmp_path / "src" / "app.py"), "StartLine": 1, "EndLine": 20},
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "read_file",
+                "tool_info": {
+                    "name": "read_file",
+                    "parameters": {"Path": str(tmp_path / "README.md"), "StartLine": 5},
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "read_file",
+                "tool_info": {"name": "read_file", "parameters": {"Path": "/outside/file.txt"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "search_web",
+                "tool_info": {"name": "search_web", "parameters": {"query": "agy stream-json"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "custom_tool",
+                "tool_info": {"name": "custom_tool", "parameters": {"CommandLine": "   ", "Path": 123, "other": "val"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "bad_params",
+                "tool_info": {"name": "bad_params", "parameters": "not-a-dict"},
+            },
+        },
+    ]
+
+    for event in events:
+        plan_issue._handle_stream_event(event, repo_dir=tmp_path)
+
+    # Also cover repo_dir=None with a path parameter.
+    plan_issue._handle_stream_event(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "read_file",
+                "tool_info": {"name": "read_file", "parameters": {"Path": "/abs/path.py"}},
+            },
+        },
+    )
+
+    lines = capsys.readouterr().err.splitlines()
+    assert lines == [
+        "[agy] tool: run_command: git status --short",
+        f"[agy] tool: run_command: {long_cmd[: plan_issue.MAX_TOOL_DETAIL_LEN - 3]}...",
+        "[agy] tool: read_file: src/app.py:1-20",
+        "[agy] tool: read_file: README.md:5-",
+        "[agy] tool: read_file: /outside/file.txt",
+        "[agy] tool: search_web: agy stream-json",
+        "[agy] tool: custom_tool...",
+        "[agy] tool: bad_params...",
+        "[agy] tool: read_file: /abs/path.py",
+    ]
 
 
 def test_run_antigravity_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,4 +1,4 @@
-"""Ensure the agy-auth microsandbox volume is initialized and launch Antigravity.
+"""Initialize the agy-auth microsandbox volume and launch Antigravity.
 
 Creates and seeds the named `agy-auth` microsandbox volume (with settings,
 onboarding state, and the host Antigravity OAuth token if available) on first
@@ -48,32 +48,25 @@ def volume_exists(name: str) -> bool:
         text=True,
         check=True,
     )
-    data = json.loads(result.stdout or "[]")
-    entries = data.get("volumes", []) if isinstance(data, dict) else data
+    entries = json.loads(result.stdout or "[]")
     if not isinstance(entries, list):
         return False
-    for entry in entries:
-        if isinstance(entry, dict) and entry.get("name") == name:
-            return True
-        if entry == name:
-            return True
-    return False
+    return any(isinstance(entry, dict) and entry.get("name") == name for entry in entries)
 
 
 def remove_volume(name: str) -> None:
-    for subcmd in ("rm", "delete"):
-        result = subprocess.run(
-            [*MSB_CMD, "volume", subcmd, name],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            return
-    print(
-        f"Warning: failed to remove partially created volume {name!r}.",
-        file=sys.stderr,
+    result = subprocess.run(
+        [*MSB_CMD, "volume", "remove", name],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    if result.returncode != 0:
+        print(
+            f"Warning: failed to remove partially created volume {name!r}. "
+            f"Remove it with `{' '.join(MSB_CMD)} volume remove {name}` before you retry.",
+            file=sys.stderr,
+        )
 
 
 def load_host_token() -> bytes | None:
@@ -113,15 +106,15 @@ def load_host_token() -> bytes | None:
 
 
 def _write_temp_file(prefix: str, content: bytes) -> str:
+    # mkstemp creates the file with mode 0600.
     fd, path = tempfile.mkstemp(prefix=prefix, suffix=".json")
-    os.chmod(path, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(content)
     return path
 
 
 def seed_volume(name: str, token_bytes: bytes | None) -> None:
-    subprocess.run([*MSB_CMD, "volume", "create", name], check=True)
+    subprocess.run([*MSB_CMD, "volume", "create", "--quiet", name], check=True)
 
     tmp_paths: list[str] = []
     try:

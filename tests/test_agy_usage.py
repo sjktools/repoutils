@@ -27,7 +27,7 @@ def test_build_command_sandbox() -> None:
         ["--", "agy", "-p", "/usage"]
     )
     assert agy_usage.build_command(sandbox=True, json_output=True) == agy_sandbox.build_run_command(
-        ["--", "agy", "--output-format", "json", "-p", "/usage"]
+        ["--no-tty", "--", "agy", "--output-format", "json", "-p", "/usage"]
     )
 
 

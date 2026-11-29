@@ -26,13 +26,12 @@ def _completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subpr
 @pytest.mark.parametrize(
     ("stdout", "expected"),
     [
-        ('{"volumes": [{"name": "agy-auth"}]}', True),
-        ('{"volumes": [{"name": "other"}]}', False),
-        ('["agy-auth", "other"]', True),
-        ('["other"]', False),
+        ('[{"name": "other"}, {"name": "agy-auth", "kind": "dir"}]', True),
+        ('[{"name": "other"}]', False),
+        ('["agy-auth"]', False),
+        ("[]", False),
         ("", False),
-        ('{"volumes": null}', False),
-        ("123", False),
+        ('{"name": "agy-auth"}', False),
     ],
 )
 def test_volume_exists(monkeypatch: pytest.MonkeyPatch, stdout: str, expected: bool) -> None:
@@ -47,7 +46,7 @@ def test_volume_exists(monkeypatch: pytest.MonkeyPatch, stdout: str, expected: b
     assert calls == [["uvx", "microsandbox", "volume", "list", "--format=json"]]
 
 
-def test_remove_volume_rm_succeeds(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_remove_volume_succeeds(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -56,32 +55,16 @@ def test_remove_volume_rm_succeeds(monkeypatch: pytest.MonkeyPatch, capsys: pyte
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     agy_sandbox.remove_volume("agy-auth")
-    assert calls == [["uvx", "microsandbox", "volume", "rm", "agy-auth"]]
+    assert calls == [["uvx", "microsandbox", "volume", "remove", "agy-auth"]]
     assert capsys.readouterr().err == ""
 
 
-def test_remove_volume_falls_back_to_delete(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    calls: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        calls.append(cmd)
-        return _completed(returncode=0 if cmd[3] == "delete" else 1)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    agy_sandbox.remove_volume("agy-auth")
-    assert calls == [
-        ["uvx", "microsandbox", "volume", "rm", "agy-auth"],
-        ["uvx", "microsandbox", "volume", "delete", "agy-auth"],
-    ]
-    assert capsys.readouterr().err == ""
-
-
-def test_remove_volume_warns_when_all_fail(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_remove_volume_warns_when_it_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kwargs: _completed(returncode=1))
     agy_sandbox.remove_volume("agy-auth")
-    assert "Warning: failed to remove partially created volume 'agy-auth'." in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Warning: failed to remove partially created volume 'agy-auth'." in err
+    assert "Remove it with `uvx microsandbox volume remove agy-auth` before you retry." in err
 
 
 def test_load_host_token_darwin_base64(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,7 +137,7 @@ def test_seed_volume_with_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", fake_run)
     agy_sandbox.seed_volume("agy-auth", b'{"token": "secret"}')
 
-    assert calls[0] == ["uvx", "microsandbox", "volume", "create", "agy-auth"]
+    assert calls[0] == ["uvx", "microsandbox", "volume", "create", "--quiet", "agy-auth"]
     assert len(calls) == 2
     assert len(mounted_files) == 3
     assert "antigravity-oauth-token" in calls[1][-1]

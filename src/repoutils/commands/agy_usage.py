@@ -17,7 +17,9 @@ from repoutils.docstrings import summary
 def build_command(*, sandbox: bool, json_output: bool) -> list[str]:
     agy_cmd = ["agy", "--output-format", "json", "-p", "/usage"] if json_output else ["agy", "-p", "/usage"]
     if sandbox:
-        return agy_sandbox.build_run_command(["--", *agy_cmd])
+        # JSON mode captures stdout, so run without a PTY, which would merge stderr into it.
+        msb_args = ["--no-tty"] if json_output else []
+        return agy_sandbox.build_run_command([*msb_args, "--", *agy_cmd])
     return agy_cmd
 
 

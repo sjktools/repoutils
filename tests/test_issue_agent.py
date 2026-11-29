@@ -1,5 +1,6 @@
 """Tests for repoutils.issue_agent."""
 
+import argparse
 import errno
 import itertools
 import json
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent
+from repoutils import config, github, issue_agent
 from repoutils.commands import agy_sandbox
 
 
@@ -389,6 +390,8 @@ class FakeMicrosandbox:
         self.created: list[list[str]] = []
         self.execs: list[tuple[list[str], dict[str, Any]]] = []
         self.removed: list[list[str]] = []
+        self.setups: list[list[str]] = []
+        self.setup_error: Exception | None = None
         self.events: list[str] = []
         self._popen = popen
         self._remove_returncode = remove_returncode
@@ -397,8 +400,14 @@ class FakeMicrosandbox:
         monkeypatch.setattr(subprocess, "run", self._run)
 
     def _run_cmd(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        self.events.append("create")
-        self.created.append(cmd)
+        if "exec" in cmd:
+            self.events.append("setup")
+            self.setups.append(cmd)
+            if self.setup_error is not None:
+                raise self.setup_error
+        else:
+            self.events.append("create")
+            self.created.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     def _fake_popen(self, cmd: list[str], **kwargs: Any) -> FakePopen:
@@ -504,6 +513,69 @@ def test_run_antigravity_isolate_can_mount_the_repository_writable(
     assert name.startswith("implement-issue-")
     expected_mount = f"{tmp_path.resolve()}:{issue_agent.GUEST_REPO_DIR}:{agy_sandbox.GUEST_UID_GID}"
     assert msb.created == [agy_sandbox.build_create_command(name, ["--mount-dir", expected_mount])]
+
+
+def test_run_antigravity_isolate_runs_setup_commands_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
+    setup = ["uv tool install rust-just", "echo 'a b' > x"]
+    result = issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=setup)
+    assert result == "## Isolated Plan"
+    assert msb.events == ["create", "setup", "setup", "exec", "remove"]
+    exec_cmd = ["uvx", "microsandbox", "exec", "--no-stdin", "--workdir", issue_agent.GUEST_REPO_DIR, msb.name, "--"]
+    assert msb.setups == [[*exec_cmd, "sh", "-c", step] for step in setup]
+    err = capsys.readouterr().err
+    assert "Running setup command: uv tool install rust-just" in err
+    assert "Running setup command: echo 'a b' > x" in err
+
+
+def test_run_antigravity_isolate_removes_vm_when_setup_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
+    msb.setup_error = RuntimeError("Command failed: setup")
+    with pytest.raises(RuntimeError, match="Command failed: setup"):
+        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=["false", "x"])
+    assert msb.events == ["create", "setup", "remove"]
+
+
+def setup_args(*argv: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--isolate", action="store_true")
+    issue_agent.add_setup_arguments(parser)
+    return parser.parse_args(list(argv))
+
+
+def test_setup_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert issue_agent.setup_steps(setup_args("--isolate")) == ["uv tool install rust-just"]
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just --version", "uv sync"]\n')
+    # Without --isolate there are no setup commands, as there is no VM.
+    assert issue_agent.setup_steps(setup_args()) == []
+    assert issue_agent.setup_steps(setup_args("--isolate")) == ["just --version", "uv sync"]
+    assert issue_agent.setup_steps(setup_args("--isolate", "--setup", "a", "--setup", "b")) == ["a", "b"]
+    assert issue_agent.setup_steps(setup_args("--isolate", "--no-setup")) == []
+    (tmp_path / "pyproject.toml").write_text("[tool.repoutils.agy]\nsetup = []\n")
+    assert issue_agent.setup_steps(setup_args("--isolate")) == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--setup", "a"], "need --isolate"),
+        (["--no-setup"], "need --isolate"),
+        (["--isolate", "--setup", "a", "--no-setup"], "cannot be combined"),
+    ],
+)
+def test_setup_steps_rejects(argv: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        issue_agent.setup_steps(setup_args(*argv))
+
+
+def test_setup_steps_rejects_a_bad_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = "uv sync"\n')
+    with pytest.raises(config.ConfigError, match=r"\[tool.repoutils.agy\]"):
+        issue_agent.setup_steps(setup_args("--isolate"))
 
 
 @pytest.mark.parametrize(

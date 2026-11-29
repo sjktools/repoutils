@@ -134,6 +134,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
+    setup = issue_agent.setup_steps(args)
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value < 1:
             raise ValueError(f"{option} must be at least 1.")
@@ -178,6 +179,7 @@ def _run(args: argparse.Namespace) -> int:
             isolate=args.isolate,
             name_prefix="implement-issue",
             read_only=False,
+            setup=setup,
         )
 
         if removed := agent_changes.remove_git_entries(work):
@@ -236,6 +238,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
     )
+    issue_agent.add_setup_arguments(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

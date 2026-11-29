@@ -271,12 +271,18 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agy_calls[-1]["isolate"] is True
     assert agy_calls[-1]["name_prefix"] == "plan-issue"
     assert agy_calls[-1]["read_only"] is True
+    assert agy_calls[-1]["setup"] == list(issue_agent.DEFAULT_SETUP)
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "uv sync"]) == 0
+    assert agy_calls[-1]["setup"] == ["uv sync"]
+    capsys.readouterr()
 
     # Without --isolate, ensure_volume is not called.
     events.clear()
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
     assert "isolated in microsandbox" not in capsys.readouterr().err
     assert events == ["clone", "agy"]
+    assert agy_calls[-1]["setup"] == []
     assert agy_calls[-1]["isolate"] is False
 
 

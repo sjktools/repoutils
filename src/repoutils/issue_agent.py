@@ -4,6 +4,7 @@ It reads the issue and its comments, keeps text from people the repository
 trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
 progress in its stream-json output. ``plan-issue`` and ``implement-issue`` use it."""
 
+import argparse
 import contextlib
 import errno
 import json
@@ -13,12 +14,12 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from repoutils import github
+from repoutils import config, github
 from repoutils.commands import agy_sandbox
 
 GUEST_REPO_DIR = f"{agy_sandbox.GUEST_HOME_DIR}/repo"
@@ -42,6 +43,10 @@ TOOL_DETAIL_KEYS = (
 )
 PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath"})
 MAX_TOOL_DETAIL_LEN = 120
+# The commands run in the microsandbox VM before agy, unless the project's
+# [tool.repoutils.agy] setup or --setup gives others: every repoutils project
+# uses just, which the image lacks.
+DEFAULT_SETUP = ("uv tool install rust-just",)
 
 
 def parse_issue_url(url: str) -> tuple[str, int]:
@@ -296,16 +301,49 @@ def build_antigravity_command(
     ]
 
 
+def add_setup_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add --setup and --no-setup, which setup_steps reads."""
+    parser.add_argument(
+        "--setup",
+        action="append",
+        metavar="COMMAND",
+        help="A shell command to run in the microsandbox VM before agy, with --isolate; repeat for more "
+        f"(default: [tool.repoutils.agy] setup, else {' and '.join(repr(step) for step in DEFAULT_SETUP)})",
+    )
+    parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before agy")
+
+
+def setup_steps(args: argparse.Namespace) -> list[str]:
+    """The setup commands that --setup and --no-setup give, else the project's
+    ``[tool.repoutils.agy] setup``, else DEFAULT_SETUP, and none without
+    --isolate, as they run only in the VM. Raises ValueError if either option
+    is given without --isolate."""
+    if (args.setup is not None or args.no_setup) and not args.isolate:
+        raise ValueError("--setup and --no-setup need --isolate, as setup commands run only in the microsandbox VM.")
+    if args.setup is not None and args.no_setup:
+        raise ValueError("--setup cannot be combined with --no-setup.")
+    if args.no_setup or not args.isolate:
+        return []
+    if args.setup is not None:
+        return list(args.setup)
+    return config.string_list(config.section("agy"), "setup", list(DEFAULT_SETUP), "[tool.repoutils.agy]")
+
+
 @contextlib.contextmanager
-def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool) -> Generator[str]:
+def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool, setup: Sequence[str] = ()) -> Generator[str]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``repo_dir`` mounted
-    (read-only if ``read_only``), yield its name, then remove it."""
+    (read-only if ``read_only``), run each ``setup`` command in it with ``sh -c``,
+    yield its name, then remove it."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
     run_cmd(agy_sandbox.build_create_command(name, ["--mount-dir", mount]))
     try:
+        for step in setup:
+            print(f"Running setup command: {step}", file=sys.stderr)
+            exec_cmd = [*agy_sandbox.MSB_CMD, "exec", "--no-stdin", "--workdir", GUEST_REPO_DIR, name]
+            run_cmd([*exec_cmd, "--", "sh", "-c", step])
         yield name
     finally:
         result = subprocess.run(
@@ -334,13 +372,16 @@ def run_antigravity(
     isolate: bool = False,
     name_prefix: str = "agy",
     read_only: bool = True,
+    setup: Sequence[str] = (),
 ) -> str:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
-    ``name_prefix`` and ``read_only``.
+    ``name_prefix``, ``read_only`` and ``setup``.
     """
-    isolation = isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only) if isolate else None
+    isolation = (
+        isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup) if isolate else None
+    )
     with isolation or contextlib.nullcontext() as sandbox_name:
         cmd = build_antigravity_command(
             prompt,

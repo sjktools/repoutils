@@ -63,6 +63,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `secrets check-workflows` and `variables check-workflows` use it.
 - `src/repoutils/issue_agent.py` is the code that `plan-issue` and `implement-issue` share, kept apart from the commands for length.
   It reads the issue and its comments, tells trusted authors from the rest, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
+  In the VM, it first runs the setup commands from `--setup` or `[tool.repoutils.agy] setup`, by default `uv tool install rust-just`.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
   agy works on a copy of the checkout's files without `.git`.
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.

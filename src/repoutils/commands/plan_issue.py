@@ -55,6 +55,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
+    setup = issue_agent.setup_steps(args)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -105,6 +106,7 @@ def _run(args: argparse.Namespace) -> int:
             isolate=args.isolate,
             name_prefix="plan-issue",
             read_only=True,
+            setup=setup,
         )
 
     if args.dry_run:
@@ -169,6 +171,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run agy inside a microsandbox microVM using the agy-auth volume "
         "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
+    issue_agent.add_setup_arguments(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

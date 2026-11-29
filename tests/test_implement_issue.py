@@ -142,6 +142,7 @@ def test_main_pushes_and_opens_a_draft(
     assert calls[0]["dangerously_skip_permissions"] is False
     assert calls[0]["isolate"] is False
     assert calls[0]["read_only"] is False
+    assert calls[0]["setup"] == []
     assert "Please." in calls[0]["prompt"]
     assert created == [
         {
@@ -177,6 +178,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert calls[0]["dangerously_skip_permissions"] is True
     assert calls[0]["name_prefix"] == "implement-issue"
     assert calls[0]["read_only"] is False
+    assert calls[0]["setup"] == list(issue_agent.DEFAULT_SETUP)
 
 
 @pytest.mark.usefixtures("no_links", "origin")
@@ -236,6 +238,7 @@ def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> No
         (["--isolate", "--agy-cmd", "agy"], "--isolate cannot be combined with --agy-cmd."),
         (["--on-host", "--agy-cmd", " "], "--agy-cmd must not be empty."),
         (["--on-host", "--max-lines", "0"], "--max-lines must be at least 1."),
+        (["--on-host", "--setup", "uv sync"], "--setup and --no-setup need --isolate"),
     ],
 )
 def test_main_rejects_options(args: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:

@@ -209,6 +209,26 @@ def test_build_run_command(args: list[str], expected_tail: list[str]) -> None:
     assert cmd[9:] == expected_tail
 
 
+def test_build_create_command() -> None:
+    assert agy_sandbox.build_create_command("box", ["--mount-dir", "/a:/b"]) == [
+        "uvx",
+        "microsandbox",
+        "create",
+        "--quiet",
+        "--name",
+        "box",
+        "-e",
+        "TINI_SUBREAPER=1",
+        "--mount-owned",
+        "/home/agent/.gemini:uid=1000,gid=1000",
+        "--mount-named",
+        "agy-auth:/home/agent/.gemini/antigravity-cli:uid=1000,gid=1000",
+        "--mount-dir",
+        "/a:/b",
+        "sbx/antigravity-image:latest",
+    ]
+
+
 def test_main_existing_volume_execs(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
 

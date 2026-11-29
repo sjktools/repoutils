@@ -1,33 +1,39 @@
 """Clone a GitHub issue's repository, generate an implementation plan with the
 Antigravity CLI (``agy``), and post it as a marked issue comment.
 
-Requires ``gh`` (for cloning) and ``agy`` (authenticated) on ``PATH``. Reads
-and posts comments with ``$GITHUB_TOKEN``, defaulting to ``gh auth token``.
-The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so
-later runs can update or hide it without picking up another repository's
-``comment-prefix`` setting.
+Requires ``gh`` (for cloning) on ``PATH``, and an authenticated ``agy`` on
+``PATH`` too unless given ``--isolate``, which runs the image's ``agy`` in a
+microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
+``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
+hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
+without picking up another repository's ``comment-prefix`` setting.
 
 Only text from the repository's owner, members and collaborators goes into the
 prompt: it refuses an issue anyone else opened, and leaves out their comments,
-unless given ``--include-untrusted``."""
+unless given ``--include-untrusted`` (consider pairing with ``--isolate``)."""
 
 import argparse
+import contextlib
 import errno
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from repoutils import config, github
+from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils plan-issue"
+GUEST_REPO_DIR = f"{agy_sandbox.GUEST_HOME_DIR}/repo"
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
 # The author associations whose issues and comments go into the prompt.
@@ -249,6 +255,79 @@ def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None)
     return None
 
 
+def _ensure_sandbox_volume() -> None:
+    """Initialize the agy-auth microsandbox volume, translating errors to RuntimeError."""
+    try:
+        agy_sandbox.ensure_volume()
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Required executable not found: {agy_sandbox.MSB_CMD[0]}") from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = (exc.stderr or "").strip()
+        details = stderr or f"exit code {exc.returncode}"
+        raise RuntimeError(f"Failed to initialize microsandbox volume: {details}") from exc
+
+
+def build_antigravity_command(
+    prompt: str,
+    *,
+    model: str | None = None,
+    effort: str,
+    agy_cmd: list[str],
+    sandbox: bool = False,
+    dangerously_skip_permissions: bool = False,
+    sandbox_name: str | None = None,
+) -> list[str]:
+    """Build the command to run Antigravity directly, or in the microsandbox VM ``sandbox_name``."""
+    inner_cmd = [*agy_cmd, "-p", prompt]
+    if model is not None:
+        inner_cmd.extend(["--model", model])
+    inner_cmd.extend(["--effort", effort])
+    if sandbox:
+        inner_cmd.append("--sandbox")
+    if dangerously_skip_permissions:
+        inner_cmd.append("--dangerously-skip-permissions")
+    inner_cmd.extend(["--disable-slash-commands", "--output-format", "stream-json"])
+    if sandbox_name is None:
+        return inner_cmd
+    # `microsandbox run` holds back a command's output until it exits when stdin isn't a terminal,
+    # but `exec --stream` passes each line on as it comes, so the progress log keeps up.
+    return [
+        *agy_sandbox.MSB_CMD,
+        "exec",
+        "--stream",
+        "--no-stdin",
+        "--workdir",
+        GUEST_REPO_DIR,
+        sandbox_name,
+        "--",
+        *inner_cmd,
+    ]
+
+
+@contextlib.contextmanager
+def _isolated_sandbox(repo_dir: Path) -> Generator[str]:
+    """Boot a microsandbox VM with ``repo_dir`` mounted read-only, yield its name, then remove it."""
+    name = f"plan-issue-{secrets.token_hex(4)}"
+    mount = f"{repo_dir.resolve()}:{GUEST_REPO_DIR}:ro,{agy_sandbox.GUEST_UID_GID}"
+    print(f"Starting microsandbox VM {name}...", file=sys.stderr)
+    run_cmd(agy_sandbox.build_create_command(name, ["--mount-dir", mount]))
+    try:
+        yield name
+    finally:
+        result = subprocess.run(
+            [*agy_sandbox.MSB_CMD, "remove", "--force", "--quiet", name],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            print(
+                f"Warning: failed to remove microsandbox VM {name!r}. "
+                f"Remove it with `{shlex.join([*agy_sandbox.MSB_CMD, 'remove', '--force', name])}`.",
+                file=sys.stderr,
+            )
+
+
 def run_antigravity(
     repo_dir: Path,
     prompt: str,
@@ -258,21 +337,30 @@ def run_antigravity(
     agy_cmd: list[str],
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
+    isolate: bool = False,
 ) -> str:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr."""
-    cmd = [*agy_cmd, "-p", prompt]
-    if model is not None:
-        cmd.extend(["--model", model])
-    cmd.extend(["--effort", effort])
-    if sandbox:
-        cmd.append("--sandbox")
-    if dangerously_skip_permissions:
-        cmd.append("--dangerously-skip-permissions")
-    cmd.extend(["--disable-slash-commands", "--output-format", "stream-json"])
+    with _isolated_sandbox(repo_dir) if isolate else contextlib.nullcontext() as sandbox_name:
+        cmd = build_antigravity_command(
+            prompt,
+            model=model,
+            effort=effort,
+            agy_cmd=agy_cmd,
+            sandbox=sandbox,
+            dangerously_skip_permissions=dangerously_skip_permissions,
+            sandbox_name=sandbox_name,
+        )
+        if sandbox_name is not None:
+            return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(GUEST_REPO_DIR))
+        return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+
+
+def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path) -> str:
+    """Run ``cmd``, log the progress in its stream-json output, and return the plan."""
     try:
         proc = subprocess.Popen(
             cmd,
-            cwd=repo_dir,
+            cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=None,  # Let agy diagnostics/warnings stream directly to terminal.
@@ -303,7 +391,7 @@ def run_antigravity(
                 if not isinstance(event, dict):
                     print(f"[agy] {line}", file=sys.stderr, flush=True)
                     continue
-                payload = _handle_stream_event(event, repo_dir=repo_dir)
+                payload = _handle_stream_event(event, repo_dir=display_repo_dir)
                 if payload is not None:
                     result_payload = payload
             returncode = proc.wait()
@@ -335,7 +423,9 @@ def run_antigravity(
 
 def _run(args: argparse.Namespace) -> int:
     repo, number = parse_issue_url(args.issue_url)
-    agy_cmd = shlex.split(args.agy_cmd)
+    if args.isolate and args.agy_cmd is not None:
+        raise ValueError("--isolate cannot be combined with --agy-cmd.")
+    agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
@@ -376,6 +466,9 @@ def _run(args: argparse.Namespace) -> int:
 
     issue_context = format_issue_context(issue, prompt_comments, marker=marker)
 
+    if args.isolate:
+        _ensure_sandbox_volume()
+
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
 
@@ -383,7 +476,8 @@ def _run(args: argparse.Namespace) -> int:
         run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--depth", "1"])
 
         model_label = args.model or "default"
-        print(f"Running Antigravity ({model_label}, effort={args.effort})...", file=sys.stderr)
+        isolated_note = ", isolated in microsandbox" if args.isolate else ""
+        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
         prompt = build_prompt(issue_context)
         plan_md = run_antigravity(
             repo_dir,
@@ -393,6 +487,7 @@ def _run(args: argparse.Namespace) -> int:
             agy_cmd=agy_cmd,
             sandbox=args.sandbox,
             dangerously_skip_permissions=args.dangerously_skip_permissions,
+            isolate=args.isolate,
         )
 
     if args.dry_run:
@@ -448,8 +543,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--agy-cmd",
-        default="agy",
-        help="Command prefix used to invoke Antigravity (default: %(default)s)",
+        default=None,
+        help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
+    )
+    parser.add_argument(
+        "--isolate",
+        action="store_true",
+        help="Run agy inside a microsandbox microVM using the agy-auth volume "
+        "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
     parser.add_argument(
         "--sandbox",
@@ -465,7 +566,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Plan an issue opened by someone who isn't an owner, member or collaborator, "
-        "and include such people's comments",
+        "and include such people's comments (consider pairing with --isolate)",
     )
     parser.add_argument(
         "--dry-run",

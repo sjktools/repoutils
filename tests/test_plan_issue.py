@@ -247,116 +247,54 @@ def test_run_antigravity_success_and_flags(
     assert "--dangerously-skip-permissions" in seen_cmd
 
 
-def test_stream_tool_details(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    long_cmd = "echo " + "x" * 150
-    events: list[dict[str, Any]] = [
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "run_command",
-                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "git status\n--short"}},
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "run_command",
-                "tool_info": {"name": "run_command", "parameters": {"CommandLine": long_cmd}},
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "read_file",
-                "tool_info": {
-                    "name": "read_file",
-                    "parameters": {"Path": str(tmp_path / "src" / "app.py"), "StartLine": 1, "EndLine": 20},
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "read_file",
-                "tool_info": {
-                    "name": "read_file",
-                    "parameters": {"Path": str(tmp_path / "README.md"), "StartLine": 5},
-                },
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "read_file",
-                "tool_info": {"name": "read_file", "parameters": {"Path": "/outside/file.txt"}},
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "search_web",
-                "tool_info": {"name": "search_web", "parameters": {"query": "agy stream-json"}},
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "custom_tool",
-                "tool_info": {"name": "custom_tool", "parameters": {"CommandLine": "   ", "Path": 123, "other": "val"}},
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "bad_params",
-                "tool_info": {"name": "bad_params", "parameters": "not-a-dict"},
-            },
-        },
-    ]
+REPO = Path("/repo")
+LONG_CMD = "echo " + "x" * 150
+LONG_PATH = "/repo/" + "d/" * 70 + "f.py"
 
-    for event in events:
-        plan_issue._handle_stream_event(event, repo_dir=tmp_path)
 
-    # Also cover repo_dir=None with a path parameter.
-    plan_issue._handle_stream_event(
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_type": "tool",
-                "state": "ACTIVE",
-                "tool_name": "read_file",
-                "tool_info": {"name": "read_file", "parameters": {"Path": "/abs/path.py"}},
-            },
-        },
-    )
+@pytest.mark.parametrize(
+    ("tool_info", "repo_dir", "expected"),
+    [
+        ({"parameters": {"CommandLine": "git status\n--short"}}, REPO, "git status --short"),
+        (
+            {"parameters": {"CommandLine": LONG_CMD}},
+            REPO,
+            f"{LONG_CMD[: plan_issue.MAX_TOOL_DETAIL_LEN - 3]}...",
+        ),
+        ({"parameters": {"CommandLine": "echo \x1b[31mred\x07"}}, REPO, "echo [31mred"),
+        ({"parameters": {"Path": "/repo/src/app.py", "StartLine": 1, "EndLine": 20}}, REPO, "src/app.py:1-20"),
+        ({"parameters": {"Path": "/repo/README.md", "StartLine": 5}}, REPO, "README.md:5-"),
+        ({"parameters": {"Path": "/repo/a.py", "StartLine": True, "EndLine": 2}}, REPO, "a.py"),
+        (
+            {"parameters": {"Path": LONG_PATH, "StartLine": 10, "EndLine": 20}},
+            REPO,
+            f"{LONG_PATH.removeprefix('/repo/')[: plan_issue.MAX_TOOL_DETAIL_LEN - 9]}...:10-20",
+        ),
+        ({"parameters": {"Path": "/outside/file.txt"}}, REPO, "/outside/file.txt"),
+        ({"parameters": {"Path": "/abs/path.py"}}, None, "/abs/path.py"),
+        ({"parameters": {"SearchPath": "/repo", "Query": "TODO"}}, REPO, "TODO"),
+        ({"parameters": {"query": "agy stream-json"}}, REPO, "agy stream-json"),
+        ({"parameters": {"CommandLine": "   ", "Path": 123, "other": "val"}}, REPO, None),
+        ({"parameters": "not-a-dict"}, REPO, None),
+        ("not-a-dict", REPO, None),
+    ],
+)
+def test_format_tool_detail(tool_info: object, repo_dir: Path | None, expected: str | None) -> None:
+    step = {"tool_info": tool_info}
+    assert plan_issue._format_tool_detail(step, repo_dir=repo_dir) == expected
 
-    lines = capsys.readouterr().err.splitlines()
-    assert lines == [
-        "[agy] tool: run_command: git status --short",
-        f"[agy] tool: run_command: {long_cmd[: plan_issue.MAX_TOOL_DETAIL_LEN - 3]}...",
-        "[agy] tool: read_file: src/app.py:1-20",
-        "[agy] tool: read_file: README.md:5-",
-        "[agy] tool: read_file: /outside/file.txt",
-        "[agy] tool: search_web: agy stream-json",
-        "[agy] tool: custom_tool...",
-        "[agy] tool: bad_params...",
-        "[agy] tool: read_file: /abs/path.py",
+
+def test_stream_tool_details(capsys: pytest.CaptureFixture[str]) -> None:
+    def tool_event(tool_info: dict[str, Any]) -> dict[str, Any]:
+        step = {"step_type": "tool", "state": "ACTIVE", "tool_name": "read_file", "tool_info": tool_info}
+        return {"event": "step_update", "step_update": step}
+
+    plan_issue._handle_stream_event(tool_event({"parameters": {"Path": "/repo/src/app.py"}}), repo_dir=REPO)
+    plan_issue._handle_stream_event(tool_event({"parameters": {}}), repo_dir=REPO)
+
+    assert capsys.readouterr().err.splitlines() == [
+        "[agy] tool: read_file: src/app.py",
+        "[agy] tool: read_file...",
     ]
 
 

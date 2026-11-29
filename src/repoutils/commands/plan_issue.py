@@ -39,10 +39,10 @@ TOOL_DETAIL_KEYS = (
     "TargetFile",
     "AbsolutePath",
     "DirectoryPath",
-    "SearchPath",
-    "Url",
     "query",
     "Query",
+    "SearchPath",
+    "Url",
     "Pattern",
     "Role",
 )
@@ -203,19 +203,23 @@ def _format_tool_detail(step: dict[str, Any], *, repo_dir: Path | None = None) -
         value = raw.strip()
         if not value:
             continue
+        line_range = ""
         if key in PATH_DETAIL_KEYS:
             value = _relativize_path(value, repo_dir)
             start = params.get("StartLine")
             end = params.get("EndLine")
             if isinstance(start, int) and not isinstance(start, bool):
                 if isinstance(end, int) and not isinstance(end, bool):
-                    value = f"{value}:{start}-{end}"
+                    line_range = f":{start}-{end}"
                 else:
-                    value = f"{value}:{start}-"
-        detail = " ".join(value.split())
-        if len(detail) > MAX_TOOL_DETAIL_LEN:
-            return f"{detail[: MAX_TOOL_DETAIL_LEN - 3]}..."
-        return detail
+                    line_range = f":{start}-"
+        # Replace control characters such as ESC, so a value can't send escape sequences to the terminal.
+        detail = "".join(char if char.isprintable() else " " for char in value)
+        detail = " ".join(detail.split())
+        limit = MAX_TOOL_DETAIL_LEN - len(line_range)
+        if len(detail) > limit:
+            detail = f"{detail[: limit - 3]}..."
+        return f"{detail}{line_range}"
     return None
 
 

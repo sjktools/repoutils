@@ -13,6 +13,7 @@ from repoutils.commands.check_justfile import (
     parse_dump,
     problems,
     read_justfile,
+    runs_actions_lock,
     runs_setup,
     setup_problems,
 )
@@ -30,14 +31,22 @@ def dump(
     variables: tuple[str, ...] = ("repoutils",),
     eager: tuple[object, ...] = (SETUP_VALUE,),
     source: Path = ROOT / "justfile",
+    bodies: dict[str, object] | None = None,
 ) -> str:
     """JSON shaped like the parts of `just --dump --dump-format json` the command reads."""
     assignments: dict[str, object] = {name: {"name": name, "eager": False} for name in variables}
     assignments.update({f"_{index}": {"eager": True, "value": value} for index, value in enumerate(eager)})
+    default_bodies: dict[str, object] = {"actions-lock": [["uv run repoutils actions-lock"]]}
+    if bodies is not None:
+        default_bodies.update(bodies)
     return json.dumps(
         {
             "recipes": {
-                name: {"name": name, "dependencies": [{"recipe": d, "arguments": []} for d in deps]}
+                name: {
+                    "name": name,
+                    "dependencies": [{"recipe": d, "arguments": []} for d in deps],
+                    "body": default_bodies.get(name, []),
+                }
                 for name, deps in recipes.items()
             },
             "aliases": {name: {"name": name, "target": target} for name, target in (aliases or {}).items()},
@@ -307,6 +316,47 @@ def test_missing_variable() -> None:
 )
 def test_runs_setup(value: object, runs: bool) -> None:
     assert runs_setup(value) is runs
+
+
+@pytest.mark.parametrize(
+    ("body", "runs"),
+    [
+        ([["uv run repoutils actions-lock"]], True),
+        ([["uv run repoutils actions-lock --allow-moved"]], True),
+        ([[[["variable", "repoutils"]], " actions-lock"]], True),
+        ([[[["variable", "repoutils"]], "  actions-lock --allow-moved"]], True),
+        ([[[["concatenate", ["variable", "repoutils"], " actions-lock"]]]], True),
+        ([["echo locking"], ["uv run repoutils actions-lock"]], True),
+        ([["gh actions-lock"]], False),
+        ([["uv run repoutils actions-lock-check"]], False),
+        ([[[["variable", "other"]], " actions-lock"]], False),
+        ([], False),
+        (["not a line"], False),
+        (None, False),
+    ],
+)
+def test_runs_actions_lock(body: object, runs: bool) -> None:
+    assert runs_actions_lock(body) is runs
+
+
+def test_actions_lock_body_check() -> None:
+    recipes = standard_recipes()
+    bad = parse_dump(dump(recipes, bodies={"actions-lock": [["gh actions-lock"]]}))
+    assert problems(bad, ALL_FEATURES) == (["`actions-lock` doesn't run `repoutils actions-lock`."], [])
+    # Omitting actions-lock skips the body check too.
+    omitted = Settings(
+        features=frozenset(config.FEATURES),
+        omit=frozenset({"actions-lock"}),
+        omit_dependencies=(("fix", frozenset({"actions-lock"})),),
+    )
+    assert problems(bad, omitted) == ([], [])
+    # Reaching a helper recipe that runs repoutils actions-lock counts.
+    recipes["actions-lock"] = ["lock-helper"]
+    recipes["lock-helper"] = []
+    delegated = parse_dump(
+        dump(recipes, bodies={"actions-lock": [], "lock-helper": [["uv run repoutils actions-lock"]]})
+    )
+    assert problems(delegated, ALL_FEATURES) == ([], [])
 
 
 def test_setup_problems(tmp_path: Path) -> None:

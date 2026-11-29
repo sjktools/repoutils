@@ -201,9 +201,9 @@ check: lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-ch
 actions-lock-check:
     gh actions-lock --verify
 
-# Pin every action the workflows use in .github/workflows/actions.lock (needs gh, logged in, with the github/gh-actions-lock extension)
+# Pin every action the workflows use in .github/workflows/actions.lock, relocking if verification fails (needs gh, logged in, with the github/gh-actions-lock extension)
 actions-lock:
-    gh actions-lock
+    uv run repoutils actions-lock
 
 # Formatting first fixes the long lines it can, so lint-fix stops only on
 # findings that need a hand edit.

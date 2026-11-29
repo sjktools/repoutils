@@ -512,3 +512,14 @@ def test_push_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: py
     args = ["push-bundle", str(tmp_path / "missing.bundle"), "--branch", "x", "--start", "HEAD", "--repository", "o/r"]
     assert cli.main(args) == 1
     assert "git bundle verify" in capsys.readouterr().err
+
+
+def test_actions_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[tuple[list[str], Path]] = []
+
+    def run(command: list[str], *, cwd: Path, **kwargs: Any) -> None:
+        ran.append((command, cwd))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert cli.main(["actions-lock", "--directory", str(tmp_path)]) == 0
+    assert ran == [(["gh", "actions-lock"], tmp_path), (["gh", "actions-lock", "--verify"], tmp_path)]

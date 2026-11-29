@@ -40,6 +40,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | `long-files` | Lists the files over a line limit as Markdown (with changed files first), or posts that list to a pull request. |
 | `check-justfile` | Fails unless the justfile has the standard recipes for the features of the project, and `check`, `fix`, `ci` and `patch-coverage` run the standard recipes that they depend on (see [Justfile](#justfile)). |
 | `ruff-check` | Runs `ruff check --no-cache` with the arguments you give it, and fails if `ruff` fails or gives any warning, such as for an invalid `noqa` directive, which `ruff` only warns about. It runs the `ruff` on `PATH`, such as the one in the dev dependency group of the project under `uv run`. |
+| `actions-lock` | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, verifies the result with `gh actions-lock --verify`, and falls back to `gh actions-lock --relock` if verification fails. It restores the previous lock file if `--relock` moves an already-locked action to another commit, unless you pass `--allow-moved`. |
 | `check-pins` | Fails unless every `setup-uv` and `setup-just` workflow step pins the versions required by `pyproject.toml` and the justfile (see [Pinning uv and just](#pinning-uv-and-just)), and the actions that the project uses from the repository of a locked package that is installed come from the commit of that package, or only from the tag of its version if the package does not record its commit (see [Checking actions against a locked package](#checking-actions-against-a-locked-package)). |
 | `check-checkout-credentials` | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
 | `autofix` | Starts the PR Fixes workflow on a pull request, waits for the workflow that pushes its fixes, and prints the new head commit of the branch. `autofix resolve` and `autofix check-branch` make the checks of the two workflows (see [Running PR Fixes with a command](#running-pr-fixes-with-a-command)). |
@@ -515,7 +516,7 @@ Two more options are for this:
 In `autofix-comment.yml`, the `dispatch` job runs the command with `--relock`.
 If GitHub refuses to start `fix.yml` for this error, the `relock` job runs the `autofix-relock` composite action:
 
-- The action checks out the head commit of the pull request, and runs `gh actions-lock` with the read-only `GITHUB_TOKEN` of the job.
+- The action checks out the head commit of the pull request, and runs `repoutils actions-lock` with the read-only `GITHUB_TOKEN` of the job.
 - If `actions.lock` changed, it commits the file, and uploads the commit as a Git bundle in the `fixes-<head commit>` artifact.
   If the file did not change, it uploads nothing.
 - The job has no secrets and only the Contents `read` permission, and runs no code from the branch.
@@ -969,8 +970,9 @@ The command fails in these cases:
 - No `eager` assignment in the justfile runs `repoutils git-config-setup` with `shell()`.
 - The directory of the justfile has no `.git-blame-ignore-revs` file.
   Create an empty one, which `repoutils check-blame-ignore-revs` accepts.
+- The `actions-lock` recipe does not run `repoutils actions-lock`, directly or through another recipe (unless `omit` lists `actions-lock`).
 
-The command does not compare the body or the doc comment of a recipe with the standard recipe, because a project can have a reason to change them.
+The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
 It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
 For each missing recipe, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.

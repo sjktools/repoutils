@@ -18,10 +18,12 @@ always come from the current directory's ``pyproject.toml``, even with
 - ``.git-blame-ignore-revs`` exists next to the justfile, as
   ``git-config-setup`` points ``git blame`` at it and the
   ``blame-ignore-revs-check`` recipe checks it.
+- ``actions-lock`` (unless omitted) runs ``repoutils actions-lock``, so it
+  relocks when an incremental ``gh actions-lock`` fails ``--verify``.
 
-It never compares a recipe's body or doc comment with the standard one, as a
-project may have a reason to change them. For each missing recipe, it prints
-the standard text, ready to paste, and the same for a missing eager
+It doesn't compare any other recipe's body or doc comment with the standard
+one, as a project may have a reason to change them. For each missing recipe, it
+prints the standard text, ready to paste, and the same for a missing eager
 assignment.
 
 Which recipes are standard depends on the features in ``[tool.repoutils]
@@ -44,7 +46,7 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +81,7 @@ class Justfile:
     variables: frozenset[str]
     eager: tuple[Any, ...] = ()
     path: Path = Path("justfile")
+    bodies: dict[str, Any] = field(default_factory=dict)
 
     def resolve(self, name: str) -> frozenset[str]:
         """The recipes that name may be, as a recipe or an alias, which is none if it's neither.
@@ -123,6 +126,8 @@ class Justfile:
 # and a string that runs it all by itself.
 _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
+_ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
+_ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
 
 
 def _parts(expression: Any) -> list[Any]:
@@ -130,6 +135,15 @@ def _parts(expression: Any) -> list[Any]:
     if isinstance(expression, list) and len(expression) == 3 and expression[0] == "concatenate":
         return [*_parts(expression[1]), *_parts(expression[2])]
     return [expression]
+
+
+def _runs_command(parts: list[Any], command_re: re.Pattern[str], args_re: re.Pattern[str]) -> bool:
+    if any(isinstance(part, str) and command_re.search(part) for part in parts):
+        return True
+    return any(
+        first == ["variable", VARIABLE] and isinstance(second, str) and args_re.match(second)
+        for first, second in zip(parts, parts[1:], strict=False)
+    )
 
 
 def runs_setup(value: Any) -> bool:
@@ -141,13 +155,31 @@ def runs_setup(value: Any) -> bool:
     """
     if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
         return False
-    parts = _parts(value[2])
-    if any(isinstance(part, str) and _SETUP_COMMAND_RE.search(part) for part in parts):
-        return True
-    return any(
-        first == ["variable", VARIABLE] and isinstance(second, str) and _SETUP_ARGS_RE.match(second)
-        for first, second in zip(parts, parts[1:], strict=False)
-    )
+    return _runs_command(_parts(value[2]), _SETUP_COMMAND_RE, _SETUP_ARGS_RE)
+
+
+def runs_actions_lock(body: Any) -> bool:
+    """Whether a recipe's body, as the dump gives it, runs ``repoutils actions-lock``.
+
+    Matches loosely, like ``runs_setup``: a line may contain ``repoutils
+    actions-lock`` as text (such as ``uv run repoutils actions-lock``) or the
+    ``repoutils`` variable followed by `` actions-lock``, and options may
+    follow.
+    """
+    if not isinstance(body, list):
+        return False
+    for line in body:
+        if not isinstance(line, list):
+            continue
+        parts: list[Any] = []
+        for fragment in line:
+            if isinstance(fragment, list) and len(fragment) == 1:
+                parts.extend(_parts(fragment[0]))
+            else:
+                parts.append(fragment)
+        if _runs_command(parts, _ACTIONS_LOCK_COMMAND_RE, _ACTIONS_LOCK_ARGS_RE):
+            return True
+    return False
 
 
 def _table(dump: dict[str, Any], key: str, default: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -157,8 +189,8 @@ def _table(dump: dict[str, Any], key: str, default: dict[str, Any] | None = None
     return value
 
 
-def _add_recipes(module: Any, prefix: str, recipes: dict[str, tuple[str, ...]]) -> None:
-    """Add the recipes of module, and of the modules it has, to recipes, by path.
+def _add_recipes(module: Any, prefix: str, recipes: dict[str, tuple[str, ...]], bodies: dict[str, Any]) -> None:
+    """Add the recipes of module, and of the modules it has, to recipes and bodies, by path.
 
     prefix is the module's path and ``::``, or empty for the justfile itself.
     """
@@ -172,8 +204,9 @@ def _add_recipes(module: Any, prefix: str, recipes: dict[str, tuple[str, ...]]) 
             raise ValueError(f"recipe {prefix + name!r} has no list of dependencies")
         # A dependency's path is relative to the module the recipe is in.
         recipes[prefix + name] = tuple(prefix + dependency["recipe"] for dependency in dependencies)
+        bodies[prefix + name] = recipe.get("body", [])
     for name, submodule in _table(module, "modules", {}).items():
-        _add_recipes(submodule, f"{prefix}{name}::", recipes)
+        _add_recipes(submodule, f"{prefix}{name}::", recipes, bodies)
 
 
 def parse_dump(text: str) -> Justfile:
@@ -185,7 +218,8 @@ def parse_dump(text: str) -> Justfile:
     if not isinstance(dump, dict):
         raise ValueError("not a JSON object")
     recipes: dict[str, tuple[str, ...]] = {}
-    _add_recipes(dump, "", recipes)
+    bodies: dict[str, Any] = {}
+    _add_recipes(dump, "", recipes, bodies)
     aliases: dict[str, str] = {}
     for name, alias in _table(dump, "aliases").items():
         target = alias.get("target") if isinstance(alias, dict) else None
@@ -201,7 +235,7 @@ def parse_dump(text: str) -> Justfile:
     source = dump.get("source")
     if not isinstance(source, str):
         raise ValueError("'source' isn't a string")
-    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source))
+    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source), bodies)
 
 
 def read_justfile(just: str, path: str | None = None) -> Justfile:
@@ -314,6 +348,10 @@ def problems(justfile: Justfile, settings: Settings) -> tuple[list[str], list[Re
                 found.append(f"`fix` reaches `{fixer}`, so `check` must reach `{checker}`.")
     if VARIABLE not in justfile.variables:
         found.append(f"There's no `{VARIABLE}` variable.")
+    if "actions-lock" not in settings.omit and justfile.resolve("actions-lock"):
+        targets = justfile.resolve("actions-lock") | justfile.reached("actions-lock")
+        if not any(runs_actions_lock(justfile.bodies.get(name)) for name in targets):
+            found.append("`actions-lock` doesn't run `repoutils actions-lock`.")
     return found, missing
 
 

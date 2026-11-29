@@ -60,6 +60,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
+- `src/repoutils/issue_agent.py` is the code that `plan-issue` would share with another command that runs agy on an issue, kept apart from the command for length.
+  It reads the issue and its comments, tells trusted authors from the rest, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces` and `check-prose` share.
   It skips code fences, and splits a document's prose into sentences or gives its prose lines.

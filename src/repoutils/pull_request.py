@@ -1,5 +1,7 @@
-"""Open a pull request with a change a command makes, for the commands whose
-``bump --pr`` does that (``dependabot-uv`` and ``github-releases``).
+"""Open a pull request with a change a command makes, for ``bump-version
+--pr``, the commands whose ``bump --pr`` does that (``dependabot-uv``,
+``downstream`` and ``github-releases``), and ``implement-issue``, which uses
+only ``open_pr``, ``prepare`` and ``create``.
 
 ``prepare`` checks, before the command changes anything, that it can commit
 to a new branch. ``submit`` then commits the change there, pushes the branch
@@ -13,7 +15,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from repoutils import github
+from repoutils import checkout, github
 
 # The remote that `bump --pr` pushes its branch to.
 REMOTE = "origin"
@@ -21,7 +23,9 @@ REMOTE = "origin"
 
 def git(root: Path, *args: str) -> str:
     """The output of a Git command run in root, raising CalledProcessError if it fails."""
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    # Without the variables that would point Git at another repository than root's.
+    env = checkout.git_env()
+    return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def open_pr(repo: str, branch: str, token: str) -> str | None:
@@ -38,7 +42,9 @@ def prepare(root: Path, branch: str) -> str:
     into, raising RuntimeError if branch isn't a valid branch name, the
     working tree has changes, HEAD isn't on a branch, or branch already exists
     here or on REMOTE."""
-    if subprocess.run(["git", "check-ref-format", "--branch", branch], cwd=root, capture_output=True).returncode:
+    if subprocess.run(
+        ["git", "check-ref-format", "--branch", branch], cwd=root, env=checkout.git_env(), capture_output=True
+    ).returncode:
         raise RuntimeError(f"{branch} isn't a valid Git branch name")
     if git(root, "status", "--porcelain"):
         raise RuntimeError("The working tree has changes, so commit or stash them before --pr")
@@ -78,13 +84,19 @@ def submit(
         git(root, "push", "--set-upstream", REMOTE, branch)
     finally:
         git(root, "switch", base)
+    return create(repo, token, branch=branch, base=base, title=pr_title or title, body=body, draft=draft)
+
+
+def create(repo: str, token: str, *, branch: str, base: str, title: str, body: str, draft: bool = False) -> str:
+    """Open a pull request from the pushed branch into base, as a draft if
+    draft, and return its URL. If GitHub refuses, raises RuntimeError saying
+    how to open it by hand."""
     try:
         created = github.request(
             "POST",
             f"{github.API_URL}/repos/{repo}/pulls",
             token,
-            json_body={"title": pr_title or title, "head": branch, "base": base, "body": body}
-            | ({"draft": True} if draft else {}),
+            json_body={"title": title, "head": branch, "base": base, "body": body} | ({"draft": True} if draft else {}),
         )
     except OSError as e:
         reason, detail = str(e), ""

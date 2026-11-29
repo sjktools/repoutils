@@ -2,8 +2,9 @@
 
 It reads the issue and its comments, keeps text from people the repository
 trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
-progress in its stream-json output. ``plan-issue`` uses it."""
+progress in its stream-json output. ``plan-issue`` and ``implement-issue`` use it."""
 
+import argparse
 import contextlib
 import errno
 import json
@@ -12,12 +13,13 @@ import secrets
 import shlex
 import subprocess
 import sys
-from collections.abc import Generator
+import time
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from repoutils import github
+from repoutils import config, github
 from repoutils.commands import agy_sandbox
 
 GUEST_REPO_DIR = f"{agy_sandbox.GUEST_HOME_DIR}/repo"
@@ -41,6 +43,10 @@ TOOL_DETAIL_KEYS = (
 )
 PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath"})
 MAX_TOOL_DETAIL_LEN = 120
+# The commands run in the microsandbox VM before agy, unless the project's
+# [tool.repoutils.agy] setup or --setup gives others: every repoutils project
+# uses just, which the image lacks.
+DEFAULT_SETUP = ("uv tool install rust-just",)
 
 
 def parse_issue_url(url: str) -> tuple[str, int]:
@@ -67,12 +73,14 @@ def run_cmd(
     cmd: list[str],
     *,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess command and raise a clear error on failure."""
     try:
         return subprocess.run(
             cmd,
             cwd=cwd,
+            env=env,
             check=True,
             text=True,
             capture_output=True,
@@ -102,6 +110,31 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
 def is_trusted(item: dict[str, Any]) -> bool:
     """Whether an issue or comment's author is the repository's owner, a member or a collaborator."""
     return item.get("author_association") in TRUSTED_ASSOCIATIONS
+
+
+def prompt_comments(
+    repo: str, number: int, issue: dict[str, Any], comments: list[dict[str, Any]], *, include_untrusted: bool, verb: str
+) -> list[dict[str, Any]]:
+    """The comments whose text goes into the prompt: every one with ``include_untrusted``,
+    else only those of trusted authors. Without ``include_untrusted``, raises RuntimeError
+    if the issue's own author isn't trusted, saying that --include-untrusted would
+    ``verb`` it anyway."""
+    if include_untrusted:
+        return comments
+    if not is_trusted(issue):
+        author = (issue.get("user") or {}).get("login") or "unknown"
+        raise RuntimeError(
+            f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
+            f"of the repository (pass --include-untrusted to {verb} it anyway)."
+        )
+    trusted = [comment for comment in comments if is_trusted(comment)]
+    if len(trusted) < len(comments):
+        print(
+            f"Leaving out {len(comments) - len(trusted)} comment(s) by people who aren't owners, "
+            "members or collaborators.",
+            file=sys.stderr,
+        )
+    return trusted
 
 
 def format_issue_context(
@@ -268,16 +301,49 @@ def build_antigravity_command(
     ]
 
 
+def add_setup_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add --setup and --no-setup, which setup_steps reads."""
+    parser.add_argument(
+        "--setup",
+        action="append",
+        metavar="COMMAND",
+        help="A shell command to run in the microsandbox VM before agy, with --isolate; repeat for more "
+        f"(default: [tool.repoutils.agy] setup, else {' and '.join(repr(step) for step in DEFAULT_SETUP)})",
+    )
+    parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before agy")
+
+
+def setup_steps(args: argparse.Namespace) -> list[str]:
+    """The setup commands that --setup and --no-setup give, else the project's
+    ``[tool.repoutils.agy] setup``, else DEFAULT_SETUP, and none without
+    --isolate, as they run only in the VM. Raises ValueError if either option
+    is given without --isolate."""
+    if (args.setup is not None or args.no_setup) and not args.isolate:
+        raise ValueError("--setup and --no-setup need --isolate, as setup commands run only in the microsandbox VM.")
+    if args.setup is not None and args.no_setup:
+        raise ValueError("--setup cannot be combined with --no-setup.")
+    if args.no_setup or not args.isolate:
+        return []
+    if args.setup is not None:
+        return list(args.setup)
+    return config.string_list(config.section("agy"), "setup", list(DEFAULT_SETUP), "[tool.repoutils.agy]")
+
+
 @contextlib.contextmanager
-def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool) -> Generator[str]:
+def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool, setup: Sequence[str] = ()) -> Generator[str]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``repo_dir`` mounted
-    (read-only if ``read_only``), yield its name, then remove it."""
+    (read-only if ``read_only``), run each ``setup`` command in it with ``sh -c``,
+    yield its name, then remove it."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
     run_cmd(agy_sandbox.build_create_command(name, ["--mount-dir", mount]))
     try:
+        for step in setup:
+            print(f"Running setup command: {step}", file=sys.stderr)
+            exec_cmd = [*agy_sandbox.MSB_CMD, "exec", "--no-stdin", "--workdir", GUEST_REPO_DIR, name]
+            run_cmd([*exec_cmd, "--", "sh", "-c", step])
         yield name
     finally:
         result = subprocess.run(
@@ -306,13 +372,16 @@ def run_antigravity(
     isolate: bool = False,
     name_prefix: str = "agy",
     read_only: bool = True,
+    setup: Sequence[str] = (),
 ) -> str:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
-    ``name_prefix`` and ``read_only``.
+    ``name_prefix``, ``read_only`` and ``setup``.
     """
-    isolation = isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only) if isolate else None
+    isolation = (
+        isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup) if isolate else None
+    )
     with isolation or contextlib.nullcontext() as sandbox_name:
         cmd = build_antigravity_command(
             prompt,
@@ -328,8 +397,19 @@ def run_antigravity(
         return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
 
 
+def format_duration(seconds: float) -> str:
+    """``seconds`` as whole hours, minutes and seconds, such as ``1h 2m 3s``, ``4m 5s`` or ``6s``."""
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
+    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
+
+
 def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path) -> str:
-    """Run ``cmd``, log the progress in its stream-json output, and return the response."""
+    """Run ``cmd``, log the progress in its stream-json output, log how long
+    it ran, and return the response."""
+    start = time.monotonic()
     try:
         proc = subprocess.Popen(
             cmd,
@@ -377,6 +457,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                     proc.kill()
                     proc.wait()
             raise
+    print(f"[agy] finished in {format_duration(time.monotonic() - start)}", file=sys.stderr, flush=True)
 
     if result_payload is not None and result_payload.get("status") != "SUCCESS":
         status = result_payload.get("status")

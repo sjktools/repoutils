@@ -55,6 +55,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
+    setup = issue_agent.setup_steps(args)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -62,21 +63,9 @@ def _run(args: argparse.Namespace) -> int:
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
     # The update-only check below reads every comment, as the token's own
     # earlier plan may be a bot's, which isn't a collaborator.
-    prompt_comments = comments
-    if not args.include_untrusted:
-        if not issue_agent.is_trusted(issue):
-            author = (issue.get("user") or {}).get("login") or "unknown"
-            raise RuntimeError(
-                f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
-                "of the repository (pass --include-untrusted to plan it anyway)."
-            )
-        prompt_comments = [comment for comment in comments if issue_agent.is_trusted(comment)]
-        if len(prompt_comments) < len(comments):
-            print(
-                f"Leaving out {len(comments) - len(prompt_comments)} comment(s) by people who aren't owners, "
-                "members or collaborators.",
-                file=sys.stderr,
-            )
+    prompt_comments = issue_agent.prompt_comments(
+        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="plan"
+    )
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
@@ -117,6 +106,7 @@ def _run(args: argparse.Namespace) -> int:
             isolate=args.isolate,
             name_prefix="plan-issue",
             read_only=True,
+            setup=setup,
         )
 
     if args.dry_run:
@@ -181,6 +171,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run agy inside a microsandbox microVM using the agy-auth volume "
         "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
+    issue_agent.add_setup_arguments(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

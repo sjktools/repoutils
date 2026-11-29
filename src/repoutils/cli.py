@@ -81,6 +81,7 @@ GROUPS: dict[str, list[Command]] = {
     ],
     "Issues": [
         Command("plan-issue", "plan_issue", "Plan an issue with agy and post the plan as a comment"),
+        Command("implement-issue", "implement_issue", "Implement an issue with agy and open a draft PR that closes it"),
     ],
     "GitHub repository": [
         Command("github-settings", "github_settings", "Run check, dump or ensure across all GitHub settings commands"),

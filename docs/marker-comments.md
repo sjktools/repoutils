@@ -121,7 +121,8 @@ uvx repoutils post-comment "$number" greeting.md --name greeting --repo owner/na
 ```
 
 Two runs that start at the same time can both find no comment, and both post one.
-If only one comment must exist, use no option, which edits the earlier comment instead of adding a second one.
+With no option, `post-comment` has the same race, but its next run edits the newest comment and deletes the others.
+If only one comment may exist at any time, run the check and the post one at a time, for example with a `concurrency` group in GitHub Actions.
 
 `post-comment` exits with `0` when it posted or edited the comment, or when it posted nothing because of `--update-only` or `--commit`.
 It exits with `1` on an error, and with `2` when the arguments are not correct.

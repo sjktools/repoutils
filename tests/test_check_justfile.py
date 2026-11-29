@@ -346,6 +346,11 @@ def test_actions_lock_body_check() -> None:
         ["`actions-lock` doesn't run `repoutils actions-lock`."],
         [BY_NAME["actions-lock"]],
     )
+    # A comment that names the command doesn't run it.
+    commented = parse_dump(
+        dump(recipes, bodies={"actions-lock": [["# uv run repoutils actions-lock"], ["@-  # repoutils actions-lock"]]})
+    )
+    assert problems(commented, ALL_FEATURES)[0] == ["`actions-lock` doesn't run `repoutils actions-lock`."]
     # Omitting actions-lock skips the body check too.
     omitted = Settings(
         features=frozenset(config.FEATURES),

@@ -129,6 +129,8 @@ _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
 _ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
+# A recipe line that is a shell comment, after any of just's `@` and `-` prefixes.
+_COMMENT_RE = re.compile(r"[@\-\s]*#")
 
 
 def _parts(expression: Any) -> list[Any]:
@@ -165,12 +167,12 @@ def runs_actions_lock(body: Any) -> bool:
     Matches loosely, like ``runs_setup``: a line may contain ``repoutils
     actions-lock`` as text (such as ``uv run repoutils actions-lock``) or the
     ``repoutils`` variable followed by `` actions-lock``, and options may
-    follow.
+    follow. A line that is only a shell comment doesn't count.
     """
     if not isinstance(body, list):
         return False
     for line in body:
-        if not isinstance(line, list):
+        if not isinstance(line, list) or (line and isinstance(line[0], str) and _COMMENT_RE.match(line[0])):
             continue
         parts: list[Any] = []
         for fragment in line:

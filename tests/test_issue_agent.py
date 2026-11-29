@@ -1,8 +1,10 @@
 """Tests for repoutils.issue_agent."""
 
 import errno
+import itertools
 import json
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -212,6 +214,9 @@ def test_run_antigravity_success_and_flags(
         return FakePopen(stream)
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    # Each run reads the clock twice, 125.4 seconds apart.
+    clock = itertools.count(100.0, 125.4)
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     result = issue_agent.run_antigravity(tmp_path, "prompt text", model="m1", effort="high", agy_cmd=["agy"])
     assert result == "## Plan\nStep 1"
     assert seen_cmd[0] == "agy"
@@ -227,6 +232,7 @@ def test_run_antigravity_success_and_flags(
     assert "[agy] response ready (1.2s)" in err
     assert "[agy] not json" in err
     assert "[agy] [1, 2, 3]" in err
+    assert "[agy] finished in 2m 5s" in err
 
     # When model is None, --model is omitted; opt-in flags and a custom agy_cmd are forwarded.
     result = issue_agent.run_antigravity(
@@ -498,3 +504,11 @@ def test_run_antigravity_isolate_can_mount_the_repository_writable(
     assert name.startswith("implement-issue-")
     expected_mount = f"{tmp_path.resolve()}:{issue_agent.GUEST_REPO_DIR}:{agy_sandbox.GUEST_UID_GID}"
     assert msb.created == [agy_sandbox.build_create_command(name, ["--mount-dir", expected_mount])]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(0.4, "0s"), (59.6, "1m 0s"), (125.4, "2m 5s"), (3723, "1h 2m 3s")],
+)
+def test_format_duration(seconds: float, expected: str) -> None:
+    assert issue_agent.format_duration(seconds) == expected

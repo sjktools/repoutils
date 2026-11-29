@@ -12,6 +12,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -355,8 +356,19 @@ def run_antigravity(
         return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
 
 
+def format_duration(seconds: float) -> str:
+    """``seconds`` as whole hours, minutes and seconds, such as ``1h 2m 3s``, ``4m 5s`` or ``6s``."""
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
+    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
+
+
 def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path) -> str:
-    """Run ``cmd``, log the progress in its stream-json output, and return the response."""
+    """Run ``cmd``, log the progress in its stream-json output, log how long
+    it ran, and return the response."""
+    start = time.monotonic()
     try:
         proc = subprocess.Popen(
             cmd,
@@ -404,6 +416,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                     proc.kill()
                     proc.wait()
             raise
+    print(f"[agy] finished in {format_duration(time.monotonic() - start)}", file=sys.stderr, flush=True)
 
     if result_payload is not None and result_payload.get("status") != "SUCCESS":
         status = result_payload.get("status")

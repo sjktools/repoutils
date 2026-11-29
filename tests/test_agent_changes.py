@@ -108,7 +108,7 @@ def test_stage_commit_and_push_never_run_what_the_agent_planted(clone: Path, tmp
         Change("new.bin", None, None),
         Change("sub/edit.txt", 1, 1),
     ]
-    assert "+two" in agent_changes.diff(clone / ".git", work)
+    assert b"+two" in agent_changes.diff(clone / ".git", work)
     agent_changes.commit_and_push(clone / ".git", work, branch="repoutils/issue-1", message="Title\n\nCloses #1.")
 
     assert not marker.exists()
@@ -158,4 +158,4 @@ def test_stage_and_diff_take_bytes_that_are_not_utf8(clone: Path, tmp_path: Path
     agent_changes.export_worktree(clone, work)
     (work / "latin1.txt").write_bytes(b"caf\xe9\n")
     assert agent_changes.stage(clone / ".git", work) == [Change("latin1.txt", 1, 0)]
-    assert "+caf\N{REPLACEMENT CHARACTER}" in agent_changes.diff(clone / ".git", work)
+    assert b"+caf\xe9\n" in agent_changes.diff(clone / ".git", work)

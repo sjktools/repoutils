@@ -208,6 +208,21 @@ def test_main_allows_workflow_changes(monkeypatch: pytest.MonkeyPatch, capsys: p
     assert "+++ b/.github/workflows/ci.yml" in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_dry_run_prints_the_diff_bytes(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    def fake(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        (repo_dir / "latin1.txt").write_bytes(b"caf\xe9\n")
+        return "Summary"
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake)
+    assert implement_issue.main([URL, "--on-host", "--dry-run"]) == 0
+    out = capsysbinary.readouterr().out
+    assert b"+caf\xe9\n" in out
+    assert out.endswith(b"\nAdd a thing\n\nCloses #7.\n\nSummary\n")
+
+
 def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as raised:
         implement_issue.main([URL])

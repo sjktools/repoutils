@@ -60,12 +60,12 @@ def remove_git_entries(work: Path) -> list[str]:
     return removed
 
 
-def git(git_dir: Path, work: Path, *args: str, errors: str = "surrogateescape") -> str:
+def git(git_dir: Path, work: Path, *args: str) -> str:
     """The output of a Git command on git_dir with work as its work tree,
-    with SAFE_CONFIG, raising RuntimeError if it fails. Output that isn't
-    UTF-8, such as a Latin-1 file's diff, decodes with errors as the handler."""
+    with SAFE_CONFIG, raising RuntimeError if it fails. Bytes that aren't
+    UTF-8, such as in a Latin-1 file's diff, decode as surrogate escapes."""
     cmd = ["git", f"--git-dir={git_dir}", f"--work-tree={work}", *SAFE_CONFIG, *args]
-    return issue_agent.run_cmd(cmd, cwd=work, env=checkout.git_env(), errors=errors).stdout
+    return issue_agent.run_cmd(cmd, cwd=work, env=checkout.git_env(), errors="surrogateescape").stdout
 
 
 def stage(git_dir: Path, work: Path) -> list[Change]:
@@ -82,10 +82,12 @@ def stage(git_dir: Path, work: Path) -> list[Change]:
     return changes
 
 
-def diff(git_dir: Path, work: Path) -> str:
-    """The staged diff, without running an external diff or textconv program,
-    with any bytes that aren't UTF-8 replaced, so it can be printed."""
-    return git(git_dir, work, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", errors="replace")
+def diff(git_dir: Path, work: Path) -> bytes:
+    """The staged diff's bytes as Git gave them, without running an external
+    diff or textconv program."""
+    text = git(git_dir, work, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary")
+    # surrogateescape round-trips any bytes that aren't UTF-8.
+    return text.encode(errors="surrogateescape")
 
 
 def check(changes: list[Change], *, max_files: int, max_lines: int) -> None:

@@ -194,7 +194,10 @@ def _run(args: argparse.Namespace) -> int:
         title = str(issue["title"])
         body = f"Closes #{number}.\n\n{change_summary}\n"
         if args.dry_run:
-            print(agent_changes.diff(git_dir, work), end="")
+            # As bytes, so a file that isn't UTF-8 shows as it is.
+            sys.stdout.flush()
+            sys.stdout.buffer.write(agent_changes.diff(git_dir, work))
+            sys.stdout.buffer.flush()
             print(f"\n{title}\n\n{body}", end="")
             return 0
         message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."

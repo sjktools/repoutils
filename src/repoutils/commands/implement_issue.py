@@ -1,0 +1,291 @@
+"""Clone a GitHub issue's repository, implement the issue with the Antigravity
+CLI (``agy``), and open a draft pull request that closes it.
+
+Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
+image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
+with a copy of the repository's files mounted writable; with ``--on-host``, it
+runs an authenticated ``agy`` from ``PATH`` on this machine. One of the two is
+required. Reads the issue and opens the pull request with ``$GITHUB_TOKEN``,
+defaulting to ``gh auth token``, and pushes with Git's own credentials, all
+on the host, so with ``--isolate`` ``agy`` never gets a token. With
+``--on-host``, ``agy`` runs with this process's environment and the host's
+credentials, ``$GITHUB_TOKEN`` included.
+
+Only text from the repository's owner, members and collaborators goes into the
+prompt: it refuses an issue anyone else opened, and leaves out their comments,
+unless given ``--include-untrusted``. It refuses an issue that an open pull
+request closes or mentions, unless given ``--force``."""
+
+import argparse
+import os
+import shlex
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from repoutils import agent_changes, checkout, github, issue_agent, pull_request
+from repoutils.docstrings import summary
+
+PROG = "repoutils implement-issue"
+
+# The issue's open pull requests: those that close it (by a closing keyword
+# or a Development link), and the timeline events that link or mention it.
+_LINKED_PULLS = """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      closedByPullRequestsReferences(first: 100, includeClosedPrs: false) {
+        nodes { url state }
+      }
+      timelineItems(
+        first: 100, after: $cursor, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT]
+      ) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on CrossReferencedEvent { source { ... on PullRequest { url state } } }
+          ... on ConnectedEvent { subject { ... on PullRequest { url state } } }
+          ... on DisconnectedEvent { subject { ... on PullRequest { url state } } }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[str]]:
+    """The URLs of the open pull requests that close the issue, and of those
+    that only mention it, each sorted."""
+    owner, name = repo.split("/", 1)
+    closing: set[str] = set()
+    mentioning: set[str] = set()
+    # A Development link the timeline shows, until a later event removes it.
+    connected: dict[str, bool] = {}
+    cursor: str | None = None
+    while True:
+        variables: dict[str, Any] = {"owner": owner, "name": name, "number": number, "cursor": cursor}
+        issue = github.graphql(_LINKED_PULLS, variables, token)["repository"]["issue"]
+        if cursor is None:
+            nodes = issue["closedByPullRequestsReferences"]["nodes"]
+            closing |= {node["url"] for node in nodes if node and node.get("state") == "OPEN"}
+        timeline = issue["timelineItems"]
+        for event in timeline["nodes"]:
+            if not event:
+                continue
+            kind = event.get("__typename")
+            pull = event.get("source" if kind == "CrossReferencedEvent" else "subject")
+            # An empty object for an issue, which the fragments leave out.
+            if not pull or pull.get("state") != "OPEN":
+                continue
+            if kind == "CrossReferencedEvent":
+                mentioning.add(pull["url"])
+            else:
+                connected[pull["url"]] = kind == "ConnectedEvent"
+        if not timeline["pageInfo"]["hasNextPage"]:
+            break
+        cursor = timeline["pageInfo"]["endCursor"]
+    closing |= {url for url, linked in connected.items() if linked}
+    return sorted(closing), sorted(mentioning - closing)
+
+
+def build_prompt(issue_context: str) -> str:
+    """Build the headless Antigravity prompt."""
+    return (
+        "You are tasked with implementing the GitHub issue below in the repository in the "
+        "current working directory.\n"
+        "\n"
+        "Instructions:\n"
+        "1. Follow the repository's root `AGENTS.md` (loaded automatically) and any `AGENTS.md` "
+        "files in subdirectories you work in.\n"
+        "2. Study the issue description, all comments, and the relevant parts of the codebase.\n"
+        "3. Implement the issue by editing the files in the current working directory, adding or "
+        "updating tests and documentation as `AGENTS.md` asks. Run the tests and checks if you can.\n"
+        "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
+        "the changes are committed for you once you finish.\n"
+        "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
+        "written to be the body of the pull request. Say what changed and why, and how it was tested.\n"
+        "\n"
+        f"{issue_context}\n"
+    )
+
+
+def _check_linked(repo: str, number: int, branch: str, token: str, *, force: bool) -> None:
+    """Raise RuntimeError if the command's own branch has an open pull request,
+    or, unless force, if an open pull request closes or mentions the issue."""
+    if existing := pull_request.open_pr(repo, branch, token):
+        raise RuntimeError(f"Pull request {existing} from {branch} is already open for {repo}#{number}.")
+    closing, mentioning = linked_pulls(repo, number, token)
+    found = [f"{url} closes it" for url in closing] + [f"{url} mentions it" for url in mentioning]
+    if not found:
+        return
+    if not force:
+        raise RuntimeError(
+            f"{repo}#{number} has open pull requests: {'; '.join(found)} (pass --force to implement it anyway)."
+        )
+    print(f"Implementing {repo}#{number} even though {'; '.join(found)}.", file=sys.stderr)
+
+
+def _run(args: argparse.Namespace) -> int:
+    repo, number = issue_agent.parse_issue_url(args.issue_url)
+    if args.isolate and args.agy_cmd is not None:
+        raise ValueError("--isolate cannot be combined with --agy-cmd.")
+    agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
+    if not agy_cmd:
+        raise ValueError("--agy-cmd must not be empty.")
+    setup = issue_agent.setup_steps(args)
+    for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
+        if value < 1:
+            raise ValueError(f"{option} must be at least 1.")
+    branch = f"{args.branch_prefix}{number}"
+    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+
+    print(f"Checking issue {repo}#{number}...", file=sys.stderr)
+    issue, comments = issue_agent.fetch_open_issue(repo, number, token)
+    prompt_comments = issue_agent.prompt_comments(
+        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="implement"
+    )
+    _check_linked(repo, number, branch, token, force=args.force)
+    # Unlike plan-issue, it keeps a plan-issue plan in the prompt.
+    prompt = build_prompt(issue_agent.format_issue_context(issue, prompt_comments))
+
+    if args.isolate:
+        issue_agent.ensure_sandbox_volume()
+
+    with tempfile.TemporaryDirectory(prefix="issue-implement-") as tmp:
+        checkout_dir = Path(tmp) / "repo"
+        work = Path(tmp) / "work"
+        print(f"Cloning {repo} into {checkout_dir}...", file=sys.stderr)
+        issue_agent.run_cmd(
+            ["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir), "--", "--depth", "1"],
+            env=checkout.git_env(),
+        )
+        base = pull_request.prepare(checkout_dir, branch)
+        agent_changes.export_worktree(checkout_dir, work)
+
+        model_label = args.model or "default"
+        isolated_note = ", isolated in microsandbox" if args.isolate else ""
+        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
+        change_summary = issue_agent.run_antigravity(
+            work,
+            prompt,
+            model=args.model,
+            effort=args.effort,
+            agy_cmd=agy_cmd,
+            sandbox=args.sandbox,
+            # Headless agy can't edit files without it, which the microVM makes safe.
+            dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
+            isolate=args.isolate,
+            name_prefix="implement-issue",
+            read_only=False,
+            setup=setup,
+        )
+
+        if removed := agent_changes.remove_git_entries(work):
+            print(f"Ignoring the Git files agy made: {', '.join(removed)}", file=sys.stderr)
+        git_dir = checkout_dir / ".git"
+        changes = agent_changes.stage(git_dir, work)
+        if not changes:
+            raise RuntimeError(f"agy changed nothing, so there's no pull request to open for {repo}#{number}.")
+        agent_changes.check(
+            changes,
+            max_files=args.max_files,
+            max_lines=args.max_lines,
+        )
+        title = str(issue["title"])
+        body = f"Closes #{number}.\n\n{change_summary}\n"
+        if args.dry_run:
+            # As bytes, so a file that isn't UTF-8 shows as it is.
+            sys.stdout.flush()
+            sys.stdout.buffer.write(agent_changes.diff(git_dir, work))
+            sys.stdout.buffer.flush()
+            print(f"\n{title}\n\n{body}", end="")
+            return 0
+        message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
+        print(f"Pushing {branch} to {repo}...", file=sys.stderr)
+        agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
+
+    url = pull_request.create(repo, token, branch=branch, base=base, title=title, body=body, draft=not args.ready)
+    print(f"Opened {url} for {repo}#{number}.")
+    return 0
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description=summary(__doc__),
+        epilog="Reads the issue and opens the pull request with $GITHUB_TOKEN, defaulting to `gh auth token`.",
+    )
+    parser.add_argument("issue_url", help="URL to the GitHub issue")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument(
+        "--isolate",
+        action="store_true",
+        help="Run agy inside a microsandbox microVM using the agy-auth volume, with a copy of the "
+        "repository's files mounted writable, passing it --dangerously-skip-permissions",
+    )
+    where.add_argument("--on-host", action="store_true", help="Run agy on this machine")
+    parser.add_argument("--model", default=None, help="Antigravity model to use (default: agy's configured default)")
+    parser.add_argument(
+        "--effort",
+        choices=issue_agent.EFFORT_CHOICES,
+        default="medium",
+        help="Antigravity effort level (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--agy-cmd",
+        default=None,
+        help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
+    )
+    issue_agent.add_setup_arguments(parser)
+    parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="Pass --sandbox to agy to enable terminal sandboxing (default: off)",
+    )
+    parser.add_argument(
+        "--dangerously-skip-permissions",
+        action="store_true",
+        help="Pass --dangerously-skip-permissions to agy with --on-host (--isolate always passes it)",
+    )
+    parser.add_argument(
+        "--include-untrusted",
+        action="store_true",
+        help="Implement an issue opened by someone who isn't an owner, member or collaborator, "
+        "and include such people's comments (consider pairing with --isolate)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Implement the issue even if an open pull request closes or mentions it",
+    )
+    parser.add_argument(
+        "--max-files", type=int, default=100, help="Most files the change can touch (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--max-lines",
+        type=int,
+        default=5000,
+        help="Most lines the change can add and delete in all (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--branch-prefix",
+        default="repoutils/issue-",
+        help="Prefix of the branch, which ends with the issue's number (default: %(default)s)",
+    )
+    parser.add_argument("--ready", action="store_true", help="Open the pull request ready for review, not as a draft")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the diff, title and body to stdout instead of pushing and opening the pull request",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    return github.guarded(f"{github.annotation('error')}{PROG}: ", lambda: _run(args))
+
+
+run = main

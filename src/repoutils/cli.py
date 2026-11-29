@@ -78,6 +78,9 @@ GROUPS: dict[str, list[Command]] = {
         Command("post-screenshots", "post_screenshots", "Post screenshots to a PR as a comment"),
         Command("recreate-pr", "recreate_pr", "Recreate a PR as a draft and close the original"),
     ],
+    "Issues": [
+        Command("plan-issue", "plan_issue", "Plan an issue with agy and post the plan as a comment"),
+    ],
     "GitHub repository": [
         Command("github-settings", "github_settings", "Run check, dump or ensure across all GitHub settings commands"),
         Command("labels", "labels", "Check or create the issue and PR labels pyproject.toml defines"),

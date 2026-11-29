@@ -28,14 +28,6 @@ from repoutils import github as github_comments
 from repoutils.docstrings import summary
 
 
-def _author(args: argparse.Namespace, token: str) -> str:
-    """The login the token comments as, to find the earlier comment by."""
-    if args.author:
-        return str(args.author)
-    login: str = github_comments.request("GET", f"{github_comments.API_URL}/user", token)["login"]
-    return login
-
-
 def _post(args: argparse.Namespace, marker: str) -> str:
     """Posts the comment, returning what it did."""
     body = f"{marker}\n{args.body.read_text()}"
@@ -47,21 +39,20 @@ def _post(args: argparse.Namespace, marker: str) -> str:
         head = github_comments.pr_head(repo, args.pr, token)
         if not head.startswith(args.commit):
             return f"Not posting: the report is for {args.commit}, but PR #{args.pr}'s head is now {head}."
+    mode: github_comments.CommentMode
     if args.keep_previous:
-        github_comments.request(
-            "POST", f"{github_comments.API_URL}/repos/{repo}/issues/{args.pr}/comments", token, json_body={"body": body}
-        )
-        return f"Posted {args.body} to #{args.pr}."
-    if args.hide_previous:
-        # Post first, so a failure leaves the old report showing rather than none.
-        posted = github_comments.request(
-            "POST", f"{github_comments.API_URL}/repos/{repo}/issues/{args.pr}/comments", token, json_body={"body": body}
-        )
-        hidden = github_comments.hide_comments(repo, args.pr, marker, token, keep=posted["node_id"])
-        return f"Posted {args.body} to #{args.pr}, and hid {hidden} earlier comment(s)."
-    author = _author(args, token)
-    if not github_comments.upsert_comment(repo, args.pr, author, marker, body, token, create=not args.update_only):
+        mode = "keep-previous"
+    elif args.hide_previous:
+        mode = "hide-previous"
+    elif args.update_only:
+        mode = "update-only"
+    else:
+        mode = "replace"
+    hidden = github_comments.post_marked_comment(repo, args.pr, marker, body, token, mode=mode, author=args.author)
+    if hidden is None:
         return f"Not posting: #{args.pr} has no earlier comment to update."
+    if args.hide_previous:
+        return f"Posted {args.body} to #{args.pr}, and hid {hidden} earlier comment(s)."
     return f"Posted {args.body} to #{args.pr}."
 
 

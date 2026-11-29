@@ -69,13 +69,14 @@ def string_list(table: dict[str, Any], key: str, default: list[str], where: str)
 
 def expand_globs(patterns: list[str]) -> list[str]:
     """patterns, with each one that has a glob character (``*``, ``?`` or
-    ``[``) replaced by the files it matches, sorted. ``**`` matches any number
-    of directories, so ``docs/**/*.md`` is every Markdown file under ``docs/``,
-    and a pattern that matches nothing, such as one for a missing directory,
-    adds nothing. A path that's given more than once is kept once."""
+    ``[``), and isn't itself a file, replaced by the files it matches, sorted.
+    ``**`` matches any number of directories, so ``docs/**/*.md`` is every
+    Markdown file under ``docs/``, and a pattern that matches nothing, such as
+    one for a missing directory, adds nothing. A path that's given more than
+    once is kept once."""
     paths: dict[str, None] = {}
     for pattern in patterns:
-        if any(c in pattern for c in "*?["):
+        if any(c in pattern for c in "*?[") and not Path(pattern).is_file():
             paths.update(dict.fromkeys(sorted(p for p in glob.glob(pattern, recursive=True) if Path(p).is_file())))
         else:
             paths[pattern] = None

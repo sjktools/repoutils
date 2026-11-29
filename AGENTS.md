@@ -66,7 +66,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
   agy works on a copy of the checkout's files without `.git`.
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
-  It also refuses a change that touches `.github/`, or is over a size limit.
+  It also refuses a change over a size limit.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces` and `check-prose` share.
   It skips code fences, and splits a document's prose into sentences or gives its prose lines.

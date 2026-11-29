@@ -181,7 +181,6 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     ("edits", "args", "error"),
     [
         ({}, [], "agy changed nothing, so there's no pull request to open for o/r#7"),
-        ({".github/workflows/ci.yml": "on: push\n"}, [], "pass --allow-workflow-changes"),
         ({"a": "1\n", "b": "2\n"}, ["--max-files", "1"], "more than --max-files 1"),
     ],
 )
@@ -202,7 +201,7 @@ def test_main_refuses_the_change(
 @pytest.mark.usefixtures("no_links", "origin")
 def test_main_allows_workflow_changes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(issue_agent, "run_antigravity", _agent({".github/workflows/ci.yml": "on: push\n"}, []))
-    assert implement_issue.main([URL, "--on-host", "--allow-workflow-changes", "--dry-run"]) == 0
+    assert implement_issue.main([URL, "--on-host", "--dry-run"]) == 0
     assert "+++ b/.github/workflows/ci.yml" in capsys.readouterr().out
 
 

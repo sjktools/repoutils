@@ -22,9 +22,6 @@ from repoutils import checkout, issue_agent, pull_request
 
 # Turn off whatever in the host's own Git configuration would run a program.
 SAFE_CONFIG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
-# The paths a change can't touch without --allow-workflow-changes, as a
-# pull_request workflow on a pushed branch runs with the repository's secrets.
-PROTECTED_PREFIXES = (".github/",)
 
 
 @dataclass(frozen=True)
@@ -89,17 +86,9 @@ def diff(git_dir: Path, work: Path) -> str:
     return git(git_dir, work, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary")
 
 
-def check(changes: list[Change], *, allow_workflow_changes: bool, max_files: int, max_lines: int) -> None:
-    """Raise RuntimeError if changes touch a PROTECTED_PREFIXES path without
-    allow_workflow_changes, change more than max_files files, or add and
-    delete more than max_lines lines in all."""
-    if not allow_workflow_changes:
-        protected = [change.path for change in changes if change.path.startswith(PROTECTED_PREFIXES)]
-        if protected:
-            raise RuntimeError(
-                f"The change touches {', '.join(protected)}, which pull_request workflows could use to "
-                "read the repository's secrets, so it stops here (pass --allow-workflow-changes to allow it)."
-            )
+def check(changes: list[Change], *, max_files: int, max_lines: int) -> None:
+    """Raise RuntimeError if changes touch more than max_files files, or add
+    and delete more than max_lines lines in all."""
     if len(changes) > max_files:
         raise RuntimeError(f"The change touches {len(changes)} files, more than --max-files {max_files}.")
     lines = sum((change.added or 0) + (change.deleted or 0) for change in changes)

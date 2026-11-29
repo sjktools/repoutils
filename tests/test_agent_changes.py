@@ -135,19 +135,16 @@ def test_git_failure_is_a_runtime_error(clone: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("changes", "allow", "error"),
+    ("changes", "error"),
     [
-        ([Change(".github/workflows/ci.yml", 1, 0)], False, r"touches \.github/workflows/ci\.yml"),
-        ([Change(".github/workflows/ci.yml", 1, 0)], True, None),
-        ([Change(".githubx", 1, 0), Change("docs/.github/x", 1, 0)], False, None),
-        ([Change(f"f{n}", 1, 0) for n in range(4)], False, "touches 4 files, more than --max-files 3"),
-        ([Change("a", 6, 4), Change("b", None, None)], False, None),
-        ([Change("a", 6, 5)], False, "adds and deletes 11 lines, more than --max-lines 10"),
+        ([Change(f"f{n}", 1, 0) for n in range(4)], "touches 4 files, more than --max-files 3"),
+        ([Change("a", 6, 4), Change("b", None, None)], None),
+        ([Change("a", 6, 5)], "adds and deletes 11 lines, more than --max-lines 10"),
     ],
 )
-def test_check(changes: list[Change], allow: bool, error: str | None) -> None:
+def test_check(changes: list[Change], error: str | None) -> None:
     if error is None:
-        agent_changes.check(changes, allow_workflow_changes=allow, max_files=3, max_lines=10)
+        agent_changes.check(changes, max_files=3, max_lines=10)
     else:
         with pytest.raises(RuntimeError, match=error):
-            agent_changes.check(changes, allow_workflow_changes=allow, max_files=3, max_lines=10)
+            agent_changes.check(changes, max_files=3, max_lines=10)

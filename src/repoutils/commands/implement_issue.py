@@ -12,8 +12,7 @@ on the host, so ``agy`` never gets a token.
 Only text from the repository's owner, members and collaborators goes into the
 prompt: it refuses an issue anyone else opened, and leaves out their comments,
 unless given ``--include-untrusted``. It refuses an issue that an open pull
-request closes or mentions, unless given ``--force``, and a change to
-``.github/``, unless given ``--allow-workflow-changes``."""
+request closes or mentions, unless given ``--force``."""
 
 import argparse
 import os
@@ -103,8 +102,7 @@ def build_prompt(issue_context: str) -> str:
         "updating tests and documentation as `AGENTS.md` asks. Run the tests and checks if you can.\n"
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
         "the changes are committed for you once you finish.\n"
-        "5. Do not change anything under `.github/` unless the issue asks for it.\n"
-        "6. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
+        "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
         "written to be the body of the pull request. Say what changed and why, and how it was tested.\n"
         "\n"
         f"{issue_context}\n"
@@ -185,7 +183,6 @@ def _run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"agy changed nothing, so there's no pull request to open for {repo}#{number}.")
         agent_changes.check(
             changes,
-            allow_workflow_changes=args.allow_workflow_changes,
             max_files=args.max_files,
             max_lines=args.max_lines,
         )
@@ -251,11 +248,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--force",
         action="store_true",
         help="Implement the issue even if an open pull request closes or mentions it",
-    )
-    parser.add_argument(
-        "--allow-workflow-changes",
-        action="store_true",
-        help="Allow a change to .github/, whose workflows could read the repository's secrets",
     )
     parser.add_argument(
         "--max-files", type=int, default=100, help="Most files the change can touch (default: %(default)s)"

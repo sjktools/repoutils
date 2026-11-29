@@ -192,30 +192,27 @@ def run_antigravity(
     *,
     model: str | None = None,
     effort: str,
+    agy_cmd: list[str] | None = None,
+    sandbox: bool = False,
+    dangerously_skip_permissions: bool = False,
 ) -> str:
     """Run Antigravity CLI in headless streaming plan mode, printing progress to stderr."""
-    cmd = ["agy", "-p", prompt]
+    base_cmd = list(agy_cmd) if agy_cmd is not None else ["agy"]
+    if not base_cmd:
+        raise ValueError("--agy-cmd must not be empty.")
+    cmd = [*base_cmd, "-p", prompt]
     if model is not None:
         cmd.extend(["--model", model])
-    cmd.extend(
-        [
-            "--effort",
-            effort,
-            "--mode",
-            "plan",
-            "--sandbox",
-            "--disable-slash-commands",
-            "--output-format",
-            "stream-json",
-        ]
-    )
-    # Strip GitHub tokens so untrusted repo/issue content processed by agy cannot access them.
-    env = {k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_TOKEN"}}
+    cmd.extend(["--effort", effort, "--mode", "plan"])
+    if sandbox:
+        cmd.append("--sandbox")
+    if dangerously_skip_permissions:
+        cmd.append("--dangerously-skip-permissions")
+    cmd.extend(["--disable-slash-commands", "--output-format", "stream-json"])
     try:
         proc = subprocess.Popen(
             cmd,
             cwd=repo_dir,
-            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=None,  # Let agy diagnostics/warnings stream directly to terminal.
@@ -321,6 +318,9 @@ def post_marked_comment(
 
 def _run(args: argparse.Namespace) -> int:
     repo, number = parse_issue_url(args.issue_url)
+    agy_cmd = shlex.split(args.agy_cmd)
+    if not agy_cmd:
+        raise ValueError("--agy-cmd must not be empty.")
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -356,6 +356,9 @@ def _run(args: argparse.Namespace) -> int:
             prompt,
             model=args.model,
             effort=args.effort,
+            agy_cmd=agy_cmd,
+            sandbox=args.sandbox,
+            dangerously_skip_permissions=args.dangerously_skip_permissions,
         )
 
     if args.dry_run:
@@ -409,6 +412,21 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--author",
         help="Login the token comments as (default: looked up for replace/update-only)",
+    )
+    parser.add_argument(
+        "--agy-cmd",
+        default="agy",
+        help="Command prefix used to invoke Antigravity (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="Pass --sandbox to agy to enable terminal sandboxing",
+    )
+    parser.add_argument(
+        "--dangerously-skip-permissions",
+        action="store_true",
+        help="Pass --dangerously-skip-permissions to agy",
     )
     parser.add_argument(
         "--dry-run",

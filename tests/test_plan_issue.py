@@ -180,10 +180,8 @@ def test_format_issue_context_filters_marker_and_handles_missing_fields() -> Non
 def test_run_antigravity_success_and_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("GITHUB_TOKEN", "secret-gh-token")
-    monkeypatch.setenv("GH_TOKEN", "secret-gh-cli-token")
     seen_cmd: list[str] = []
-    seen_env: dict[str, str] = {}
+    seen_kwargs: dict[str, Any] = {}
     stream = [
         "\n",
         "not json\n",
@@ -207,8 +205,8 @@ def test_run_antigravity_success_and_flags(
     def fake_popen(cmd: list[str], **kwargs: Any) -> FakePopen:
         seen_cmd.clear()
         seen_cmd.extend(cmd)
-        seen_env.clear()
-        seen_env.update(kwargs["env"])
+        seen_kwargs.clear()
+        seen_kwargs.update(kwargs)
         assert kwargs["cwd"] == tmp_path
         assert kwargs["stdin"] == subprocess.DEVNULL
         return FakePopen(stream)
@@ -216,12 +214,13 @@ def test_run_antigravity_success_and_flags(
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     result = plan_issue.run_antigravity(tmp_path, "prompt text", model="m1", effort="high")
     assert result == "## Plan\nStep 1"
+    assert seen_cmd[0] == "agy"
     assert "--model" in seen_cmd and "m1" in seen_cmd
     assert "--mode" in seen_cmd and "plan" in seen_cmd
-    assert "--sandbox" in seen_cmd
+    assert "--sandbox" not in seen_cmd
+    assert "--dangerously-skip-permissions" not in seen_cmd
     assert "--disable-slash-commands" in seen_cmd
-    assert "GITHUB_TOKEN" not in seen_env
-    assert "GH_TOKEN" not in seen_env
+    assert "env" not in seen_kwargs
     err = capsys.readouterr().err
     assert "[agy] started (conversation conv-1)" in err
     assert "[agy] tool: rg..." in err
@@ -229,10 +228,24 @@ def test_run_antigravity_success_and_flags(
     assert "[agy] not json" in err
     assert "[agy] [1, 2, 3]" in err
 
-    # When model is None, --model is omitted so agy uses its configured default.
-    result = plan_issue.run_antigravity(tmp_path, "prompt text", model=None, effort="medium")
+    # When model is None, --model is omitted; opt-in flags and custom agy_cmd are forwarded.
+    result = plan_issue.run_antigravity(
+        tmp_path,
+        "prompt text",
+        model=None,
+        effort="medium",
+        agy_cmd=["msb", "run", "img", "--", "agy"],
+        sandbox=True,
+        dangerously_skip_permissions=True,
+    )
     assert result == "## Plan\nStep 1"
+    assert seen_cmd[:5] == ["msb", "run", "img", "--", "agy"]
     assert "--model" not in seen_cmd
+    assert "--sandbox" in seen_cmd
+    assert "--dangerously-skip-permissions" in seen_cmd
+
+    with pytest.raises(ValueError, match="--agy-cmd must not be empty"):
+        plan_issue.run_antigravity(tmp_path, "prompt text", effort="medium", agy_cmd=[])
 
 
 def test_run_antigravity_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -404,12 +417,33 @@ def test_main_dry_run_and_post(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(plan_issue, "run_cmd", fake_run_cmd)
-    monkeypatch.setattr(plan_issue, "run_antigravity", lambda *a, **kw: "## My Plan")
+    agy_calls: list[dict[str, Any]] = []
+
+    def fake_agy(*args: Any, **kw: Any) -> str:
+        agy_calls.append(kw)
+        return "## My Plan"
+
+    monkeypatch.setattr(plan_issue, "run_antigravity", fake_agy)
     monkeypatch.setattr(plan_issue, "_resolve_author", lambda author, tok: "alice")
 
-    assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
+    assert (
+        plan_issue.main(
+            [
+                "https://github.com/o/r/issues/8",
+                "--dry-run",
+                "--agy-cmd",
+                "msb run img -- agy",
+                "--sandbox",
+                "--dangerously-skip-permissions",
+            ]
+        )
+        == 0
+    )
     assert capsys.readouterr().out.strip() == "## My Plan"
     assert clone_cmds[-1][:4] == ["gh", "repo", "clone", "github.com/o/r"]
+    assert agy_calls[-1]["agy_cmd"] == ["msb", "run", "img", "--", "agy"]
+    assert agy_calls[-1]["sandbox"] is True
+    assert agy_calls[-1]["dangerously_skip_permissions"] is True
 
     posted: list[dict[str, Any]] = []
 
@@ -449,6 +483,11 @@ def test_main_replace_resolves_author_before_cloning(
 def test_main_invalid_url_returns_1(capsys: pytest.CaptureFixture[str]) -> None:
     assert plan_issue.main(["https://example.com/o/r/issues/1"]) == 1
     assert "Not a GitHub issue URL" in capsys.readouterr().err
+
+
+def test_main_empty_agy_cmd_returns_1(capsys: pytest.CaptureFixture[str]) -> None:
+    assert plan_issue.main(["https://github.com/o/r/issues/1", "--agy-cmd", "   "]) == 1
+    assert "--agy-cmd must not be empty" in capsys.readouterr().err
 
 
 def test_build_prompt_includes_context() -> None:

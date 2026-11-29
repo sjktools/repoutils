@@ -63,7 +63,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | `wait-for-base-coverage` | Waits until the base commit of a pull request has a `coverage/project` commit status so that `post-patch-coverage` can compare coverage. |
 | `post-screenshots` | Uploads PNG files from a directory and posts them to a pull request in a comment. |
 | `recreate-pr` | Recreates a pull request as a draft from the same branch and closes the original pull request. |
-| `plan-issue` | Clones the repository of an open GitHub issue, generates an implementation plan with `agy` in sandboxed plan mode, and posts it as a marked comment on the issue (or prints it with `--dry-run`). |
+| `plan-issue` | Clones the repository of an open GitHub issue, generates an implementation plan with `agy` in plan mode, and posts it as a marked comment on the issue (or prints it with `--dry-run`). |
 | `github-settings` | Runs `check`, `ensure` or `dump` across all GitHub settings commands below. `check` and `ensure` skip commands not configured in `pyproject.toml`, and `dump` runs all commands. |
 | `labels` | Checks or creates the issue labels defined in `pyproject.toml`, or prints the labels that exist in the repository. |
 | `repo-settings` | Checks or updates the repository settings defined in `pyproject.toml`, or prints the current settings of the repository. |

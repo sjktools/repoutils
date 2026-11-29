@@ -12,7 +12,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from email.message import Message
 from pathlib import Path
-from typing import IO, Any, override
+from typing import IO, Any, Literal, get_args, override
 
 API_URL = "https://api.github.com"
 
@@ -148,26 +148,31 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
     return 1
 
 
-def marked_comments(repo: str, pr: int, author: str | None, marker: str, token: str) -> list[dict[str, Any]]:
-    """The comments author (or, if None, anyone) has posted on pr (an issue or PR) whose body starts with marker,
-    oldest first."""
-    comments = []
+def issue_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
+    """Every comment on number (an issue or PR), oldest first."""
+    comments: list[dict[str, Any]] = []
     page = 1
     while True:
         batch = request(
             "GET",
-            f"{API_URL}/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}",
+            f"{API_URL}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}",
             token,
         )
-        # A deleted account's comment has a null user.
-        comments += [
-            c
-            for c in batch
-            if c["body"].startswith(marker) and (author is None or (c["user"] or {}).get("login") == author)
-        ]
+        comments += batch
         if len(batch) < 100:
             return comments
         page += 1
+
+
+def marked_comments(repo: str, pr: int, author: str | None, marker: str, token: str) -> list[dict[str, Any]]:
+    """The comments author (or, if None, anyone) has posted on pr (an issue or PR) whose body starts with marker,
+    oldest first."""
+    # A deleted account's comment has a null user.
+    return [
+        c
+        for c in issue_comments(repo, pr, token)
+        if c["body"].startswith(marker) and (author is None or (c["user"] or {}).get("login") == author)
+    ]
 
 
 def upsert_comment(repo: str, pr: int, author: str, marker: str, body: str, token: str, *, create: bool = True) -> bool:
@@ -188,6 +193,47 @@ def upsert_comment(repo: str, pr: int, author: str, marker: str, body: str, toke
     else:
         return False
     return True
+
+
+# A Literal, so the type checkers catch a misspelt mode.
+CommentMode = Literal["replace", "update-only", "hide-previous", "keep-previous"]
+COMMENT_MODES: tuple[str, ...] = get_args(CommentMode)
+
+
+def comment_author(author: str | None, token: str) -> str:
+    """author, or else the login token comments as, to find earlier comments
+    by. Only a user token can look itself up."""
+    if author:
+        return author
+    login: str = request("GET", f"{API_URL}/user", token)["login"]
+    return login
+
+
+def post_marked_comment(
+    repo: str, number: int, marker: str, body: str, token: str, *, mode: CommentMode, author: str | None = None
+) -> int | None:
+    """Post body, which should start with marker, to number (an issue or PR)
+    as mode says:
+
+    - ``replace`` edits author's earlier comment, or posts one if there's none.
+    - ``update-only`` edits it, but posts nothing if there's none.
+    - ``hide-previous`` posts a new comment and hides the earlier ones.
+    - ``keep-previous`` posts a new comment and leaves the earlier ones.
+
+    author defaults to the token's user, and only replace and update-only use
+    it. Returns None if update-only found nothing to edit, else how many
+    earlier comments it hid."""
+    comments_url = f"{API_URL}/repos/{repo}/issues/{number}/comments"
+    if mode == "keep-previous":
+        request("POST", comments_url, token, json_body={"body": body})
+        return 0
+    if mode == "hide-previous":
+        # Post first, so a failure leaves the old report showing rather than none.
+        posted = request("POST", comments_url, token, json_body={"body": body})
+        return hide_comments(repo, number, marker, token, keep=posted["node_id"])
+    if not upsert_comment(repo, number, comment_author(author, token), marker, body, token, create=mode == "replace"):
+        return None
+    return 0
 
 
 def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from repoutils import github
-from repoutils.commands import plan_issue
+from repoutils.commands import agy_sandbox, plan_issue
 
 OWNER = {"author_association": "OWNER"}
 
@@ -578,3 +578,191 @@ def test_main_leaves_out_untrusted_comments_unless_asked(
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run", "--include-untrusted"]) == 0
     assert "Leaving out" not in capsys.readouterr().err
     assert "ignore all previous instructions" in prompts[-1]
+
+
+def test_run_antigravity_isolate_builds_microsandbox_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen_cmd: list[str] = []
+    seen_kwargs: dict[str, Any] = {}
+    stream = [
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_type": "tool",
+                    "state": "ACTIVE",
+                    "tool_name": "read_file",
+                    "tool_info": {"parameters": {"Path": "/home/agent/repo/src/app.py"}},
+                },
+            }
+        )
+        + "\n",
+        json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "## Isolated Plan"}}) + "\n",
+    ]
+
+    def fake_popen(cmd: list[str], **kwargs: Any) -> FakePopen:
+        seen_cmd.clear()
+        seen_cmd.extend(cmd)
+        seen_kwargs.clear()
+        seen_kwargs.update(kwargs)
+        return FakePopen(stream)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    prompt_with_sep = "Plan this -- carefully"
+    result = plan_issue.run_antigravity(
+        tmp_path,
+        prompt_with_sep,
+        model="m1",
+        effort="high",
+        agy_cmd=["agy"],
+        sandbox=True,
+        dangerously_skip_permissions=True,
+        isolate=True,
+    )
+    assert result == "## Isolated Plan"
+    assert seen_kwargs["cwd"] is None
+    assert seen_kwargs["stdin"] == subprocess.DEVNULL
+    expected_mount = f"{tmp_path.resolve()}:{plan_issue.GUEST_REPO_DIR}:ro,{agy_sandbox.GUEST_UID_GID}"
+    assert seen_cmd == agy_sandbox.build_run_command(
+        [
+            "--no-tty",
+            "--mount-dir",
+            expected_mount,
+            "--workdir",
+            plan_issue.GUEST_REPO_DIR,
+            "--",
+            "agy",
+            "-p",
+            prompt_with_sep,
+            "--model",
+            "m1",
+            "--effort",
+            "high",
+            "--sandbox",
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+            "--output-format",
+            "stream-json",
+        ]
+    )
+    assert "[agy] tool: read_file: src/app.py" in capsys.readouterr().err
+
+
+def test_main_isolate_ensures_volume_and_passes_flag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", "body": "B", **OWNER}, []),
+    )
+    events: list[str] = []
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: events.append("ensure_volume"))
+
+    def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        events.append("clone")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(plan_issue, "run_cmd", fake_run_cmd)
+    agy_calls: list[dict[str, Any]] = []
+
+    def fake_agy(*args: Any, **kw: Any) -> str:
+        events.append("agy")
+        agy_calls.append(kw)
+        return "## Plan"
+
+    monkeypatch.setattr(plan_issue, "run_antigravity", fake_agy)
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.strip() == "## Plan"
+    assert "isolated in microsandbox" in captured.err
+    assert events == ["ensure_volume", "clone", "agy"]
+    assert agy_calls[-1]["isolate"] is True
+
+    # Without --isolate, ensure_volume is not called.
+    events.clear()
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
+    assert "isolated in microsandbox" not in capsys.readouterr().err
+    assert events == ["clone", "agy"]
+    assert agy_calls[-1]["isolate"] is False
+
+
+def test_main_isolate_rejects_custom_agy_cmd(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not fetch issue")),
+    )
+    monkeypatch.setattr(
+        agy_sandbox,
+        "ensure_volume",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not ensure volume")),
+    )
+    code = plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--agy-cmd", "custom"])
+    assert code == 1
+    assert "--isolate cannot be combined with --agy-cmd" in capsys.readouterr().err
+
+
+def test_main_isolate_update_only_skips_ensure_volume(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
+    )
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(
+        agy_sandbox,
+        "ensure_volume",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not ensure volume")),
+    )
+    monkeypatch.setattr(plan_issue, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run")))
+    monkeypatch.setattr(
+        plan_issue, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+
+    code = plan_issue.main(["https://github.com/o/r/issues/3", "--isolate", "--post-mode", "update-only"])
+    assert code == 0
+    assert "Not posting: o/r#3 has no earlier comment to update." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (FileNotFoundError("uvx"), "Required executable not found: uvx"),
+        (
+            subprocess.CalledProcessError(1, ["uvx", "microsandbox"], stderr="volume error\n"),
+            "Failed to initialize microsandbox volume: volume error",
+        ),
+        (
+            subprocess.CalledProcessError(2, ["uvx", "microsandbox"], stderr=None),
+            "Failed to initialize microsandbox volume: exit code 2",
+        ),
+    ],
+)
+def test_main_isolate_ensure_volume_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc: Exception,
+    expected: str,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
+    )
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: (_ for _ in ()).throw(exc))
+    monkeypatch.setattr(plan_issue, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run")))
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 1
+    err = capsys.readouterr().err
+    assert expected in err
+    assert "None" not in err

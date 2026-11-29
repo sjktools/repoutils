@@ -79,7 +79,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 
 These commands require a GitHub token:
 
-- any command that posts to a pull request, and `post-coverage-status`
+- any command that posts to an issue or a pull request, and `find-comment` and `post-coverage-status`
 - the `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `secrets`, `variables`, `deploy-keys`, `security-settings`, `dependabot-uv`, `dependabot-merge`, `github-releases`, `autofix` and `testpypi` commands
 - `bump-version --pr` and `downstream bump --pr`
 - `release-tag release`

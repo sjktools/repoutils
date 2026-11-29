@@ -123,7 +123,7 @@ uvx repoutils post-comment "$number" greeting.md --name greeting --repo owner/na
 Two runs that start at the same time can both find no comment, and both post one.
 If only one comment must exist, use no option, which edits the earlier comment instead of adding a second one.
 
-`post-comment` exits with `0` when it posted or edited the comment, or when it posted nothing because of `--update-only`.
+`post-comment` exits with `0` when it posted or edited the comment, or when it posted nothing because of `--update-only` or `--commit`.
 It exits with `1` on an error, and with `2` when the arguments are not correct.
 
 `--commit` makes the command post nothing if the head commit of a pull request is not that commit.

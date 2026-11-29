@@ -17,11 +17,11 @@ the previous ``actions.lock`` (or removes a newly created one) as well.
 import argparse
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from repoutils.docstrings import summary
+from repoutils.github import guarded
 from repoutils.locked_actions import ACTIONS_LOCK
 
 # actions.lock's sections, its dependencies' entries, and their commits, in
@@ -71,8 +71,7 @@ def verify(root: Path) -> None:
 def _default_moved_error(moved: list[str], where: str) -> str:
     return (
         f"{where} locked {', '.join(moved)} at another commit than {ACTIONS_LOCK} did, "
-        "so actions.lock was restored; pass --allow-moved (or run `gh actions-lock --relock`) "
-        "if advancing those pins is intended"
+        "so actions.lock was restored; pass --allow-moved if advancing those pins is intended"
     )
 
 
@@ -122,27 +121,10 @@ def lock(
 
 
 def main(directory: Path = Path(), *, allow_moved: bool = False) -> int:
-    try:
-        lock(directory, create=True, allow_moved=allow_moved)
-    except FileNotFoundError as error:
-        print(f"repoutils actions-lock: can't run gh: {error}", file=sys.stderr)
-        return 1
-    except OSError as error:
-        print(f"repoutils actions-lock: {error}", file=sys.stderr)
-        return 1
-    except subprocess.CalledProcessError as error:
-        command = " ".join(str(part) for part in error.cmd) if isinstance(error.cmd, list) else str(error.cmd)
-        print(f"repoutils actions-lock: `{command}` failed (exit {error.returncode})", file=sys.stderr)
-        for stream in (error.stdout, error.stderr):
-            if stream:
-                text = stream if isinstance(stream, str) else stream.decode(errors="replace")
-                if text.strip():
-                    print(text.rstrip(), file=sys.stderr)
-        return 1
-    except RuntimeError as error:
-        print(f"repoutils actions-lock: {error}", file=sys.stderr)
-        return 1
-    return 0
+    def regenerate() -> None:
+        lock(directory, allow_moved=allow_moved)
+
+    return guarded("repoutils actions-lock: ", regenerate)
 
 
 def run(argv: list[str]) -> int:

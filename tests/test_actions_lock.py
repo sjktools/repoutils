@@ -218,11 +218,11 @@ def test_main_reports_missing_gh(
     root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def run(*args: Any, **kwargs: Any) -> None:
-        raise FileNotFoundError("No such file or directory: 'gh'")
+        raise FileNotFoundError(2, "No such file or directory", "gh")
 
     monkeypatch.setattr(subprocess, "run", run)
     assert actions_lock.main(root) == 1
-    assert "can't run gh" in capsys.readouterr().err
+    assert capsys.readouterr().err == "repoutils actions-lock: [Errno 2] No such file or directory: 'gh'\n"
 
 
 def test_main_reports_os_error(root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -234,18 +234,15 @@ def test_main_reports_os_error(root: Path, monkeypatch: pytest.MonkeyPatch, caps
     assert "permission denied" in capsys.readouterr().err
 
 
-def test_main_reports_called_process_error_streams(
+def test_main_reports_called_process_error(
     root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def run(command: list[str], **kwargs: Any) -> None:
-        raise subprocess.CalledProcessError(2, command, output="verify stdout\n", stderr="verify stderr\n")
+        raise subprocess.CalledProcessError(2, command, stderr="not authenticated\n")
 
     monkeypatch.setattr(subprocess, "run", run)
     assert actions_lock.main(root) == 1
-    err = capsys.readouterr().err
-    assert "`gh actions-lock` failed (exit 2)" in err
-    assert "verify stdout" in err
-    assert "verify stderr" in err
+    assert capsys.readouterr().err == "repoutils actions-lock: gh actions-lock failed:\nnot authenticated\n\n"
 
 
 def test_main_reports_moved_commit_and_restores(

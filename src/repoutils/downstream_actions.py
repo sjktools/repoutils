@@ -159,11 +159,6 @@ def move(root: Path, ref: str, moving: list[Use]) -> list[str]:
     return sorted(files)
 
 
-def locked_commits(text: str) -> dict[str, str]:
-    """The commit an actions.lock's text records for each action under dependencies."""
-    return actions_lock.locked_commits(text)
-
-
 def _moved_error(moved: list[str], where: str) -> str:
     return (
         f"{where} locks {', '.join(moved)} at another commit than {ACTIONS_LOCK} does, though the bump "

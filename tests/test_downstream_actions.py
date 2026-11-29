@@ -248,14 +248,6 @@ dependencies:
 """
 
 
-def test_locked_commits() -> None:
-    assert downstream_actions.locked_commits(LOCK) == {
-        "u/up/.github/actions/x@v0.3.0": "sha1-aaa",
-        "actions/checkout@v7.0.1": "sha1-bbb",
-        "v/w@main": "sha1-ccc",
-    }
-
-
 def test_check_kept_allows_new_entries() -> None:
     new = LOCK.replace("x@v0.3.0", "x@v0.4.0").replace("sha1-aaa", "sha1-ddd")
     downstream_actions.check_kept(LOCK.encode(), new.encode(), "new.lock")

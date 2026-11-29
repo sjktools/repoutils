@@ -342,7 +342,10 @@ def test_runs_actions_lock(body: object, runs: bool) -> None:
 def test_actions_lock_body_check() -> None:
     recipes = standard_recipes()
     bad = parse_dump(dump(recipes, bodies={"actions-lock": [["gh actions-lock"]]}))
-    assert problems(bad, ALL_FEATURES) == (["`actions-lock` doesn't run `repoutils actions-lock`."], [])
+    assert problems(bad, ALL_FEATURES) == (
+        ["`actions-lock` doesn't run `repoutils actions-lock`."],
+        [BY_NAME["actions-lock"]],
+    )
     # Omitting actions-lock skips the body check too.
     omitted = Settings(
         features=frozenset(config.FEATURES),

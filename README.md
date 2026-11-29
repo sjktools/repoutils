@@ -980,7 +980,7 @@ The command fails in these cases:
 
 The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
 It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
-For each missing recipe, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
+For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.
 The command matches that assignment loosely, because projects run `repoutils` in different ways.
 The command accepts the `repoutils` variable followed by a string that starts with ` git-config-setup`, or a single string that runs `repoutils git-config-setup`.

@@ -22,7 +22,8 @@ always come from the current directory's ``pyproject.toml``, even with
   relocks when an incremental ``gh actions-lock`` fails ``--verify``.
 
 It doesn't compare any other recipe's body or doc comment with the standard
-one, as a project may have a reason to change them. For each missing recipe, it
+one, as a project may have a reason to change them. For each missing recipe,
+and for an ``actions-lock`` that doesn't run ``repoutils actions-lock``, it
 prints the standard text, ready to paste, and the same for a missing eager
 assignment.
 
@@ -319,7 +320,7 @@ class Settings:
 
 
 def problems(justfile: Justfile, settings: Settings) -> tuple[list[str], list[Recipe]]:
-    """What in the justfile breaks the standard, and the standard recipes it lacks."""
+    """What in the justfile breaks the standard, and the standard recipes it lacks or must replace."""
     found: list[str] = []
     missing: list[Recipe] = []
     standard = settings.standard()
@@ -352,6 +353,7 @@ def problems(justfile: Justfile, settings: Settings) -> tuple[list[str], list[Re
         targets = justfile.resolve("actions-lock") | justfile.reached("actions-lock")
         if not any(runs_actions_lock(justfile.bodies.get(name)) for name in targets):
             found.append("`actions-lock` doesn't run `repoutils actions-lock`.")
+            missing.append(BY_NAME["actions-lock"])
     return found, missing
 
 
@@ -391,7 +393,7 @@ def main(just: str = "just", exit_zero: bool = False, justfile_path: str | None 
     for problem in found:
         print(f"- {problem}")
     if missing:
-        print("\nThe standard text of the missing recipes, to paste into the justfile:")
+        print("\nThe standard text of the missing or outdated recipes, to paste into the justfile:")
         for recipe in missing:
             print(f"\n{settings.text(recipe)}", end="")
     if no_setup:

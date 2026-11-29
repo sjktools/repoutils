@@ -206,23 +206,25 @@ def build_run_command(args: list[str]) -> list[str]:
     ]
 
 
+def ensure_volume(name: str = VOLUME_NAME) -> None:
+    if not volume_exists(name):
+        token = load_host_token()
+        if token is not None:
+            print(
+                f"Initializing named volume {name!r} with host token, settings.json, and onboarding.json...",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"No valid local token found; initializing {name!r} with settings.json and onboarding.json only.",
+                file=sys.stderr,
+            )
+        seed_volume(name, token)
+
+
 def main(args: list[str]) -> int:
     try:
-        if not volume_exists(VOLUME_NAME):
-            token = load_host_token()
-            if token is not None:
-                print(
-                    f"Initializing named volume {VOLUME_NAME!r} with host token, settings.json, and onboarding.json...",
-                    file=sys.stderr,
-                )
-            else:
-                print(
-                    f"No valid local token found; initializing {VOLUME_NAME!r} "
-                    "with settings.json and onboarding.json only.",
-                    file=sys.stderr,
-                )
-            seed_volume(VOLUME_NAME, token)
-
+        ensure_volume(VOLUME_NAME)
         cmd = build_run_command(args)
         os.execvp(cmd[0], cmd)
     except FileNotFoundError as error:

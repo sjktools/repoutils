@@ -172,6 +172,14 @@ def test_stats_show_the_rates_of_a_file_too_short_to_judge(project: Path, capsys
     ]
 
 
+def test_default_files_take_docs(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (project / "docs").mkdir()
+    (project / "docs" / "how.md").write_text("")
+    assert check_prose.files() == ["AGENTS.md", "README.md", "docs/how.md"]
+    assert check_prose.main() == 0
+    assert capsys.readouterr().out == "docs/how.md: 0 sentences, too few to judge (min-sentences is 15).\n"
+
+
 def test_no_files(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert check_prose.main() == 0
     assert capsys.readouterr().out == "No files to check.\n"

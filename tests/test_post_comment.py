@@ -39,7 +39,7 @@ class FakeGitHub:
         nodes = self.comments[page * per_page : (page + 1) * per_page]
         more = page + 1 < self.pages
         comments = {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(page + 1) if more else None}}
-        return {"data": {"repository": {"pullRequest": {"comments": comments}}}}
+        return {"data": {"repository": {"issueOrPullRequest": {"comments": comments}}}}
 
     def hidden(self) -> list[str]:
         return [b["variables"]["id"] for _, _, b in self.calls if b and "minimizeComment" in b.get("query", "")]
@@ -229,7 +229,7 @@ class PostCommentEditTests(TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
             post_comment_main(["7", "r.md", "--name", "x", "--update-only", "--hide-previous"])
-        self.assertIn("can't go with --hide-previous", err.getvalue())
+        self.assertIn("not allowed with argument --update-only", err.getvalue())
 
     def test_update_only_edits_the_newest_and_deletes_the_rest(self) -> None:
         code, _, writes = self._update_only(
@@ -250,6 +250,46 @@ class PostCommentEditTests(TestCase):
                 ("DELETE", "https://api.github.com/repos/o/r/issues/comments/5", None),
             ],
         )
+
+    def test_keep_previous_posts_a_new_comment_and_leaves_the_rest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "r.md"
+            report.write_text("new\n")
+            calls: list[tuple[str, str, Any]] = []
+
+            def request(method: str, url: str, token: str, *, json_body: Any = None, **kwargs: object) -> Any:
+                calls.append((method, url, json_body))
+                return {"id": 9}
+
+            out = io.StringIO()
+            with (
+                contextlib.chdir(tmp),
+                mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
+                mock.patch.object(github_comments, "request", request),
+                contextlib.redirect_stdout(out),
+            ):
+                code = post_comment_main(["7", str(report), "--repo", "o/r", "--name", "notes", "--keep-previous"])
+        self.assertEqual(code, 0)
+        # No lookup of the author or of earlier comments, and nothing edited, hidden or deleted.
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "POST",
+                    "https://api.github.com/repos/o/r/issues/7/comments",
+                    {"body": "<!-- repoutils-notes -->\nnew\n"},
+                )
+            ],
+        )
+        self.assertIn("Posted", out.getvalue())
+
+    def test_keep_previous_rejects_the_other_modes(self) -> None:
+        for other in ("--hide-previous", "--update-only"):
+            with self.subTest(other=other):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                    post_comment_main(["7", "r.md", "--name", "x", "--keep-previous", other])
+                self.assertIn("not allowed with argument --keep-previous", err.getvalue())
 
 
 class PostCommentAuthorTests(TestCase):

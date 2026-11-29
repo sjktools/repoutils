@@ -31,8 +31,8 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | Command | What it does |
 | --- | --- |
 | `check-whitespace` | Fails on trailing whitespace, a leading blank line, or a missing or extra final newline in any Git-tracked text file. |
-| `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md` and `README.md`). |
-| `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md` and `README.md`). |
+| `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
+| `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
 | `check-prose` | Fails if the prose in a configured Markdown file has long sentences, many joined clauses, or too many short sentences. |
 | `check-blame-ignore-revs` | Fails unless `.git-blame-ignore-revs` lists only full commit hashes that are ancestors of a target commit. |
 | `check-screenshots-dir` | Fails unless `.gitignore` is the only tracked file in the screenshots directory and ignores all other files in that directory. |
@@ -55,7 +55,8 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | `dependabot-merge` | Syncs the open Dependabot pull requests with the default branch and squash-merges them, one at a time, oldest first, but only a pull request that has no conflicts, no unresolved review thread, and no failed check (see [Merging Dependabot pull requests](#merging-dependabot-pull-requests)). |
 | `downstream` | `list` checks the downstream repositories that a variable names, and prints them as JSON for a job matrix. `plan` also works out the version that a run of the workflow bumps to, from the event that started the run. `bump` changes the pins of a downstream project to a release of this package, or to a dev version on TestPyPI, and re-locks it, and moves its uses of the actions of this package to the tag of the release, or for a dev version, to the commit that `--commit` names. With `--pr`, it opens a pull request (for a dev version, a draft test pull request), unless one for that release or a newer one is already open, and closes or comments on open pull requests for earlier versions of the same kind (releases, or dev versions), unless one for a newer version of that kind is open. `finish` waits for the checks on the pull request, and re-runs failed jobs. It closes the test pull request of a dev version if all its checks pass, and leaves the pull request of a release open. |
 | `github-releases` | `check` fails if a project whose release assets this project pins has a newer release, and `bump` pins the assets of that release (with `--pr`, in a new pull request, unless one for that release is already open). |
-| `post-comment` | Posts a Markdown file to a pull request, and edits the previous comment (posting nothing with `--update-only` when none exists) or hides it when you pass `--hide-previous`. |
+| `post-comment` | Posts a Markdown file to an issue or a pull request, and edits the previous comment (posting nothing with `--update-only` when none exists), hides it when you pass `--hide-previous`, or leaves it as it is when you pass `--keep-previous` (see [Marker comments from an external script](docs/marker-comments.md)). |
+| `find-comment` | Prints JSON that tells whether an issue or a pull request has a comment with the marker of `post-comment`, and exits with `0` whether or not it finds one (see [Marker comments from an external script](docs/marker-comments.md)). |
 | `added-strings` | Lists the added lines in a pull request that match strings configured in `pyproject.toml` (such as `# noqa:`), or posts the list to the pull request. |
 | `post-patch-coverage` | Formats the Markdown patch coverage report from `diff-cover`, adds the project coverage and the change from the base commit, posts the report to a pull request, and warns when coverage drops or falls below a limit. |
 | `post-coverage-status` | Posts the project and patch coverage of a commit as GitHub commit statuses for information only. |
@@ -78,7 +79,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 
 These commands require a GitHub token:
 
-- any command that posts to a pull request, and `post-coverage-status`
+- any command that posts to an issue or a pull request, and `find-comment` and `post-coverage-status`
 - the `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `secrets`, `variables`, `deploy-keys`, `security-settings`, `dependabot-uv`, `dependabot-merge`, `github-releases`, `autofix` and `testpypi` commands
 - `bump-version --pr` and `downstream bump --pr`
 - `release-tag release`
@@ -747,16 +748,16 @@ warn-project-drop = 2
 warn-patch-below = 1
 
 [tool.repoutils.sentence-per-line]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 
 # The files `repoutils check-doubled-spaces` checks; see below.
 [tool.repoutils.doubled-spaces]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 allow-after-sentence = false
 
 # The limits `repoutils check-prose` holds these files to; see below.
 [tool.repoutils.prose]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 max-words-per-sentence = 18
 
 [tool.repoutils.screenshots]
@@ -923,6 +924,9 @@ Pass `--stats` to print all rates for every file.
 When the command cannot read a file (for example, when the file is not valid UTF-8), it prints `<file>: cannot read (<reason>)`.
 The command still reads the remaining files, and exits with code `1` even when you pass `--exit-zero`.
 `repoutils check-sentence-per-line` and `repoutils check-doubled-spaces` handle unreadable files in the same way.
+
+The `files` settings of `[tool.repoutils.sentence-per-line]`, `[tool.repoutils.doubled-spaces]` and `[tool.repoutils.prose]` can hold glob patterns, such as `docs/**/*.md`, in which `**` matches any number of directories.
+A pattern that matches no file, such as one for a directory that does not exist, adds no file.
 
 The default limits for long sentences come from a sample of 17 documents, both pre-LLM README files and recent machine-generated documents.
 The default limit for short sentences comes from a smaller sample of rewrites of this README, so adjust the limits to fit your project.

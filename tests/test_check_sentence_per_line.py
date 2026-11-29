@@ -72,6 +72,17 @@ class CheckSentencePerLineTests(TestCase):
         self.assertEqual(code, 0)
         self.assertIn("one-sentence-per-line formatting", stdout)
 
+    def test_main_reads_docs_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "docs").mkdir()
+            (path / "docs" / "how.md").write_text("One sentence. Another sentence.\n")
+            stdout = io.StringIO()
+            with contextlib.chdir(path), contextlib.redirect_stdout(stdout):
+                code = sentence_per_line_main()
+        self.assertEqual(code, 1)
+        self.assertIn("docs/how.md:1: sentence boundary mid-line", stdout.getvalue())
+
     def test_main_reports_a_file_it_cannot_read_and_checks_the_rest(self) -> None:
         code, stdout = self._run({"AGENTS.md": b"Caf\xe9.\n", "README.md": "One sentence. Another sentence.\n"})
         self.assertEqual(code, 1)

@@ -274,7 +274,7 @@ whitespace-check:
     _recipe(
         "sentence-per-line-check",
         """
-# Check AGENTS.md and README.md stay one sentence per line
+# Check AGENTS.md, README.md and docs/**/*.md stay one sentence per line
 sentence-per-line-check:
     uv run repoutils check-sentence-per-line
 """,
@@ -282,7 +282,7 @@ sentence-per-line-check:
     _recipe(
         "doubled-spaces-check",
         """
-# Check AGENTS.md and README.md prose for doubled spaces between words
+# Check AGENTS.md, README.md and docs/**/*.md prose for doubled spaces between words
 doubled-spaces-check:
     uv run repoutils check-doubled-spaces
 """,
@@ -290,7 +290,7 @@ doubled-spaces-check:
     _recipe(
         "doubled-spaces-fix",
         """
-# Collapse doubled spaces between words in AGENTS.md and README.md prose to one space
+# Collapse doubled spaces between words in AGENTS.md, README.md and docs/**/*.md prose to one space
 doubled-spaces-fix:
     uv run repoutils check-doubled-spaces --fix
 """,
@@ -298,7 +298,7 @@ doubled-spaces-fix:
     _recipe(
         "prose-check",
         """
-# Check AGENTS.md and README.md prose for long, clause-heavy sentences, or too many short ones
+# Check AGENTS.md, README.md and docs/**/*.md prose for long, clause-heavy sentences, or too many short ones
 prose-check:
     uv run repoutils check-prose
 """,

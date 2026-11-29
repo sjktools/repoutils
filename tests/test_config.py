@@ -88,3 +88,21 @@ def test_rejects_bad_settings(tmp_path: Path, text: str, call: object, message: 
     assert callable(call)
     with pytest.raises(config.ConfigError, match=message):
         call(tmp_path)
+
+
+def test_expand_globs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs" / "deep").mkdir(parents=True)
+    for name in ["README.md", "docs/b.md", "docs/a.md", "docs/deep/c.md", "docs/notes.txt", "[x].md"]:
+        (tmp_path / name).write_text("x\n")
+    # A directory whose name matches isn't a file.
+    (tmp_path / "docs" / "dir.md").mkdir()
+    patterns = ["README.md", "missing.md", "docs/**/*.md", "docs/a.md", "nodir/**/*.md", "README.m?", "[x].md"]
+    assert config.expand_globs(patterns) == [
+        "README.md",
+        "missing.md",
+        "docs/a.md",
+        "docs/b.md",
+        "docs/deep/c.md",
+        "[x].md",
+    ]

@@ -149,7 +149,8 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
 
 
 def marked_comments(repo: str, pr: int, author: str | None, marker: str, token: str) -> list[dict[str, Any]]:
-    """The comments author (or, if None, anyone) has posted on pr whose body starts with marker, oldest first."""
+    """The comments author (or, if None, anyone) has posted on pr (an issue or PR) whose body starts with marker,
+    oldest first."""
     comments = []
     page = 1
     while True:
@@ -199,16 +200,19 @@ def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]
     return data
 
 
+# issueOrPullRequest, so that it reads an issue's comments as well as a PR's.
 _MY_COMMENTS = """
 query($owner: String!, $name: String!, $pr: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $pr) {
-      comments(first: 100, after: $cursor) {
-        nodes { id isMinimized viewerDidAuthor body }
-        pageInfo { hasNextPage endCursor }
-      }
+    issueOrPullRequest(number: $pr) {
+      ... on Issue { comments(first: 100, after: $cursor) { ...page } }
+      ... on PullRequest { comments(first: 100, after: $cursor) { ...page } }
     }
   }
+}
+fragment page on IssueCommentConnection {
+  nodes { id isMinimized viewerDidAuthor body }
+  pageInfo { hasNextPage endCursor }
 }"""
 
 _MINIMIZE = """
@@ -218,7 +222,7 @@ mutation($id: ID!) {
 
 
 def own_comments(repo: str, pr: int, marker: str, token: str) -> Iterator[dict[str, Any]]:
-    """The comments on pr that token's user posted whose body starts with
+    """The comments on pr (an issue or PR) that token's user posted whose body starts with
     marker, oldest first, as GraphQL nodes with id and isMinimized. Matching
     the author means nobody else's comment is picked up by copying the
     marker."""
@@ -226,7 +230,7 @@ def own_comments(repo: str, pr: int, marker: str, token: str) -> Iterator[dict[s
     cursor = None
     while True:
         variables = {"owner": owner, "name": name, "pr": pr, "cursor": cursor}
-        comments = graphql(_MY_COMMENTS, variables, token)["repository"]["pullRequest"]["comments"]
+        comments = graphql(_MY_COMMENTS, variables, token)["repository"]["issueOrPullRequest"]["comments"]
         for c in comments["nodes"]:
             if c["viewerDidAuthor"] and c["body"].startswith(marker):
                 yield c

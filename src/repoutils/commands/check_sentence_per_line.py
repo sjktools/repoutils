@@ -1,7 +1,8 @@
 """Check that Markdown files stay one sentence per line.
 
 The files are ``[tool.repoutils.sentence-per-line]``'s ``files`` (default
-``AGENTS.md`` and ``README.md``); a missing one is skipped.
+``AGENTS.md``, ``README.md`` and ``docs/**/*.md``), which can be glob patterns;
+a missing one is skipped.
 
 A file that can't be read (one that isn't valid UTF-8, for example) is
 reported, and fails the check.
@@ -18,7 +19,7 @@ from repoutils import config
 from repoutils.docstrings import summary
 from repoutils.markdown import INLINE_CODE_RE, UnreadableError, read_text, unfenced_lines
 
-DEFAULT_FILES = ["AGENTS.md", "README.md"]
+DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.")
 # An abbreviation as a whole word, at the end of the text before a boundary.
 ABBREVIATION_RE = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, ABBREVIATIONS)) + r")$", re.IGNORECASE)
@@ -64,7 +65,7 @@ def _problems(text: str) -> list[tuple[int, str]]:
 def files() -> list[str]:
     """The files to check, from config."""
     table = config.section("sentence-per-line")
-    return config.string_list(table, "files", DEFAULT_FILES, "[tool.repoutils.sentence-per-line]")
+    return config.expand_globs(config.string_list(table, "files", DEFAULT_FILES, "[tool.repoutils.sentence-per-line]"))
 
 
 def main(paths: list[str] | None = None) -> int:

@@ -1,7 +1,8 @@
 """Check Markdown prose for long, clause-heavy sentences, or too many short ones.
 
-The files are ``[tool.repoutils.prose]``'s ``files`` (default ``AGENTS.md``
-and ``README.md``), or the ones given; a missing configured file is skipped.
+The files are ``[tool.repoutils.prose]``'s ``files`` (default ``AGENTS.md``,
+``README.md`` and ``docs/**/*.md``), which can be glob patterns, or the ones
+given; a missing configured file is skipped.
 A file that can't be read (one that isn't valid UTF-8, for example) is
 reported, and fails the check even with ``--exit-zero``.
 
@@ -33,7 +34,7 @@ from repoutils.docstrings import summary
 from repoutils.markdown import Sentence, UnreadableError, prose_sentences, read_text, words
 
 WHERE = "[tool.repoutils.prose]"
-DEFAULT_FILES = ["AGENTS.md", "README.md"]
+DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 DEFAULT_MIN_SENTENCES = 15
 DEFAULT_LONG_SENTENCE_WORDS = 30
 DEFAULT_SHORT_SENTENCE_WORDS = 8
@@ -154,7 +155,7 @@ def metrics(
 
 def files() -> list[str]:
     """The files to check, from config."""
-    return config.string_list(config.section("prose"), "files", DEFAULT_FILES, WHERE)
+    return config.expand_globs(config.string_list(config.section("prose"), "files", DEFAULT_FILES, WHERE))
 
 
 def _snippet(text: str) -> str:

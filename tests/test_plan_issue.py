@@ -218,7 +218,7 @@ def test_run_antigravity_success_and_flags(
     assert result == "## Plan\nStep 1"
     assert seen_cmd[0] == "agy"
     assert "--model" in seen_cmd and "m1" in seen_cmd
-    assert "--mode" in seen_cmd and "plan" in seen_cmd
+    assert "--mode" not in seen_cmd
     assert "--sandbox" not in seen_cmd
     assert "--dangerously-skip-permissions" not in seen_cmd
     assert "--disable-slash-commands" in seen_cmd
@@ -245,6 +245,57 @@ def test_run_antigravity_success_and_flags(
     assert "--model" not in seen_cmd
     assert "--sandbox" in seen_cmd
     assert "--dangerously-skip-permissions" in seen_cmd
+
+
+REPO = Path("/repo")
+LONG_CMD = "echo " + "x" * 150
+LONG_PATH = "/repo/" + "d/" * 70 + "f.py"
+
+
+@pytest.mark.parametrize(
+    ("tool_info", "repo_dir", "expected"),
+    [
+        ({"parameters": {"CommandLine": "git status\n--short"}}, REPO, "git status --short"),
+        (
+            {"parameters": {"CommandLine": LONG_CMD}},
+            REPO,
+            f"{LONG_CMD[: plan_issue.MAX_TOOL_DETAIL_LEN - 3]}...",
+        ),
+        ({"parameters": {"CommandLine": "echo \x1b[31mred\x07"}}, REPO, "echo [31mred"),
+        ({"parameters": {"Path": "/repo/src/app.py", "StartLine": 1, "EndLine": 20}}, REPO, "src/app.py:1-20"),
+        ({"parameters": {"Path": "/repo/README.md", "StartLine": 5}}, REPO, "README.md:5-"),
+        ({"parameters": {"Path": "/repo/a.py", "StartLine": True, "EndLine": 2}}, REPO, "a.py"),
+        (
+            {"parameters": {"Path": LONG_PATH, "StartLine": 10, "EndLine": 20}},
+            REPO,
+            f"{LONG_PATH.removeprefix('/repo/')[: plan_issue.MAX_TOOL_DETAIL_LEN - 9]}...:10-20",
+        ),
+        ({"parameters": {"Path": "/outside/file.txt"}}, REPO, "/outside/file.txt"),
+        ({"parameters": {"Path": "/abs/path.py"}}, None, "/abs/path.py"),
+        ({"parameters": {"SearchPath": "/repo", "Query": "TODO"}}, REPO, "TODO"),
+        ({"parameters": {"query": "agy stream-json"}}, REPO, "agy stream-json"),
+        ({"parameters": {"CommandLine": "   ", "Path": 123, "other": "val"}}, REPO, None),
+        ({"parameters": "not-a-dict"}, REPO, None),
+        ("not-a-dict", REPO, None),
+    ],
+)
+def test_format_tool_detail(tool_info: object, repo_dir: Path | None, expected: str | None) -> None:
+    step = {"tool_info": tool_info}
+    assert plan_issue._format_tool_detail(step, repo_dir=repo_dir) == expected
+
+
+def test_stream_tool_details(capsys: pytest.CaptureFixture[str]) -> None:
+    def tool_event(tool_info: dict[str, Any]) -> dict[str, Any]:
+        step = {"step_type": "tool", "state": "ACTIVE", "tool_name": "read_file", "tool_info": tool_info}
+        return {"event": "step_update", "step_update": step}
+
+    plan_issue._handle_stream_event(tool_event({"parameters": {"Path": "/repo/src/app.py"}}), repo_dir=REPO)
+    plan_issue._handle_stream_event(tool_event({"parameters": {}}), repo_dir=REPO)
+
+    assert capsys.readouterr().err.splitlines() == [
+        "[agy] tool: read_file: src/app.py",
+        "[agy] tool: read_file...",
+    ]
 
 
 def test_run_antigravity_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

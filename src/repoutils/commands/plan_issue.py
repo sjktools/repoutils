@@ -32,6 +32,22 @@ ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issu
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
 # The author associations whose issues and comments go into the prompt.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# Parameter keys in agy's tool_info.parameters to surface in progress logs, in priority order.
+TOOL_DETAIL_KEYS = (
+    "CommandLine",
+    "Path",
+    "TargetFile",
+    "AbsolutePath",
+    "DirectoryPath",
+    "query",
+    "Query",
+    "SearchPath",
+    "Url",
+    "Pattern",
+    "Role",
+)
+PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath"})
+MAX_TOOL_DETAIL_LEN = 120
 
 
 def parse_issue_url(url: str) -> tuple[str, int]:
@@ -158,7 +174,56 @@ def build_prompt(issue_context: str) -> str:
     )
 
 
-def _handle_stream_event(event: dict[str, Any]) -> dict[str, Any] | None:
+def _relativize_path(raw_path: str, repo_dir: Path | None) -> str:
+    """Return ``raw_path`` relative to ``repo_dir`` when it lies inside it."""
+    if repo_dir is None:
+        return raw_path
+    path = Path(raw_path)
+    for base in (repo_dir, repo_dir.resolve()):
+        try:
+            return str(path.relative_to(base))
+        except ValueError:
+            continue
+    return raw_path
+
+
+def _format_tool_detail(step: dict[str, Any], *, repo_dir: Path | None = None) -> str | None:
+    """Extract a concise one-line summary of a tool call from a ``step_update`` payload."""
+    tool_info = step.get("tool_info")
+    if not isinstance(tool_info, dict):
+        return None
+    params = tool_info.get("parameters")
+    if not isinstance(params, dict):
+        return None
+
+    for key in TOOL_DETAIL_KEYS:
+        raw = params.get(key)
+        if not isinstance(raw, str):
+            continue
+        value = raw.strip()
+        if not value:
+            continue
+        line_range = ""
+        if key in PATH_DETAIL_KEYS:
+            value = _relativize_path(value, repo_dir)
+            start = params.get("StartLine")
+            end = params.get("EndLine")
+            if isinstance(start, int) and not isinstance(start, bool):
+                if isinstance(end, int) and not isinstance(end, bool):
+                    line_range = f":{start}-{end}"
+                else:
+                    line_range = f":{start}-"
+        # Replace control characters such as ESC, so a value can't send escape sequences to the terminal.
+        detail = "".join(char if char.isprintable() else " " for char in value)
+        detail = " ".join(detail.split())
+        limit = MAX_TOOL_DETAIL_LEN - len(line_range)
+        if len(detail) > limit:
+            detail = f"{detail[: limit - 3]}..."
+        return f"{detail}{line_range}"
+    return None
+
+
+def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None) -> dict[str, Any] | None:
     """Log progress for one streaming event and return the result payload if present."""
     event_type = event.get("event")
     if event_type == "init":
@@ -171,7 +236,9 @@ def _handle_stream_event(event: dict[str, Any]) -> dict[str, Any] | None:
             state = step.get("state", "")
             if step_type == "tool" and state == "ACTIVE":
                 tool_name = step.get("tool_name") or "unknown"
-                print(f"[agy] tool: {tool_name}...", file=sys.stderr, flush=True)
+                detail = _format_tool_detail(step, repo_dir=repo_dir)
+                suffix = f": {detail}" if detail else "..."
+                print(f"[agy] tool: {tool_name}{suffix}", file=sys.stderr, flush=True)
             elif step_type == "agent_response" and state == "DONE":
                 dur = step.get("duration_seconds")
                 suffix = f" ({dur:.1f}s)" if isinstance(dur, int | float) else ""
@@ -192,11 +259,11 @@ def run_antigravity(
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
 ) -> str:
-    """Run Antigravity CLI in headless streaming plan mode, printing progress to stderr."""
+    """Run Antigravity CLI in headless streaming mode, printing progress to stderr."""
     cmd = [*agy_cmd, "-p", prompt]
     if model is not None:
         cmd.extend(["--model", model])
-    cmd.extend(["--effort", effort, "--mode", "plan"])
+    cmd.extend(["--effort", effort])
     if sandbox:
         cmd.append("--sandbox")
     if dangerously_skip_permissions:
@@ -236,7 +303,7 @@ def run_antigravity(
                 if not isinstance(event, dict):
                     print(f"[agy] {line}", file=sys.stderr, flush=True)
                     continue
-                payload = _handle_stream_event(event)
+                payload = _handle_stream_event(event, repo_dir=repo_dir)
                 if payload is not None:
                     result_payload = payload
             returncode = proc.wait()

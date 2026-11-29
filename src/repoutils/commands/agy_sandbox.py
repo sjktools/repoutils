@@ -1,6 +1,11 @@
-#!/usr/bin/env python3
-"""Ensure the agy-auth microsandbox volume is initialized and launch Antigravity."""
+"""Ensure the agy-auth microsandbox volume is initialized and launch Antigravity.
 
+Creates and seeds the named `agy-auth` microsandbox volume (with settings,
+onboarding state, and the host Antigravity OAuth token if available) on first
+run, then execs `uvx microsandbox run` with the volume mounted.
+"""
+
+import argparse
 import base64
 import json
 import os
@@ -10,13 +15,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from repoutils.docstrings import summary
+
 MSB_CMD = ["uvx", "microsandbox"]
 IMAGE = "sbx/antigravity-image:latest"
 VOLUME_NAME = "agy-auth"
 GUEST_UID_GID = "uid=1000,gid=1000"
 GUEST_HOME_DIR = "/home/agent"
 GUEST_AUTH_DIR = f"{GUEST_HOME_DIR}/.gemini/antigravity-cli"
-HOST_TOKEN_PATH = Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
 
 INITIAL_SETTINGS: dict[str, Any] = {
     "trustedWorkspaces": [
@@ -31,6 +37,10 @@ INITIAL_ONBOARDING: dict[str, Any] = {
 }
 
 
+def _host_token_path() -> Path:
+    return Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+
+
 def volume_exists(name: str) -> bool:
     result = subprocess.run(
         [*MSB_CMD, "volume", "list", "--format=json"],
@@ -40,6 +50,8 @@ def volume_exists(name: str) -> bool:
     )
     data = json.loads(result.stdout or "[]")
     entries = data.get("volumes", []) if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        return False
     for entry in entries:
         if isinstance(entry, dict) and entry.get("name") == name:
             return True
@@ -54,6 +66,7 @@ def remove_volume(name: str) -> None:
             [*MSB_CMD, "volume", subcmd, name],
             capture_output=True,
             text=True,
+            check=False,
         )
         if result.returncode == 0:
             return
@@ -71,6 +84,7 @@ def load_host_token() -> bytes | None:
             ["security", "find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
             capture_output=True,
             text=True,
+            check=False,
         )
         if result.returncode == 0:
             secret = result.stdout.strip()
@@ -83,8 +97,9 @@ def load_host_token() -> bytes | None:
             else:
                 raw = secret.encode("utf-8")
     else:
-        if HOST_TOKEN_PATH.is_file():
-            raw = HOST_TOKEN_PATH.read_bytes()
+        token_path = _host_token_path()
+        if token_path.is_file():
+            raw = token_path.read_bytes()
 
     if not raw:
         return None
@@ -167,22 +182,7 @@ def seed_volume(name: str, token_bytes: bytes | None) -> None:
             Path(path).unlink(missing_ok=True)
 
 
-def main() -> int:
-    if not volume_exists(VOLUME_NAME):
-        token = load_host_token()
-        if token is not None:
-            print(
-                f"Initializing named volume {VOLUME_NAME!r} with host token, settings.json, and onboarding.json...",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"No valid local token found; initializing {VOLUME_NAME!r} with settings.json and onboarding.json only.",
-                file=sys.stderr,
-            )
-        seed_volume(VOLUME_NAME, token)
-
-    args = sys.argv[1:]
+def build_run_command(args: list[str]) -> list[str]:
     if "--" in args:
         sep = args.index("--")
         msb_args = args[:sep]
@@ -191,7 +191,7 @@ def main() -> int:
         msb_args = args
         cmd_args = []
 
-    cmd = [
+    return [
         *MSB_CMD,
         "run",
         "-e",
@@ -204,8 +204,48 @@ def main() -> int:
         IMAGE,
         *cmd_args,
     ]
-    os.execvp(cmd[0], cmd)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def main(args: list[str]) -> int:
+    try:
+        if not volume_exists(VOLUME_NAME):
+            token = load_host_token()
+            if token is not None:
+                print(
+                    f"Initializing named volume {VOLUME_NAME!r} with host token, settings.json, and onboarding.json...",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"No valid local token found; initializing {VOLUME_NAME!r} "
+                    "with settings.json and onboarding.json only.",
+                    file=sys.stderr,
+                )
+            seed_volume(VOLUME_NAME, token)
+
+        cmd = build_run_command(args)
+        os.execvp(cmd[0], cmd)
+    except FileNotFoundError as error:
+        print(f"repoutils agy-sandbox: can't run {MSB_CMD[0]}: {error}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            sys.stderr.write(error.stderr)
+        print(f"repoutils agy-sandbox: command failed with exit code {error.returncode}", file=sys.stderr)
+        return error.returncode or 1
+
+
+def run(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="repoutils agy-sandbox",
+        usage="%(prog)s [-h] [MICROSANDBOX_ARGS ...] [-- CMD_ARGS ...]",
+        description=summary(__doc__),
+        epilog=(
+            "Arguments before -- go to `microsandbox run`, and -- with any later "
+            "arguments goes to the container command, unless -h or --help comes before any --."
+        ),
+    )
+    end = argv.index("--") if "--" in argv else len(argv)
+    if any(argument in ("-h", "--help") for argument in argv[:end]):
+        parser.parse_args(["--help"])
+    return main(argv)

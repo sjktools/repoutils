@@ -7,7 +7,9 @@ The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so
 later runs can update or hide it without picking up another repository's
 ``comment-prefix`` setting.
 
-Stdlib-only, like every repoutils module."""
+Only text from the repository's owner, members and collaborators goes into the
+prompt: it refuses an issue anyone else opened, and leaves out their comments,
+unless given ``--include-untrusted``."""
 
 import argparse
 import errno
@@ -28,7 +30,8 @@ from repoutils.docstrings import summary
 PROG = "repoutils plan-issue"
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
-POST_MODE_CHOICES = ("replace", "update-only", "hide-previous", "keep-previous")
+# The author associations whose issues and comments go into the prompt.
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
 def parse_issue_url(url: str) -> tuple[str, int]:
@@ -83,20 +86,13 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
     if state != "OPEN":
         raise RuntimeError(f"Issue {repo}#{number} is not open (current state: {state or 'UNKNOWN'}).")
 
-    comments: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch: list[dict[str, Any]] = github.request(
-            "GET",
-            f"{github.API_URL}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}",
-            token,
-        )
-        comments.extend(batch)
-        if len(batch) < 100:
-            break
-        page += 1
-
+    comments = github.issue_comments(repo, number, token)
     return issue, comments
+
+
+def is_trusted(item: dict[str, Any]) -> bool:
+    """Whether an issue or comment's author is the repository's owner, a member or a collaborator."""
+    return item.get("author_association") in TRUSTED_ASSOCIATIONS
 
 
 def format_issue_context(
@@ -192,15 +188,12 @@ def run_antigravity(
     *,
     model: str | None = None,
     effort: str,
-    agy_cmd: list[str] | None = None,
+    agy_cmd: list[str],
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
 ) -> str:
     """Run Antigravity CLI in headless streaming plan mode, printing progress to stderr."""
-    base_cmd = list(agy_cmd) if agy_cmd is not None else ["agy"]
-    if not base_cmd:
-        raise ValueError("--agy-cmd must not be empty.")
-    cmd = [*base_cmd, "-p", prompt]
+    cmd = [*agy_cmd, "-p", prompt]
     if model is not None:
         cmd.extend(["--model", model])
     cmd.extend(["--effort", effort, "--mode", "plan"])
@@ -273,49 +266,6 @@ def run_antigravity(
     return plan
 
 
-def _resolve_author(author: str | None, token: str) -> str:
-    """The login the token comments as, to find earlier comments by."""
-    if author:
-        return author
-    login: str = github.request("GET", f"{github.API_URL}/user", token)["login"]
-    return login
-
-
-def post_marked_comment(
-    *,
-    repo: str,
-    number: int,
-    plan_md: str,
-    marker: str,
-    post_mode: str,
-    author: str | None,
-    token: str,
-) -> str:
-    """Post the plan as a marked GitHub issue comment using repoutils' GitHub helpers."""
-    body = f"{marker}\n{plan_md}\n"
-    if post_mode == "keep-previous":
-        github.request(
-            "POST",
-            f"{github.API_URL}/repos/{repo}/issues/{number}/comments",
-            token,
-            json_body={"body": body},
-        )
-        return f"Posted plan to {repo}#{number}."
-    if post_mode == "hide-previous":
-        posted = github.request(
-            "POST",
-            f"{github.API_URL}/repos/{repo}/issues/{number}/comments",
-            token,
-            json_body={"body": body},
-        )
-        hidden = github.hide_comments(repo, number, marker, token, keep=posted["node_id"])
-        return f"Posted plan to {repo}#{number}, and hid {hidden} earlier comment(s)."
-    resolved_author = _resolve_author(author, token)
-    if not github.upsert_comment(repo, number, resolved_author, marker, body, token, create=post_mode != "update-only"):
-        return f"Not posting: {repo}#{number} has no earlier comment to update."
-    return f"Posted plan to {repo}#{number}."
-
-
 def _run(args: argparse.Namespace) -> int:
     repo, number = parse_issue_url(args.issue_url)
     agy_cmd = shlex.split(args.agy_cmd)
@@ -326,10 +276,27 @@ def _run(args: argparse.Namespace) -> int:
 
     print(f"Checking issue {repo}#{number}...", file=sys.stderr)
     issue, comments = fetch_open_issue(repo, number, token)
+    # The update-only check below reads every comment, as the token's own
+    # earlier plan may be a bot's, which isn't a collaborator.
+    prompt_comments = comments
+    if not args.include_untrusted:
+        if not is_trusted(issue):
+            author = (issue.get("user") or {}).get("login") or "unknown"
+            raise RuntimeError(
+                f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
+                "of the repository (pass --include-untrusted to plan it anyway)."
+            )
+        prompt_comments = [comment for comment in comments if is_trusted(comment)]
+        if len(prompt_comments) < len(comments):
+            print(
+                f"Leaving out {len(comments) - len(prompt_comments)} comment(s) by people who aren't owners, "
+                "members or collaborators.",
+                file=sys.stderr,
+            )
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
-        resolved_author = _resolve_author(args.author, token)
+        resolved_author = github.comment_author(args.author, token)
         if args.post_mode == "update-only":
             has_earlier = any(
                 (comment.get("body") or "").startswith(marker)
@@ -340,7 +307,7 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"Not posting: {repo}#{number} has no earlier comment to update.")
                 return 0
 
-    issue_context = format_issue_context(issue, comments, marker=marker)
+    issue_context = format_issue_context(issue, prompt_comments, marker=marker)
 
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
@@ -366,17 +333,15 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Posting comment to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    print(
-        post_marked_comment(
-            repo=repo,
-            number=number,
-            plan_md=plan_md,
-            marker=marker,
-            post_mode=args.post_mode,
-            author=resolved_author,
-            token=token,
-        )
+    hidden = github.post_marked_comment(
+        repo, number, marker, f"{marker}\n{plan_md}\n", token, mode=args.post_mode, author=resolved_author
     )
+    if hidden is None:
+        print(f"Not posting: {repo}#{number} has no earlier comment to update.")
+    elif args.post_mode == "hide-previous":
+        print(f"Posted plan to {repo}#{number}, and hid {hidden} earlier comment(s).")
+    else:
+        print(f"Posted plan to {repo}#{number}.")
     return 0
 
 
@@ -405,13 +370,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--post-mode",
-        choices=POST_MODE_CHOICES,
+        choices=github.COMMENT_MODES,
         default="replace",
         help="How to handle an existing marked comment (default: %(default)s)",
     )
     parser.add_argument(
         "--author",
-        help="Login the token comments as (default: looked up for replace/update-only)",
+        help="Login the token comments as, e.g. github-actions[bot], to find the comment to edit "
+        "(default: looked up, which only works for a user token; used only by replace and update-only)",
     )
     parser.add_argument(
         "--agy-cmd",
@@ -421,12 +387,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--sandbox",
         action="store_true",
-        help="Pass --sandbox to agy to enable terminal sandboxing",
+        help="Pass --sandbox to agy to enable terminal sandboxing (default: off)",
     )
     parser.add_argument(
         "--dangerously-skip-permissions",
         action="store_true",
         help="Pass --dangerously-skip-permissions to agy",
+    )
+    parser.add_argument(
+        "--include-untrusted",
+        action="store_true",
+        help="Plan an issue opened by someone who isn't an owner, member or collaborator, "
+        "and include such people's comments",
     )
     parser.add_argument(
         "--dry-run",

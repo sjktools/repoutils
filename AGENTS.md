@@ -45,6 +45,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/autofix_runs.py` is `autofix resolve` and `autofix check-branch`, the checks that `fix-push.yml` and `fix.yml` make of a fix run (or relock run) and its PR, kept apart from the command for length.
   The `autofix-resolve` and `autofix-check` actions run them.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
+  `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
   It also adds a `[tool.uv.sources]` entry that takes a dev version (a test build) from TestPyPI.
   `src/repoutils/downstream_actions.py` moves a downstream's `uses:` of the upstream's actions to the release's tag, and regenerates its `actions.lock`.
@@ -60,8 +61,12 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
-- `src/repoutils/issue_agent.py` is the code that `plan-issue` would share with another command that runs agy on an issue, kept apart from the command for length.
+- `src/repoutils/issue_agent.py` is the code that `plan-issue` and `implement-issue` share, kept apart from the commands for length.
   It reads the issue and its comments, tells trusted authors from the rest, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
+- `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
+  agy works on a copy of the checkout's files without `.git`.
+  The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
+  It also refuses a change that touches `.github/`, or is over a size limit.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces` and `check-prose` share.
   It skips code fences, and splits a document's prose into sentences or gives its prose lines.

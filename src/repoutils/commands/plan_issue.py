@@ -62,21 +62,9 @@ def _run(args: argparse.Namespace) -> int:
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
     # The update-only check below reads every comment, as the token's own
     # earlier plan may be a bot's, which isn't a collaborator.
-    prompt_comments = comments
-    if not args.include_untrusted:
-        if not issue_agent.is_trusted(issue):
-            author = (issue.get("user") or {}).get("login") or "unknown"
-            raise RuntimeError(
-                f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
-                "of the repository (pass --include-untrusted to plan it anyway)."
-            )
-        prompt_comments = [comment for comment in comments if issue_agent.is_trusted(comment)]
-        if len(prompt_comments) < len(comments):
-            print(
-                f"Leaving out {len(comments) - len(prompt_comments)} comment(s) by people who aren't owners, "
-                "members or collaborators.",
-                file=sys.stderr,
-            )
+    prompt_comments = issue_agent.prompt_comments(
+        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="plan"
+    )
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:

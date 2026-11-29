@@ -2,7 +2,7 @@
 
 It reads the issue and its comments, keeps text from people the repository
 trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
-progress in its stream-json output. ``plan-issue`` uses it."""
+progress in its stream-json output. ``plan-issue`` and ``implement-issue`` use it."""
 
 import contextlib
 import errno
@@ -67,12 +67,14 @@ def run_cmd(
     cmd: list[str],
     *,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess command and raise a clear error on failure."""
     try:
         return subprocess.run(
             cmd,
             cwd=cwd,
+            env=env,
             check=True,
             text=True,
             capture_output=True,
@@ -102,6 +104,31 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
 def is_trusted(item: dict[str, Any]) -> bool:
     """Whether an issue or comment's author is the repository's owner, a member or a collaborator."""
     return item.get("author_association") in TRUSTED_ASSOCIATIONS
+
+
+def prompt_comments(
+    repo: str, number: int, issue: dict[str, Any], comments: list[dict[str, Any]], *, include_untrusted: bool, verb: str
+) -> list[dict[str, Any]]:
+    """The comments whose text goes into the prompt: every one with ``include_untrusted``,
+    else only those of trusted authors. Without ``include_untrusted``, raises RuntimeError
+    if the issue's own author isn't trusted, saying that --include-untrusted would
+    ``verb`` it anyway."""
+    if include_untrusted:
+        return comments
+    if not is_trusted(issue):
+        author = (issue.get("user") or {}).get("login") or "unknown"
+        raise RuntimeError(
+            f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
+            f"of the repository (pass --include-untrusted to {verb} it anyway)."
+        )
+    trusted = [comment for comment in comments if is_trusted(comment)]
+    if len(trusted) < len(comments):
+        print(
+            f"Leaving out {len(comments) - len(trusted)} comment(s) by people who aren't owners, "
+            "members or collaborators.",
+            file=sys.stderr,
+        )
+    return trusted
 
 
 def format_issue_context(

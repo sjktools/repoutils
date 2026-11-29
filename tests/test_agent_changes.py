@@ -7,10 +7,13 @@ import pytest
 
 from repoutils import agent_changes
 from repoutils.agent_changes import Change
+from repoutils.checkout import git_env
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=root, env=git_env(), check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 @pytest.fixture
@@ -148,3 +151,11 @@ def test_check(changes: list[Change], error: str | None) -> None:
     else:
         with pytest.raises(RuntimeError, match=error):
             agent_changes.check(changes, max_files=3, max_lines=10)
+
+
+def test_stage_and_diff_take_bytes_that_are_not_utf8(clone: Path, tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    agent_changes.export_worktree(clone, work)
+    (work / "latin1.txt").write_bytes(b"caf\xe9\n")
+    assert agent_changes.stage(clone / ".git", work) == [Change("latin1.txt", 1, 0)]
+    assert "+caf\N{REPLACEMENT CHARACTER}" in agent_changes.diff(clone / ".git", work)

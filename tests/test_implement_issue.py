@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from repoutils import github, issue_agent, pull_request
+from repoutils.checkout import git_env
 from repoutils.commands import implement_issue
 
 URL = "https://github.com/o/r/issues/7"
@@ -15,7 +16,9 @@ ISSUE = {"number": 7, "title": "Add a thing", "state": "open", "body": "Please."
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=root, env=git_env(), check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def _pull(url: str, state: str = "OPEN") -> dict[str, str]:

@@ -15,7 +15,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from repoutils import github
+from repoutils import checkout, github
 
 # The remote that `bump --pr` pushes its branch to.
 REMOTE = "origin"
@@ -23,7 +23,9 @@ REMOTE = "origin"
 
 def git(root: Path, *args: str) -> str:
     """The output of a Git command run in root, raising CalledProcessError if it fails."""
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    # Without the variables that would point Git at another repository than root's.
+    env = checkout.git_env()
+    return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def open_pr(repo: str, branch: str, token: str) -> str | None:
@@ -40,7 +42,9 @@ def prepare(root: Path, branch: str) -> str:
     into, raising RuntimeError if branch isn't a valid branch name, the
     working tree has changes, HEAD isn't on a branch, or branch already exists
     here or on REMOTE."""
-    if subprocess.run(["git", "check-ref-format", "--branch", branch], cwd=root, capture_output=True).returncode:
+    if subprocess.run(
+        ["git", "check-ref-format", "--branch", branch], cwd=root, env=checkout.git_env(), capture_output=True
+    ).returncode:
         raise RuntimeError(f"{branch} isn't a valid Git branch name")
     if git(root, "status", "--porcelain"):
         raise RuntimeError("The working tree has changes, so commit or stash them before --pr")

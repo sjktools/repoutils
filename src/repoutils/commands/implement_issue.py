@@ -7,7 +7,9 @@ with a copy of the repository's files mounted writable; with ``--on-host``, it
 runs an authenticated ``agy`` from ``PATH`` on this machine. One of the two is
 required. Reads the issue and opens the pull request with ``$GITHUB_TOKEN``,
 defaulting to ``gh auth token``, and pushes with Git's own credentials, all
-on the host, so ``agy`` never gets a token.
+on the host, so with ``--isolate`` ``agy`` never gets a token. With
+``--on-host``, ``agy`` runs with this process's environment and the host's
+credentials, ``$GITHUB_TOKEN`` included.
 
 Only text from the repository's owner, members and collaborators goes into the
 prompt: it refuses an issue anyone else opened, and leaves out their comments,
@@ -22,7 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from repoutils import agent_changes, github, issue_agent, pull_request
+from repoutils import agent_changes, checkout, github, issue_agent, pull_request
 from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
@@ -154,7 +156,10 @@ def _run(args: argparse.Namespace) -> int:
         checkout_dir = Path(tmp) / "repo"
         work = Path(tmp) / "work"
         print(f"Cloning {repo} into {checkout_dir}...", file=sys.stderr)
-        issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir), "--", "--depth", "1"])
+        issue_agent.run_cmd(
+            ["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir), "--", "--depth", "1"],
+            env=checkout.git_env(),
+        )
         base = pull_request.prepare(checkout_dir, branch)
         agent_changes.export_worktree(checkout_dir, work)
 

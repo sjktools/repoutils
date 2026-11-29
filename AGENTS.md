@@ -75,7 +75,6 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
-  Keep it one sentence per line by hand, as `just check` doesn't read it.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.
 
 To add a command:

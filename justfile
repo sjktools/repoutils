@@ -134,19 +134,19 @@ lint-workflows:
 whitespace-check:
     uv run repoutils check-whitespace
 
-# Check AGENTS.md and README.md stay one sentence per line
+# Check AGENTS.md, README.md and docs/**/*.md stay one sentence per line
 sentence-per-line-check:
     uv run repoutils check-sentence-per-line
 
-# Check AGENTS.md and README.md prose for doubled spaces between words
+# Check AGENTS.md, README.md and docs/**/*.md prose for doubled spaces between words
 doubled-spaces-check:
     uv run repoutils check-doubled-spaces
 
-# Collapse doubled spaces between words in AGENTS.md and README.md prose to one space
+# Collapse doubled spaces between words in AGENTS.md, README.md and docs/**/*.md prose to one space
 doubled-spaces-fix:
     uv run repoutils check-doubled-spaces --fix
 
-# Check AGENTS.md and README.md prose for long, clause-heavy sentences, or too many short ones
+# Check AGENTS.md, README.md and docs/**/*.md prose for long, clause-heavy sentences, or too many short ones
 prose-check:
     uv run repoutils check-prose
 

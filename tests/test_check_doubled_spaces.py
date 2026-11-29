@@ -120,6 +120,16 @@ def test_main_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: py
     assert capsys.readouterr().out == "AGENTS.md: no doubled spaces in the prose.\n"
 
 
+def test_main_reads_docs_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs" / "how").mkdir(parents=True)
+    _write(tmp_path, {"README.md": "Fine.\n", "docs/how/to.md": "So  run it.\n"})
+    assert main() == 1
+    assert "docs/how/to.md:1" in capsys.readouterr().out
+
+
 def test_main_with_no_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

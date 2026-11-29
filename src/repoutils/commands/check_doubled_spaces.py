@@ -1,7 +1,8 @@
 """Check Markdown prose for doubled spaces between words, or collapse them with ``--fix``.
 
 The files are ``[tool.repoutils.doubled-spaces]``'s ``files`` (default
-``AGENTS.md`` and ``README.md``); a missing one is skipped.
+``AGENTS.md``, ``README.md`` and ``docs/**/*.md``), which can be glob patterns;
+a missing one is skipped.
 
 A file that can't be read (one that isn't valid UTF-8, for example) is
 reported, and fails the check.
@@ -22,7 +23,7 @@ from repoutils import config
 from repoutils.docstrings import summary
 from repoutils.markdown import MASK, WRAPPED_CODE_RE, UnreadableError, prose_blocks, read_text
 
-DEFAULT_FILES = ["AGENTS.md", "README.md"]
+DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 WHERE = "[tool.repoutils.doubled-spaces]"
 # Two or more spaces between two characters that aren't spaces.
 DOUBLED_RE = re.compile(r"(?<=\S) {2,}(?=\S)")
@@ -66,7 +67,7 @@ def collapse(text: str, *, allow_after_sentence: bool = False) -> tuple[str, int
 
 def files() -> list[str]:
     """The files to check, from config."""
-    return config.string_list(config.section("doubled-spaces"), "files", DEFAULT_FILES, WHERE)
+    return config.expand_globs(config.string_list(config.section("doubled-spaces"), "files", DEFAULT_FILES, WHERE))
 
 
 def allowed_after_sentence() -> bool:

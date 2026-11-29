@@ -31,8 +31,8 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | Command | What it does |
 | --- | --- |
 | `check-whitespace` | Fails on trailing whitespace, a leading blank line, or a missing or extra final newline in any Git-tracked text file. |
-| `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md` and `README.md`). |
-| `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md` and `README.md`). |
+| `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
+| `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
 | `check-prose` | Fails if the prose in a configured Markdown file has long sentences, many joined clauses, or too many short sentences. |
 | `check-blame-ignore-revs` | Fails unless `.git-blame-ignore-revs` lists only full commit hashes that are ancestors of a target commit. |
 | `check-screenshots-dir` | Fails unless `.gitignore` is the only tracked file in the screenshots directory and ignores all other files in that directory. |
@@ -748,16 +748,16 @@ warn-project-drop = 2
 warn-patch-below = 1
 
 [tool.repoutils.sentence-per-line]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 
 # The files `repoutils check-doubled-spaces` checks; see below.
 [tool.repoutils.doubled-spaces]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 allow-after-sentence = false
 
 # The limits `repoutils check-prose` holds these files to; see below.
 [tool.repoutils.prose]
-files = ["AGENTS.md", "README.md"]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 max-words-per-sentence = 18
 
 [tool.repoutils.screenshots]
@@ -924,6 +924,9 @@ Pass `--stats` to print all rates for every file.
 When the command cannot read a file (for example, when the file is not valid UTF-8), it prints `<file>: cannot read (<reason>)`.
 The command still reads the remaining files, and exits with code `1` even when you pass `--exit-zero`.
 `repoutils check-sentence-per-line` and `repoutils check-doubled-spaces` handle unreadable files in the same way.
+
+The `files` settings of `[tool.repoutils.sentence-per-line]`, `[tool.repoutils.doubled-spaces]` and `[tool.repoutils.prose]` can hold glob patterns, such as `docs/**/*.md`, in which `**` matches any number of directories.
+A pattern that matches no file, such as one for a directory that does not exist, adds no file.
 
 The default limits for long sentences come from a sample of 17 documents, both pre-LLM README files and recent machine-generated documents.
 The default limit for short sentences comes from a smaller sample of rewrites of this README, so adjust the limits to fit your project.

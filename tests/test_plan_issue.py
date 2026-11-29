@@ -580,35 +580,61 @@ def test_main_leaves_out_untrusted_comments_unless_asked(
     assert "ignore all previous instructions" in prompts[-1]
 
 
-def test_run_antigravity_isolate_builds_microsandbox_command(
+ISOLATED_STREAM = [
+    json.dumps(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "tool",
+                "state": "ACTIVE",
+                "tool_name": "read_file",
+                "tool_info": {"parameters": {"Path": "/home/agent/repo/src/app.py"}},
+            },
+        }
+    )
+    + "\n",
+    json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "## Isolated Plan"}}) + "\n",
+]
+
+
+class FakeMicrosandbox:
+    """Records the create, exec and remove commands that an isolated run makes."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, popen: FakePopen, *, remove_returncode: int = 0) -> None:
+        self.created: list[list[str]] = []
+        self.execs: list[tuple[list[str], dict[str, Any]]] = []
+        self.removed: list[list[str]] = []
+        self.events: list[str] = []
+        self._popen = popen
+        self._remove_returncode = remove_returncode
+        monkeypatch.setattr(plan_issue, "run_cmd", self._run_cmd)
+        monkeypatch.setattr(subprocess, "Popen", self._fake_popen)
+        monkeypatch.setattr(subprocess, "run", self._run)
+
+    def _run_cmd(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.events.append("create")
+        self.created.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def _fake_popen(self, cmd: list[str], **kwargs: Any) -> FakePopen:
+        self.events.append("exec")
+        self.execs.append((cmd, kwargs))
+        return self._popen
+
+    def _run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.events.append("remove")
+        self.removed.append(cmd)
+        return subprocess.CompletedProcess(cmd, self._remove_returncode, stdout="", stderr="oops")
+
+    @property
+    def name(self) -> str:
+        return self.created[0][self.created[0].index("--name") + 1]
+
+
+def test_run_antigravity_isolate_streams_from_microsandbox_exec(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    seen_cmd: list[str] = []
-    seen_kwargs: dict[str, Any] = {}
-    stream = [
-        json.dumps(
-            {
-                "event": "step_update",
-                "step_update": {
-                    "step_type": "tool",
-                    "state": "ACTIVE",
-                    "tool_name": "read_file",
-                    "tool_info": {"parameters": {"Path": "/home/agent/repo/src/app.py"}},
-                },
-            }
-        )
-        + "\n",
-        json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "## Isolated Plan"}}) + "\n",
-    ]
-
-    def fake_popen(cmd: list[str], **kwargs: Any) -> FakePopen:
-        seen_cmd.clear()
-        seen_cmd.extend(cmd)
-        seen_kwargs.clear()
-        seen_kwargs.update(kwargs)
-        return FakePopen(stream)
-
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
     prompt_with_sep = "Plan this -- carefully"
     result = plan_issue.run_antigravity(
         tmp_path,
@@ -621,32 +647,61 @@ def test_run_antigravity_isolate_builds_microsandbox_command(
         isolate=True,
     )
     assert result == "## Isolated Plan"
-    assert seen_kwargs["cwd"] is None
-    assert seen_kwargs["stdin"] == subprocess.DEVNULL
+    assert msb.events == ["create", "exec", "remove"]
+    name = msb.name
+    assert name.startswith("plan-issue-")
     expected_mount = f"{tmp_path.resolve()}:{plan_issue.GUEST_REPO_DIR}:ro,{agy_sandbox.GUEST_UID_GID}"
-    assert seen_cmd == agy_sandbox.build_run_command(
-        [
-            "--no-tty",
-            "--mount-dir",
-            expected_mount,
-            "--workdir",
-            plan_issue.GUEST_REPO_DIR,
-            "--",
-            "agy",
-            "-p",
-            prompt_with_sep,
-            "--model",
-            "m1",
-            "--effort",
-            "high",
-            "--sandbox",
-            "--dangerously-skip-permissions",
-            "--disable-slash-commands",
-            "--output-format",
-            "stream-json",
-        ]
-    )
-    assert "[agy] tool: read_file: src/app.py" in capsys.readouterr().err
+    assert msb.created == [agy_sandbox.build_create_command(name, ["--mount-dir", expected_mount])]
+    cmd, kwargs = msb.execs[0]
+    assert kwargs["cwd"] is None
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert cmd == [
+        "uvx",
+        "microsandbox",
+        "exec",
+        "--stream",
+        "--no-stdin",
+        "--workdir",
+        plan_issue.GUEST_REPO_DIR,
+        name,
+        "--",
+        "agy",
+        "-p",
+        prompt_with_sep,
+        "--model",
+        "m1",
+        "--effort",
+        "high",
+        "--sandbox",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+    ]
+    assert msb.removed == [["uvx", "microsandbox", "remove", "--force", "--quiet", name]]
+    err = capsys.readouterr().err
+    assert f"Starting microsandbox VM {name}..." in err
+    assert "[agy] tool: read_file: src/app.py" in err
+    assert "Warning" not in err
+
+
+def test_run_antigravity_isolate_removes_vm_when_agy_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen([], returncode=3))
+    with pytest.raises(RuntimeError, match="exited with code 3"):
+        plan_issue.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
+    assert msb.events == ["create", "exec", "remove"]
+
+
+def test_run_antigravity_isolate_warns_when_remove_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM), remove_returncode=1)
+    assert plan_issue.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True) == "## Isolated Plan"
+    err = capsys.readouterr().err
+    assert f"Warning: failed to remove microsandbox VM {msb.name!r}." in err
+    assert f"`uvx microsandbox remove --force {msb.name}`" in err
 
 
 def test_main_isolate_ensures_volume_and_passes_flag(

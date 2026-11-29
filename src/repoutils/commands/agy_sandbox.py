@@ -184,18 +184,25 @@ def build_run_command(args: list[str]) -> list[str]:
         msb_args = args
         cmd_args = []
 
+    return [*MSB_CMD, "run", *_sandbox_options(), *msb_args, IMAGE, *cmd_args]
+
+
+def build_create_command(name: str, args: list[str]) -> list[str]:
+    """Build the command that boots the sandbox ``name`` in the background, idle.
+
+    It has the same environment and mounts as ``build_run_command``, plus ``args``.
+    """
+    return [*MSB_CMD, "create", "--quiet", "--name", name, *_sandbox_options(), *args, IMAGE]
+
+
+def _sandbox_options() -> list[str]:
     return [
-        *MSB_CMD,
-        "run",
         "-e",
         "TINI_SUBREAPER=1",
         "--mount-owned",
         f"{GUEST_HOME_DIR}/.gemini:{GUEST_UID_GID}",
         "--mount-named",
         f"{VOLUME_NAME}:{GUEST_AUTH_DIR}:{GUEST_UID_GID}",
-        *msb_args,
-        IMAGE,
-        *cmd_args,
     ]
 
 

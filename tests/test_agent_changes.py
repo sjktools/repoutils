@@ -159,3 +159,21 @@ def test_stage_and_diff_take_bytes_that_are_not_utf8(clone: Path, tmp_path: Path
     (work / "latin1.txt").write_bytes(b"caf\xe9\n")
     assert agent_changes.stage(clone / ".git", work) == [Change("latin1.txt", 1, 0)]
     assert b"+caf\xe9\n" in agent_changes.diff(clone / ".git", work)
+
+
+def test_stage_and_diff_keep_carriage_returns(clone: Path, tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    agent_changes.export_worktree(clone, work)
+    (work / "crlf.txt").write_bytes(b"hello\r\n")
+    (work / "carriage\rreturn.txt").write_bytes(b"x\n")
+    assert sorted(agent_changes.stage(clone / ".git", work), key=lambda change: change.path) == [
+        Change("carriage\rreturn.txt", 1, 0),
+        Change("crlf.txt", 1, 0),
+    ]
+    assert b"+hello\r\n" in agent_changes.diff(clone / ".git", work)
+
+
+def test_git_missing_is_a_runtime_error(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(RuntimeError, match="Required executable not found: git"):
+        agent_changes.git(clone / ".git", clone, "status")

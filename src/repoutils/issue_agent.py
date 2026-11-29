@@ -68,10 +68,8 @@ def run_cmd(
     *,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
-    errors: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a subprocess command and raise a clear error on failure, decoding
-    its output with errors as the error handler (default: strict)."""
+    """Run a subprocess command and raise a clear error on failure."""
     try:
         return subprocess.run(
             cmd,
@@ -79,7 +77,6 @@ def run_cmd(
             env=env,
             check=True,
             text=True,
-            errors=errors,
             capture_output=True,
         )
     except FileNotFoundError as exc:

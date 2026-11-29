@@ -14,11 +14,13 @@ driver configured on the host, such as Git LFS, runs on a file the agent
 marked for it."""
 
 import os
+import shlex
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from repoutils import checkout, issue_agent, pull_request
+from repoutils import checkout, pull_request
 
 # Turn off whatever in the host's own Git configuration would run a program.
 SAFE_CONFIG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
@@ -60,12 +62,24 @@ def remove_git_entries(work: Path) -> list[str]:
     return removed
 
 
-def git(git_dir: Path, work: Path, *args: str) -> str:
+def git_bytes(git_dir: Path, work: Path, *args: str) -> bytes:
     """The output of a Git command on git_dir with work as its work tree,
-    with SAFE_CONFIG, raising RuntimeError if it fails. Bytes that aren't
-    UTF-8, such as in a Latin-1 file's diff, decode as surrogate escapes."""
+    with SAFE_CONFIG, as Git gave it, raising RuntimeError if it fails."""
     cmd = ["git", f"--git-dir={git_dir}", f"--work-tree={work}", *SAFE_CONFIG, *args]
-    return issue_agent.run_cmd(cmd, cwd=work, env=checkout.git_env(), errors="surrogateescape").stdout
+    try:
+        return subprocess.run(cmd, cwd=work, env=checkout.git_env(), check=True, capture_output=True).stdout
+    except FileNotFoundError as exc:
+        raise RuntimeError("Required executable not found: git") from exc
+    except subprocess.CalledProcessError as exc:
+        details = exc.stderr.decode(errors="replace").strip() or f"exit code {exc.returncode}"
+        raise RuntimeError(f"Command failed: {shlex.join(cmd)}\n{details}") from exc
+
+
+def git(git_dir: Path, work: Path, *args: str) -> str:
+    """git_bytes' output as text. Bytes that aren't UTF-8, such as in a
+    Latin-1 file name, decode as surrogate escapes, and line endings stay as
+    Git gave them."""
+    return git_bytes(git_dir, work, *args).decode(errors="surrogateescape")
 
 
 def stage(git_dir: Path, work: Path) -> list[Change]:
@@ -85,9 +99,7 @@ def stage(git_dir: Path, work: Path) -> list[Change]:
 def diff(git_dir: Path, work: Path) -> bytes:
     """The staged diff's bytes as Git gave them, without running an external
     diff or textconv program."""
-    text = git(git_dir, work, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary")
-    # surrogateescape round-trips any bytes that aren't UTF-8.
-    return text.encode(errors="surrogateescape")
+    return git_bytes(git_dir, work, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary")
 
 
 def check(changes: list[Change], *, max_files: int, max_lines: int) -> None:

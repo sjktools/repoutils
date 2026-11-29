@@ -77,6 +77,11 @@ GROUPS: dict[str, list[Command]] = {
         Command("wait-for-base-coverage", "wait_for_base_coverage", "Wait for a PR base's coverage/project status"),
         Command("post-screenshots", "post_screenshots", "Post screenshots to a PR as a comment"),
         Command("recreate-pr", "recreate_pr", "Recreate a PR as a draft and close the original"),
+        Command(
+            "plan-issue",
+            "plan_issue",
+            "Clone an issue's repo, generate an implementation plan with agy, and post it",
+        ),
     ],
     "GitHub repository": [
         Command("github-settings", "github_settings", "Run check, dump or ensure across all GitHub settings commands"),

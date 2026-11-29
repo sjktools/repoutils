@@ -1,0 +1,457 @@
+"""Tests for repoutils.commands.plan_issue."""
+
+import errno
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from repoutils import github
+from repoutils.commands import plan_issue
+
+
+class FakePopen:
+    """Minimal stand-in for subprocess.Popen in run_antigravity tests."""
+
+    def __init__(
+        self,
+        lines: list[str],
+        *,
+        returncode: int = 0,
+        raise_during_iter: BaseException | None = None,
+        timeout_on_terminate: bool = False,
+    ) -> None:
+        self._lines = lines
+        self._returncode = returncode
+        self._raise_during_iter = raise_during_iter
+        self._timeout_on_terminate = timeout_on_terminate
+        self.stdout: Any = self._iter_lines()
+        self.terminated = False
+        self.killed = False
+        self._running = True
+
+    def _iter_lines(self) -> Any:
+        yield from self._lines
+        if self._raise_during_iter is not None:
+            raise self._raise_during_iter
+
+    def __enter__(self) -> "FakePopen":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def poll(self) -> int | None:
+        return None if self._running else self._returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.killed = True
+        self._running = False
+
+    def wait(self, timeout: float | None = None) -> int:
+        if timeout is not None and self._timeout_on_terminate and not self.killed:
+            raise subprocess.TimeoutExpired(["agy"], timeout)
+        self._running = False
+        return self._returncode
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/owner/repo/issues/42", ("owner/repo", 42)),
+        ("http://www.github.com/owner/repo/issues/7/", ("owner/repo", 7)),
+        ("  https://GitHub.com/owner/repo/issues/123  ", ("owner/repo", 123)),
+        ("https://github.com/my-org/.github/issues/9", ("my-org/.github", 9)),
+    ],
+)
+def test_parse_issue_url_valid(url: str, expected: tuple[str, int]) -> None:
+    assert plan_issue.parse_issue_url(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/owner/repo/issues/1",
+        "ftp://github.com/owner/repo/issues/1",
+        "https://github.com/owner/repo/pull/1",
+        "https://github.com/owner/repo/issues/abc",
+        "https://github.com/-owner/repo/issues/1",
+        "https://github.com/owner/./issues/1",
+        "https://github.com/owner/../issues/1",
+        "not-a-url",
+    ],
+)
+def test_parse_issue_url_invalid(url: str) -> None:
+    with pytest.raises(ValueError):
+        plan_issue.parse_issue_url(url)
+
+
+def test_run_cmd_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_missing(*args: Any, **kwargs: Any) -> Any:
+        raise FileNotFoundError("nope")
+
+    monkeypatch.setattr(subprocess, "run", raise_missing)
+    with pytest.raises(RuntimeError, match="Required executable not found: gh"):
+        plan_issue.run_cmd(["gh", "repo", "clone"])
+
+    def raise_stderr(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.CalledProcessError(2, ["gh", "has space"], output="out", stderr="bad err")
+
+    monkeypatch.setattr(subprocess, "run", raise_stderr)
+    with pytest.raises(RuntimeError, match="Command failed: gh 'has space'\nbad err"):
+        plan_issue.run_cmd(["gh", "has space"])
+
+    def raise_stdout_only(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.CalledProcessError(3, ["gh"], output="from stdout", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", raise_stdout_only)
+    with pytest.raises(RuntimeError, match="from stdout"):
+        plan_issue.run_cmd(["gh"])
+
+    def raise_empty(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.CalledProcessError(4, ["gh"], output="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", raise_empty)
+    with pytest.raises(RuntimeError, match="exit code 4"):
+        plan_issue.run_cmd(["gh"])
+
+
+def test_fetch_open_issue_paginates_comments(monkeypatch: pytest.MonkeyPatch) -> None:
+    page1 = [{"id": i, "body": f"c{i}", "user": {"login": "u"}, "created_at": "2026-01-01"} for i in range(100)]
+    page2 = [{"id": 100, "body": "last", "user": {"login": "u"}, "created_at": "2026-01-02"}]
+
+    def fake_request(method: str, url: str, token: str, **kwargs: Any) -> Any:
+        assert method == "GET"
+        assert token == "tok"
+        if url.endswith("/issues/5"):
+            return {"number": 5, "title": "Bug", "state": "open", "html_url": "https://github.com/o/r/issues/5"}
+        if url.endswith("&page=1"):
+            return page1
+        if url.endswith("&page=2"):
+            return page2
+        raise AssertionError(url)
+
+    monkeypatch.setattr(github, "request", fake_request)
+    issue, comments = plan_issue.fetch_open_issue("o/r", 5, "tok")
+    assert issue["number"] == 5
+    assert len(comments) == 101
+
+
+def test_fetch_open_issue_rejects_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github, "request", lambda *a, **kw: {"number": 5, "state": "closed"})
+    with pytest.raises(RuntimeError, match="not open"):
+        plan_issue.fetch_open_issue("o/r", 5, "tok")
+
+
+def test_fetch_open_issue_rejects_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        github,
+        "request",
+        lambda *a, **kw: {"number": 5, "state": "open", "pull_request": {"url": "https://api.github.com/..."}},
+    )
+    with pytest.raises(RuntimeError, match="pull request, not an issue"):
+        plan_issue.fetch_open_issue("o/r", 5, "tok")
+
+
+def test_format_issue_context_filters_marker_and_handles_missing_fields() -> None:
+    issue = {"number": 9, "title": "Fix it", "html_url": "https://github.com/o/r/issues/9", "body": "", "user": None}
+    marker = "<!-- repoutils-implementation-plan -->"
+    comments: list[dict[str, Any]] = [
+        {"body": f"{marker}\nold plan", "user": {"login": "bot"}, "created_at": "2026-01-01"},
+        {"body": "real comment", "user": None, "created_at": "2026-01-02"},
+    ]
+    text = plan_issue.format_issue_context(issue, comments, marker=marker)
+    assert "_No description provided._" in text
+    assert "Author: @unknown" in text
+    assert "old plan" not in text
+    assert "### Comment 1 by @unknown (2026-01-02)" in text
+    assert "real comment" in text
+
+    # When only marked comments exist, the Comments heading is omitted.
+    only_marked = plan_issue.format_issue_context(issue, [comments[0]], marker=marker)
+    assert "## Comments" not in only_marked
+
+
+def test_run_antigravity_success_and_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-gh-token")
+    monkeypatch.setenv("GH_TOKEN", "secret-gh-cli-token")
+    seen_cmd: list[str] = []
+    seen_env: dict[str, str] = {}
+    stream = [
+        "\n",
+        "not json\n",
+        "[1, 2, 3]\n",
+        json.dumps({"event": "unknown_event"}) + "\n",
+        json.dumps({"event": "init", "conversation_id": "conv-1"}) + "\n",
+        json.dumps({"event": "step_update", "step_update": "not-a-dict"}) + "\n",
+        json.dumps({"event": "step_update", "step_update": {"step_type": "thinking", "state": "ACTIVE"}}) + "\n",
+        json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "tool_name": "rg"}})
+        + "\n",
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "agent_response", "state": "DONE", "duration_seconds": 1.25},
+            }
+        )
+        + "\n",
+        json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "## Plan\nStep 1\n"}}) + "\n",
+    ]
+
+    def fake_popen(cmd: list[str], **kwargs: Any) -> FakePopen:
+        seen_cmd.clear()
+        seen_cmd.extend(cmd)
+        seen_env.clear()
+        seen_env.update(kwargs["env"])
+        assert kwargs["cwd"] == tmp_path
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        return FakePopen(stream)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    result = plan_issue.run_antigravity(tmp_path, "prompt text", model="m1", effort="high")
+    assert result == "## Plan\nStep 1"
+    assert "--model" in seen_cmd and "m1" in seen_cmd
+    assert "--mode" in seen_cmd and "plan" in seen_cmd
+    assert "--sandbox" in seen_cmd
+    assert "--disable-slash-commands" in seen_cmd
+    assert "GITHUB_TOKEN" not in seen_env
+    assert "GH_TOKEN" not in seen_env
+    err = capsys.readouterr().err
+    assert "[agy] started (conversation conv-1)" in err
+    assert "[agy] tool: rg..." in err
+    assert "[agy] response ready (1.2s)" in err
+    assert "[agy] not json" in err
+    assert "[agy] [1, 2, 3]" in err
+
+    # When model is None, --model is omitted so agy uses its configured default.
+    result = plan_issue.run_antigravity(tmp_path, "prompt text", model=None, effort="medium")
+    assert result == "## Plan\nStep 1"
+    assert "--model" not in seen_cmd
+
+
+def test_run_antigravity_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_missing(*args: Any, **kwargs: Any) -> Any:
+        raise FileNotFoundError("agy")
+
+    monkeypatch.setattr(subprocess, "Popen", raise_missing)
+    with pytest.raises(RuntimeError, match="Required executable not found: agy"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    def raise_e2big(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(errno.E2BIG, "Argument list too long")
+
+    monkeypatch.setattr(subprocess, "Popen", raise_e2big)
+    with pytest.raises(RuntimeError, match="Prompt is too large"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    def raise_other_oserror(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(subprocess, "Popen", raise_other_oserror)
+    with pytest.raises(OSError):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([], returncode=2))
+    with pytest.raises(RuntimeError, match="exited with code 2"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([]))
+    with pytest.raises(RuntimeError, match="without a final result event"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    failed_line = json.dumps({"event": "result", "result": {"status": "ERROR", "error": "boom"}}) + "\n"
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([failed_line]))
+    with pytest.raises(RuntimeError, match="Antigravity headless run failed: boom"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([failed_line], returncode=1))
+    with pytest.raises(RuntimeError, match=r"Antigravity headless run failed \(exit code 1\): boom"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+    empty_line = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "   "}}) + "\n"
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([empty_line]))
+    with pytest.raises(RuntimeError, match="empty response"):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+
+
+def test_run_antigravity_terminates_and_kills_on_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = FakePopen([], raise_during_iter=KeyboardInterrupt(), timeout_on_terminate=True)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: proc)
+    with pytest.raises(KeyboardInterrupt):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+    assert proc.terminated
+    assert proc.killed
+
+    # If the process already exited before the exception, don't try to terminate it.
+    exited = FakePopen([], raise_during_iter=KeyboardInterrupt())
+    exited._running = False
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: exited)
+    with pytest.raises(KeyboardInterrupt):
+        plan_issue.run_antigravity(tmp_path, "p", model="m", effort="low")
+    assert not exited.terminated
+    assert not exited.killed
+
+
+def test_post_marked_comment_modes(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, Any]] = []
+
+    def fake_request(method: str, url: str, token: str, *, json_body: Any = None, **kwargs: Any) -> Any:
+        calls.append((method, url, json_body))
+        if url.endswith("/user"):
+            return {"login": "alice"}
+        if url.endswith("/issues/1/comments"):
+            return {"node_id": "NEW_ID"}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(github, "request", fake_request)
+    monkeypatch.setattr(github, "hide_comments", lambda *a, **kw: 2)
+    monkeypatch.setattr(github, "upsert_comment", lambda *a, create=True: create)
+
+    marker = "<!-- repoutils-implementation-plan -->"
+    msg = plan_issue.post_marked_comment(
+        repo="o/r", number=1, plan_md="plan", marker=marker, post_mode="keep-previous", author=None, token="t"
+    )
+    assert msg == "Posted plan to o/r#1."
+    assert calls[-1][0] == "POST"
+
+    msg = plan_issue.post_marked_comment(
+        repo="o/r", number=1, plan_md="plan", marker=marker, post_mode="hide-previous", author=None, token="t"
+    )
+    assert "hid 2 earlier comment(s)" in msg
+
+    msg = plan_issue.post_marked_comment(
+        repo="o/r", number=1, plan_md="plan", marker=marker, post_mode="replace", author=None, token="t"
+    )
+    assert msg == "Posted plan to o/r#1."
+
+    msg = plan_issue.post_marked_comment(
+        repo="o/r", number=1, plan_md="plan", marker=marker, post_mode="update-only", author="alice", token="t"
+    )
+    assert "no earlier comment to update" in msg
+
+
+def test_main_update_only_skips_clone_and_agy_when_no_earlier_comment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open"}, []),
+    )
+    monkeypatch.setattr(plan_issue, "_resolve_author", lambda author, tok: "alice")
+    monkeypatch.setattr(plan_issue, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run")))
+    monkeypatch.setattr(
+        plan_issue, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+
+    code = plan_issue.main(["https://github.com/o/r/issues/3", "--post-mode", "update-only"])
+    assert code == 0
+    assert "Not posting: o/r#3 has no earlier comment to update." in capsys.readouterr().out
+
+
+def test_main_update_only_proceeds_when_earlier_comment_exists(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(github, "gh_output", lambda *a, **kw: "gh-tok")
+    marker = "<!-- repoutils-implementation-plan -->"
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: (
+            {"number": num, "title": "T", "state": "open"},
+            [{"body": f"{marker}\nold", "user": {"login": "alice"}}],
+        ),
+    )
+    monkeypatch.setattr(plan_issue, "_resolve_author", lambda author, tok: "alice")
+    monkeypatch.setattr(
+        plan_issue, "run_cmd", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    )
+    monkeypatch.setattr(plan_issue, "run_antigravity", lambda *a, **kw: "## Updated Plan")
+    posted: list[dict[str, Any]] = []
+
+    def fake_post(**kwargs: Any) -> str:
+        posted.append(kwargs)
+        return "Posted plan to o/r#3."
+
+    monkeypatch.setattr(plan_issue, "post_marked_comment", fake_post)
+
+    code = plan_issue.main(["https://github.com/o/r/issues/3", "--post-mode", "update-only"])
+    assert code == 0
+    assert "Posted plan to o/r#3." in capsys.readouterr().out
+    assert posted[0]["token"] == "gh-tok"
+    assert posted[0]["author"] == "alice"
+
+
+def test_main_dry_run_and_post(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", "body": "B"}, []),
+    )
+    clone_cmds: list[list[str]] = []
+
+    def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        clone_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(plan_issue, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(plan_issue, "run_antigravity", lambda *a, **kw: "## My Plan")
+    monkeypatch.setattr(plan_issue, "_resolve_author", lambda author, tok: "alice")
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
+    assert capsys.readouterr().out.strip() == "## My Plan"
+    assert clone_cmds[-1][:4] == ["gh", "repo", "clone", "github.com/o/r"]
+
+    posted: list[dict[str, Any]] = []
+
+    def fake_post(**kwargs: Any) -> str:
+        posted.append(kwargs)
+        return "Posted plan to o/r#8."
+
+    monkeypatch.setattr(plan_issue, "post_marked_comment", fake_post)
+    assert plan_issue.main(["https://github.com/o/r/issues/8"]) == 0
+    assert capsys.readouterr().out.strip() == "Posted plan to o/r#8."
+    assert posted[0]["marker"] == "<!-- repoutils-implementation-plan -->"
+    assert posted[0]["plan_md"] == "## My Plan"
+    assert posted[0]["author"] == "alice"
+
+
+def test_main_replace_resolves_author_before_cloning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        plan_issue,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open"}, []),
+    )
+    monkeypatch.setattr(
+        plan_issue, "_resolve_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user"))
+    )
+    monkeypatch.setattr(plan_issue, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run")))
+    monkeypatch.setattr(
+        plan_issue, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8"]) == 1
+    assert "no /user" in capsys.readouterr().err
+
+
+def test_main_invalid_url_returns_1(capsys: pytest.CaptureFixture[str]) -> None:
+    assert plan_issue.main(["https://example.com/o/r/issues/1"]) == 1
+    assert "Not a GitHub issue URL" in capsys.readouterr().err
+
+
+def test_build_prompt_includes_context() -> None:
+    prompt = plan_issue.build_prompt("# Issue #1: Demo")
+    assert "# Issue #1: Demo" in prompt
+    assert "Do NOT modify any files" in prompt

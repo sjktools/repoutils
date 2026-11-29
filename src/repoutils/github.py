@@ -12,7 +12,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from email.message import Message
 from pathlib import Path
-from typing import IO, Any, override
+from typing import IO, Any, Literal, get_args, override
 
 API_URL = "https://api.github.com"
 
@@ -195,7 +195,9 @@ def upsert_comment(repo: str, pr: int, author: str, marker: str, body: str, toke
     return True
 
 
-COMMENT_MODES = ("replace", "update-only", "hide-previous", "keep-previous")
+# A Literal, so the type checkers catch a misspelt mode.
+CommentMode = Literal["replace", "update-only", "hide-previous", "keep-previous"]
+COMMENT_MODES: tuple[str, ...] = get_args(CommentMode)
 
 
 def comment_author(author: str | None, token: str) -> str:
@@ -208,10 +210,10 @@ def comment_author(author: str | None, token: str) -> str:
 
 
 def post_marked_comment(
-    repo: str, number: int, marker: str, body: str, token: str, *, mode: str, author: str | None = None
+    repo: str, number: int, marker: str, body: str, token: str, *, mode: CommentMode, author: str | None = None
 ) -> int | None:
     """Post body, which should start with marker, to number (an issue or PR)
-    as mode, one of COMMENT_MODES, says:
+    as mode says:
 
     - ``replace`` edits author's earlier comment, or posts one if there's none.
     - ``update-only`` edits it, but posts nothing if there's none.

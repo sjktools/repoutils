@@ -39,6 +39,7 @@ def _post(args: argparse.Namespace, marker: str) -> str:
         head = github_comments.pr_head(repo, args.pr, token)
         if not head.startswith(args.commit):
             return f"Not posting: the report is for {args.commit}, but PR #{args.pr}'s head is now {head}."
+    mode: github_comments.CommentMode
     if args.keep_previous:
         mode = "keep-previous"
     elif args.hide_previous:

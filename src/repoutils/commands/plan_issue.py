@@ -1,8 +1,9 @@
 """Clone a GitHub issue's repository, generate an implementation plan with the
 Antigravity CLI (``agy``), and post it as a marked issue comment.
 
-Requires ``gh`` (for cloning) and ``agy`` (authenticated) on ``PATH`` (or
-``uvx`` and ``microsandbox`` with ``--isolate``). Reads and posts comments with
+Requires ``gh`` (for cloning) on ``PATH``, and an authenticated ``agy`` on
+``PATH`` too unless given ``--isolate``, which runs the image's ``agy`` in a
+microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
 without picking up another repository's ``comment-prefix`` setting.
@@ -510,7 +511,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--agy-cmd",
         default=None,
-        help="Command prefix used to invoke Antigravity (default: agy)",
+        help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
     )
     parser.add_argument(
         "--isolate",

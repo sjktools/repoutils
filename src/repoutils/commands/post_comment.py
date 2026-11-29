@@ -1,5 +1,5 @@
-"""Post a Markdown file to a PR as a comment, editing or hiding the one an
-earlier run posted.
+"""Post a Markdown file to a PR or issue as a comment, editing or hiding the
+one an earlier run posted.
 
 Each comment starts with a hidden marker, ``<!-- <comment-prefix>-<name> -->``,
 where ``name`` is ``--name`` and ``comment-prefix`` comes from
@@ -9,7 +9,9 @@ posts a new comment and hides the earlier ones as outdated instead, which suits
 reports whose history is worth keeping, such as exolot's findings. With
 ``--update-only`` it edits the newest earlier comment, deleting any older
 ones, but never posts a first one, so a run can mark a problem an earlier run
-reported as resolved without adding a comment where there was none.
+reported as resolved without adding a comment where there was none. With
+``--keep-previous`` it posts a new comment and leaves the earlier ones as they
+are. ``repoutils find-comment`` tells whether a comment with the marker exists.
 
 CI runs this in a job with a write-capable token that runs nothing else, so it
 uses only the standard library."""
@@ -45,17 +47,22 @@ def _post(args: argparse.Namespace, marker: str) -> str:
         head = github_comments.pr_head(repo, args.pr, token)
         if not head.startswith(args.commit):
             return f"Not posting: the report is for {args.commit}, but PR #{args.pr}'s head is now {head}."
+    if args.keep_previous:
+        github_comments.request(
+            "POST", f"{github_comments.API_URL}/repos/{repo}/issues/{args.pr}/comments", token, json_body={"body": body}
+        )
+        return f"Posted {args.body} to #{args.pr}."
     if args.hide_previous:
         # Post first, so a failure leaves the old report showing rather than none.
         posted = github_comments.request(
             "POST", f"{github_comments.API_URL}/repos/{repo}/issues/{args.pr}/comments", token, json_body={"body": body}
         )
         hidden = github_comments.hide_comments(repo, args.pr, marker, token, keep=posted["node_id"])
-        return f"Posted {args.body} to PR #{args.pr}, and hid {hidden} earlier comment(s)."
+        return f"Posted {args.body} to #{args.pr}, and hid {hidden} earlier comment(s)."
     author = _author(args, token)
     if not github_comments.upsert_comment(repo, args.pr, author, marker, body, token, create=not args.update_only):
-        return f"Not posting: PR #{args.pr} has no earlier comment to update."
-    return f"Posted {args.body} to PR #{args.pr}."
+        return f"Not posting: #{args.pr} has no earlier comment to update."
+    return f"Posted {args.body} to #{args.pr}."
 
 
 def main(argv: list[str]) -> int:
@@ -64,18 +71,24 @@ def main(argv: list[str]) -> int:
         description=summary(__doc__),
         epilog="Comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
-    parser.add_argument("pr", type=int, help="pull request number")
+    parser.add_argument("pr", type=int, help="pull request or issue number")
     parser.add_argument("body", type=Path, help="the Markdown file to post")
     parser.add_argument("--name", required=True, help="names the comment's marker, e.g. exolot-findings")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--hide-previous",
         action="store_true",
         help="post a new comment and hide earlier ones, rather than edit the earlier one",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--update-only",
         action="store_true",
         help="edit the newest earlier comment, but post nothing if there's none",
+    )
+    mode.add_argument(
+        "--keep-previous",
+        action="store_true",
+        help="post a new comment, and leave earlier ones as they are",
     )
     parser.add_argument(
         "--repo",
@@ -84,17 +97,16 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument(
         "--commit",
-        help="commit the report is for; if it isn't (a prefix of) the PR's head, nothing is posted",
+        help="commit the report is for; if it isn't (a prefix of) the PR's head, nothing is posted (PRs only)",
     )
     parser.add_argument(
         "--author",
         help="login $GITHUB_TOKEN comments as, e.g. github-actions[bot], to find the comment to edit "
         "(default: looked up, which only works for a user token; "
-        "not used with --hide-previous, which asks GitHub which comments the token's user posted)",
+        "not used with --hide-previous, which asks GitHub which comments the token's user posted, "
+        "or with --keep-previous, which finds none)",
     )
     args = parser.parse_args(argv)
-    if args.update_only and args.hide_previous:
-        parser.error("--update-only edits the earlier comment, so it can't go with --hide-previous")
     try:
         print(_post(args, config.marker(args.name)))
     except subprocess.CalledProcessError as e:

@@ -665,8 +665,8 @@ mutation = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "coverage", specifier = ">=7.17.3" },
-    { name = "diff-cover", specifier = ">=11.0.2" },
+    { name = "coverage", specifier = ">=7.17.4" },
+    { name = "diff-cover", specifier = ">=11.0.4" },
     { name = "hatchling", specifier = ">=1.33.0" },
     { name = "jactionlint", specifier = ">=2.6.0" },
     { name = "mypy", specifier = ">=2.4.1" },
@@ -674,7 +674,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "ruff", specifier = ">=0.17.5" },
+    { name = "ruff", specifier = ">=0.17.6" },
 ]
 mutation = [{ name = "mutmut", specifier = ">=3.8.1" }]
 

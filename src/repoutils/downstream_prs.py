@@ -1,6 +1,7 @@
 """The open pull requests from earlier `downstream bump --pr` runs, for
-`downstream bump --pr` to close once its new pull request supersedes them,
-or to warn on, kept apart from the command for length.
+`downstream bump --pr` to rebuild when behind their base, close once its new
+pull request supersedes them, or warn on, kept apart from the command for
+length.
 
 An earlier bump's pull request has a hidden marker at the start of its body,
 and comes from a branch of the downstream's own repository named for the
@@ -12,6 +13,7 @@ branch that GitHub's Update branch button made. Stdlib-only, like every
 repoutils module."""
 
 import subprocess
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -184,6 +186,43 @@ def supersede(directory: Path, repo: str, token: str, bump: Bump, marker: str, n
     _comment(repo, token, bump, marker, f"{marker}\nSuperseded by #{number}.")
 
 
+def behind(repo: str, token: str, bump: Bump) -> bool:
+    """Whether bump's base branch has commits that bump.head lacks."""
+    base = urllib.parse.quote(bump.base, safe="")
+    head = urllib.parse.quote(bump.head, safe="")
+    compared: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{repo}/compare/{base}...{head}", token)
+    return int(compared["behind_by"]) > 0
+
+
+def rebuild(
+    directory: Path,
+    repo: str,
+    token: str,
+    bump: Bump,
+    *,
+    paths: list[str],
+    title: str,
+    message: str,
+    body: str,
+) -> None:
+    """Commit paths to bump's branch from the current base in directory,
+    force-push it with a lease against bump.head, and update bump's pull
+    request body."""
+    try:
+        pull_request.commit_and_push(
+            directory,
+            bump.branch,
+            bump.base,
+            paths=paths,
+            title=title,
+            message=message,
+            lease=bump.head,
+        )
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
+    github.request("PATCH", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}", token, json_body={"body": body})
+
+
 def warn(repo: str, token: str, bump: Bump, marker: str, number: int, package: str, version: str) -> None:
     """Comment on bump's pull request that pull request number bumps package
     to version, and that its other changes probably need moving across."""
@@ -195,4 +234,18 @@ def warn(repo: str, token: str, bump: Bump, marker: str, number: int, package: s
         f"{marker}\n#{number} bumps {package} to {version}. "
         "This pull request has commits that `repoutils downstream bump` didn't make, so it stays open, "
         f"but its changes probably need moving across to #{number}.",
+    )
+
+
+def warn_stale(repo: str, token: str, bump: Bump, marker: str) -> None:
+    """Comment on bump's pull request that its base branch has moved on,
+    but it wasn't rebuilt because it has commits that `downstream bump`
+    didn't make."""
+    _comment(
+        repo,
+        token,
+        bump,
+        marker,
+        f"{marker}\n`{bump.base}` has moved on since this pull request was opened, "
+        "but it has commits that `repoutils downstream bump` didn't make, so it wasn't rebuilt.",
     )

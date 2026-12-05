@@ -770,7 +770,7 @@ dir = "screenshots"
 
 # The shell commands `plan-issue` and `implement-issue` run in the microVM
 # before agy, with --isolate; they replace the default setup (pinned rust-just
-# and `uv sync --locked`), and --setup and --no-setup override them.
+# and uv, and `uv sync --locked`), and --setup and --no-setup override them.
 [tool.repoutils.agy]
 setup = ["uv tool install rust-just"]
 

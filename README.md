@@ -95,6 +95,7 @@ These commands read the token from `$GITHUB_TOKEN`, or run `gh auth token` when 
 Of the `secrets` and `variables` subcommands, only `check`, `dump`, `secrets inspect-remote` and `secrets export-remote` use the token.
 `dependabot-uv bump --version <version>` uses the token only with `--pr`.
 With `--pr`, `bump-version`, `dependabot-uv bump`, `github-releases bump` and `downstream bump` also need the token to have the Pull requests `write` permission.
+`downstream bump --pr` also needs the Contents `read` permission, to compare a pull request with its base branch.
 Their `git push` to `origin` uses Git's own credentials, which need the Contents `write` permission.
 A push that changes a workflow file also needs the Workflows `write` permission.
 
@@ -434,9 +435,9 @@ It handles the pull requests that it finds as follows:
 - If one of them is for a newer version, the command changes nothing.
 - If one of them is for the same version and is behind its base branch, the command rebuilds it from the current base if it is untouched, force-pushing its branch with a lease and updating its body.
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
-  In every case for the same version, the command opens no new pull request, handles each earlier pull request, and ensures the body links each earlier pull request that stays open.
+  In every case for the same version, the command opens no new pull request, handles each earlier pull request, and adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
-- An earlier pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
+- A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
   The command finds its own commits by their `Bumped-By: repoutils downstream bump` trailer.
   A commit that someone amended or rebased keeps the trailer, but gets a new committer or commit time, so it counts as another commit.
   This includes a rebase by the Update branch button, because an amended commit looks the same after that rebase.

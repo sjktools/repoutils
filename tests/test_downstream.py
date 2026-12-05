@@ -207,6 +207,7 @@ class Fakes:
         pulls: list[dict[str, Any]] | None = None,
         commits: dict[int, list[dict[str, Any]]] | None = None,
         behind: dict[str, int] | None = None,
+        base_tip: str = "b" * 40,
     ) -> None:
         self.checked: list[tuple[str, str, str]] = []
         self.indexes: list[str] = []
@@ -217,6 +218,8 @@ class Fakes:
         self.pulls = pulls or []
         self.commits = commits or {}
         self.behind = behind or {}
+        # The commit GitHub says the base branch is at.
+        self.base_tip = base_tip
         self.comments: dict[int, list[dict[str, Any]]] = {}
         # Bodies that someone edited after the pull requests were listed.
         self.bodies: dict[int, str] = {}
@@ -264,7 +267,10 @@ class Fakes:
             if match := re.fullmatch(r"/pulls/(\d+)/commits", path):
                 return _page(self.commits[int(match[1])], url)
             if match := re.fullmatch(r"/compare/(.+)\.\.\.(.+)", path):
-                return {"behind_by": self.behind.get(urllib.parse.unquote(match[2]), 0)}
+                return {
+                    "behind_by": self.behind.get(urllib.parse.unquote(match[2]), 0),
+                    "base_commit": {"sha": self.base_tip},
+                }
             match = re.fullmatch(r"/issues/(\d+)/comments", path)
             assert match, url
             return _page(self.comments.get(int(match[1]), []), url)
@@ -1168,6 +1174,7 @@ def test_bump_pr_rebuilds_an_untouched_stale_pr(
             2: [commit("Fix")],
         },
         behind={old_head: 1},
+        base_tip=new_base,
     )
     assert downstream.run(PR_ARGS) == 0
     out = capsys.readouterr().out
@@ -1204,6 +1211,7 @@ def test_bump_pr_rebuilds_a_stale_test_pr(
         [pull(4, DEV_BRANCH, body=DEV_MARKER, sha=old_head)],
         {4: [commit(f"Bump pkg to {DEV}\n\nBumps pkg.\n\n{downstream.TRAILER}")]},
         behind={old_head: 1},
+        base_tip=new_base,
     )
     args = ["bump", "--version", DEV, "--commit", COMMIT, "--directory", "down", "--pr", "--repo", "d/down"]
     assert downstream.run(args) == 0
@@ -1309,6 +1317,7 @@ def test_bump_pr_rebuild_fails_if_branch_moved_on(
         [pull(4, BRANCH, sha="a" * 40)],
         {4: [BUMP_COMMIT]},
         behind={"a" * 40: 1},
+        base_tip=real_head,
     )
     assert downstream.run(PR_ARGS) == 1
     assert (
@@ -1335,3 +1344,18 @@ def test_bump_pr_refuses_to_rebuild_onto_another_base(
     )
     assert fakes.changes == []
     assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
+
+
+def test_bump_pr_refuses_to_rebuild_from_a_checkout_behind_its_base(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    head = git(down, "rev-parse", "HEAD")
+    fakes = Fakes(monkeypatch, [pull(4, BRANCH)], {4: [BUMP_COMMIT]}, behind={"a" * 40: 1}, base_tip="c" * 40)
+    assert downstream.run(PR_ARGS) == 1
+    assert capsys.readouterr().err == (
+        f"The checkout is at {head}, but main is at {'c' * 40} on GitHub, "
+        "so pull main and run again to rebuild https://github.com/d/down/pull/4\n"
+    )
+    assert fakes.changes == []
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM

@@ -186,12 +186,13 @@ def supersede(directory: Path, repo: str, token: str, bump: Bump, marker: str, n
     _comment(repo, token, bump, marker, f"{marker}\nSuperseded by #{number}.")
 
 
-def behind(repo: str, token: str, bump: Bump) -> bool:
-    """Whether bump's base branch has commits that bump.head lacks."""
+def behind(repo: str, token: str, bump: Bump) -> str | None:
+    """The commit that bump's base branch is at, if the base branch has
+    commits that bump.head lacks, else None."""
     base = urllib.parse.quote(bump.base, safe="")
     head = urllib.parse.quote(bump.head, safe="")
     compared: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{repo}/compare/{base}...{head}", token)
-    return int(compared["behind_by"]) > 0
+    return str(compared["base_commit"]["sha"]) if int(compared["behind_by"]) > 0 else None
 
 
 def rebuild(

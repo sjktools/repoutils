@@ -170,7 +170,7 @@ def bump(
         kept = [b for b in earlier if not downstream_prs.untouched(repo, token, b)]
         if same := [b for b in bumps if downstream_pins.release_key(b.version) == key]:
             current = same[0]
-            if not downstream_prs.behind(repo, token, current):
+            if not (tip := downstream_prs.behind(repo, token, current)):
                 # A rerun, after an earlier run opened it, finishes with the earlier ones.
                 print(f"Pull request {current.url} already bumps {package} to {version}")
                 linked = _link_kept(repo, token, current, package, kept)
@@ -193,6 +193,12 @@ def bump(
             if current.base != base:
                 raise RuntimeError(
                     f"Pull request {current.url} targets {current.base}, not {base}, so it won't be rebuilt"
+                )
+            # Else the rebuilt branch would still be behind its base.
+            if (at := pull_request.git(directory, "rev-parse", "HEAD")) != tip:
+                raise RuntimeError(
+                    f"The checkout is at {at}, but {base} is at {tip} on GitHub, "
+                    f"so pull {base} and run again to rebuild {current.url}"
                 )
             rebuilding = current
         else:
@@ -518,9 +524,9 @@ def main(argv: list[str]) -> int:
         "if an open pull request from an earlier bump is for a newer version, change nothing; "
         "close one for an older version that has only the commits bump made, and delete its branch, "
         "or comment on one that has other commits and link it from the new pull request; "
-        "if one for this version is open and behind its base, rebuild it if it has only the commits bump made, "
-        "or comment on it if it has other commits; either way, handle the older ones, and link the ones it leaves "
-        "open from that pull request",
+        "if one for this version is open, open none, but rebuild it if it is behind its base and has only the "
+        "commits bump made, or comment on it if it is behind and has other commits; either way, handle the older "
+        "ones, and link the ones it leaves open from that pull request",
     )
     bump_parser.add_argument("--repo", help="the downstream's owner/name, which --pr needs")
     finish_parser = subparsers.add_parser(

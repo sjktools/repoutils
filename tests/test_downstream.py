@@ -1331,6 +1331,8 @@ def test_bump_pr_rebuild_fails_if_branch_moved_on(
     assert fakes.changes[0][2]["body"] != MARKER
     assert fakes.changes[1][2] == {"body": MARKER}
     assert git(down, "rev-parse", f"origin/{BRANCH}") == real_head
+    # Not left behind here, so a rerun can rebuild it.
+    assert not git(down, "branch", "--list", BRANCH)
     assert git(down, "branch", "--show-current") == "main"
     assert not git(down, "status", "--porcelain")
 
@@ -1465,6 +1467,7 @@ def test_bump_pr_rebuild_leaves_the_checkout_clean_if_the_body_update_fails(
     assert downstream.run(PR_ARGS) == 1
     assert "HTTP 500" in capsys.readouterr().err
     assert git(down, "rev-parse", f"origin/{BRANCH}") == old_head
+    assert not git(down, "branch", "--list", BRANCH)
     assert git(down, "branch", "--show-current") == "main"
     assert not git(down, "status", "--porcelain")
     assert (down / "pyproject.toml").read_text() == DOWNSTREAM
@@ -1546,3 +1549,33 @@ def test_bump_pr_puts_the_body_back_if_both_push_and_switching_back_fail(
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
     assert fakes.bodies[4] == MARKER
+
+
+def test_bump_pr_puts_a_local_branch_back_if_the_rebuild_push_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    # A branch here from an earlier run, at the pull request's head.
+    git(down, "branch", BRANCH)
+    with_actions(down)
+    Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head)],
+        {4: [BUMP_COMMIT]},
+        behind={old_head: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def failing_push(root: Path, *args: str) -> str:
+        if args[0] == "push":
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_push)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert git(down, "rev-parse", BRANCH) == old_head
+    assert git(down, "branch", "--show-current") == "main"

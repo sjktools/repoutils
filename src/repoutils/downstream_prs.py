@@ -12,6 +12,7 @@ pull requests. It's untouched when every commit on it is one that
 branch that GitHub's Update branch button made. Stdlib-only, like every
 repoutils module."""
 
+import contextlib
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
@@ -208,7 +209,8 @@ def rebuild(
 ) -> None:
     """Commit paths to bump's branch from the current base in directory,
     update bump's pull request body, and force-push the branch with a lease
-    against bump.head. If the push fails, put back the body it replaced,
+    against bump.head. If the push doesn't happen, put the branch here back
+    as it was, so a rerun can rebuild it, and put back the body it replaced,
     unless someone has edited it since."""
     url = f"{github.API_URL}/repos/{repo}/pulls/{bump.number}"
     # The body that update_body replaced, if it ran.
@@ -219,6 +221,7 @@ def rebuild(
         replaced.append(github.request("GET", url, token).get("body") or "")
         github.request("PATCH", url, token, json_body={"body": body})
 
+    here = pull_request.git(directory, "branch", "--list", "--format=%(objectname)", bump.branch)
     try:
         pull_request.commit_and_push(
             directory,
@@ -230,12 +233,25 @@ def rebuild(
             lease=bump.head,
             before_push=update_body,
         )
-    except subprocess.CalledProcessError as e:
+    except Exception as e:
         # Switching back to the base runs last, even after a failed push, whose error it then hides.
-        pushed = e.cmd == ["git", "switch", bump.base] and e.__context__ is None
-        if replaced and not pushed and github.request("GET", url, token).get("body") == body:
-            github.request("PATCH", url, token, json_body={"body": replaced[0]})
-        raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
+        pushed = (
+            isinstance(e, subprocess.CalledProcessError)
+            and e.cmd == ["git", "switch", bump.base]
+            and e.__context__ is None
+        )
+        if not pushed:
+            # Best effort: it can't move or delete the branch if switching back failed.
+            with contextlib.suppress(subprocess.CalledProcessError):
+                if here:
+                    pull_request.git(directory, "branch", "--force", bump.branch, here)
+                else:
+                    pull_request.git(directory, "branch", "--delete", "--force", bump.branch)
+            if replaced and github.request("GET", url, token).get("body") == body:
+                github.request("PATCH", url, token, json_body={"body": replaced[0]})
+        if isinstance(e, subprocess.CalledProcessError):
+            raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
+        raise
 
 
 def warn(repo: str, token: str, bump: Bump, marker: str, number: int, package: str, version: str) -> None:

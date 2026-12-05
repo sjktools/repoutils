@@ -35,9 +35,14 @@ GUEST_HOME_DIR = "/home/agent"
 GUEST_AUTH_DIR = f"{GUEST_HOME_DIR}/.gemini/antigravity-cli"
 GUEST_REPO_DIR = f"{GUEST_HOME_DIR}/repo"
 GUEST_VENV_DIR = f"{GUEST_HOME_DIR}/.venv"
+# Where `uv tool install` puts executables, such as the setup commands' just and uv.
+GUEST_TOOL_BIN_DIR = f"{GUEST_HOME_DIR}/.local/bin"
 # Set for the setup commands and the command after them, so `uv sync` installs the
-# project's environment outside the mounted repository, and its tools are on PATH.
-GUEST_ENV_EXPORT = f'export UV_PROJECT_ENVIRONMENT={GUEST_VENV_DIR} PATH="{GUEST_VENV_DIR}/bin:$PATH"'
+# project's environment outside the mounted repository, and its tools, then the
+# installed just and uv, come before the image's on PATH.
+GUEST_ENV_EXPORT = (
+    f'export UV_PROJECT_ENVIRONMENT={GUEST_VENV_DIR} PATH="{GUEST_VENV_DIR}/bin:{GUEST_TOOL_BIN_DIR}:$PATH"'
+)
 
 INITIAL_SETTINGS: dict[str, Any] = {
     "trustedWorkspaces": [
@@ -232,13 +237,18 @@ def _has_dev_group(repo_dir: Path) -> bool:
 
 def default_setup(repo_dir: Path) -> list[str]:
     """The default setup commands for ``repo_dir`` in the microsandbox VM:
-    ``just`` at the ``justfile``'s minimum version (else latest), plus
-    ``uv sync --locked`` (with ``--group dev`` when defined) if ``uv.lock``
-    and ``pyproject.toml`` are present."""
+    ``just`` at the ``justfile``'s minimum version (else latest), plus, if
+    ``uv.lock`` and ``pyproject.toml`` are present, uv at ``[tool.uv]
+    required-version``'s minimum (if it has one, as the image's uv may be older)
+    and ``uv sync --locked`` (with ``--group dev`` when defined)."""
     just_version = check_pins.just_minimum(repo_dir)
     just_pkg = f"rust-just=={just_version}" if just_version else "rust-just"
     steps = [f"uv tool install {shlex.quote(just_pkg)}"]
     if (repo_dir / "uv.lock").is_file() and (repo_dir / config.PYPROJECT).is_file():
+        try:
+            steps.append(f"uv tool install {shlex.quote(f'uv=={check_pins.uv_minimum(repo_dir)}')}")
+        except config.ConfigError:
+            pass
         steps.append("uv sync --locked --group dev" if _has_dev_group(repo_dir) else "uv sync --locked")
     return steps
 

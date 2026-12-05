@@ -450,7 +450,8 @@ def test_run_antigravity_isolate_streams_from_microsandbox_exec(
     assert kwargs["cwd"] is None
     assert kwargs["stdin"] == subprocess.DEVNULL
     expected_env = (
-        f'export UV_PROJECT_ENVIRONMENT={agy_sandbox.GUEST_VENV_DIR} PATH="{agy_sandbox.GUEST_VENV_DIR}/bin:$PATH"'
+        f"export UV_PROJECT_ENVIRONMENT={agy_sandbox.GUEST_VENV_DIR} "
+        f'PATH="{agy_sandbox.GUEST_VENV_DIR}/bin:/home/agent/.local/bin:$PATH"'
     )
     assert cmd == [
         "uvx",
@@ -531,7 +532,8 @@ def test_run_antigravity_isolate_runs_setup_commands_first(
     assert msb.events == ["create", "setup", "setup", "exec", "remove"]
     exec_cmd = ["uvx", "microsandbox", "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, msb.name, "--"]
     expected_env = (
-        f'export UV_PROJECT_ENVIRONMENT={agy_sandbox.GUEST_VENV_DIR} PATH="{agy_sandbox.GUEST_VENV_DIR}/bin:$PATH"'
+        f"export UV_PROJECT_ENVIRONMENT={agy_sandbox.GUEST_VENV_DIR} "
+        f'PATH="{agy_sandbox.GUEST_VENV_DIR}/bin:/home/agent/.local/bin:$PATH"'
     )
     assert msb.setups == [[*exec_cmd, "sh", "-c", f"{expected_env}\n{step}"] for step in setup]
     err = capsys.readouterr().err

@@ -341,6 +341,10 @@ def setup_args(*argv: str) -> argparse.Namespace:
             ["uv tool install rust-just", "uv sync --locked"],
         ),
         ({"uv.lock": ""}, ["uv tool install rust-just"]),
+        (
+            {"uv.lock": "", "pyproject.toml": '[tool.uv]\nrequired-version = ">=0.13.7, <0.14"\n'},
+            ["uv tool install rust-just", "uv tool install uv==0.13.7", "uv sync --locked"],
+        ),
     ],
 )
 def test_default_setup(tmp_path: Path, files: dict[str, str], expected: list[str]) -> None:

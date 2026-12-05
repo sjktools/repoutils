@@ -3,18 +3,28 @@
 Creates and seeds the named `agy-auth` microsandbox volume (with settings,
 onboarding state, and the host Antigravity OAuth token if available) on first
 run, then execs `uvx microsandbox run` with the volume mounted.
+
+With `--project`, it also mounts the current directory, runs the same setup
+commands as `plan-issue --isolate` there, and runs the command after `--` (by
+default `agy`) with the project's environment on `PATH`, so `-- bash` gives a
+shell in the configured VM.
 """
 
 import argparse
 import base64
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from repoutils import config
+from repoutils.commands import check_pins
 from repoutils.docstrings import summary
 
 MSB_CMD = ["uvx", "microsandbox"]
@@ -23,6 +33,16 @@ VOLUME_NAME = "agy-auth"
 GUEST_UID_GID = "uid=1000,gid=1000"
 GUEST_HOME_DIR = "/home/agent"
 GUEST_AUTH_DIR = f"{GUEST_HOME_DIR}/.gemini/antigravity-cli"
+GUEST_REPO_DIR = f"{GUEST_HOME_DIR}/repo"
+GUEST_VENV_DIR = f"{GUEST_HOME_DIR}/.venv"
+# Where `uv tool install` puts executables, such as the setup commands' just and uv.
+GUEST_TOOL_BIN_DIR = f"{GUEST_HOME_DIR}/.local/bin"
+# Set for the setup commands and the command after them, so `uv sync` installs the
+# project's environment outside the mounted repository, and its tools, then the
+# installed just and uv, come before the image's on PATH.
+GUEST_ENV_EXPORT = (
+    f'export UV_PROJECT_ENVIRONMENT={GUEST_VENV_DIR} PATH="{GUEST_VENV_DIR}/bin:{GUEST_TOOL_BIN_DIR}:$PATH"'
+)
 
 INITIAL_SETTINGS: dict[str, Any] = {
     "trustedWorkspaces": [
@@ -206,6 +226,78 @@ def _sandbox_options() -> list[str]:
     ]
 
 
+def _has_dev_group(repo_dir: Path) -> bool:
+    try:
+        pyproject = config.read_pyproject(repo_dir / config.PYPROJECT)
+    except (OSError, config.ConfigError):
+        return False
+    groups = pyproject.get("dependency-groups")
+    return isinstance(groups, dict) and "dev" in groups
+
+
+def default_setup(repo_dir: Path) -> list[str]:
+    """The default setup commands for ``repo_dir`` in the microsandbox VM:
+    ``just`` at the ``justfile``'s minimum version (else latest), plus, if
+    ``uv.lock`` and ``pyproject.toml`` are present, uv at ``[tool.uv]
+    required-version``'s minimum (if it has one, as the image's uv may be older)
+    and ``uv sync --locked`` (with ``--group dev`` when defined)."""
+    just_version = check_pins.just_minimum(repo_dir)
+    just_pkg = f"rust-just=={just_version}" if just_version else "rust-just"
+    steps = [f"uv tool install {shlex.quote(just_pkg)}"]
+    if (repo_dir / "uv.lock").is_file() and (repo_dir / config.PYPROJECT).is_file():
+        try:
+            steps.append(f"uv tool install {shlex.quote(f'uv=={check_pins.uv_minimum(repo_dir)}')}")
+        except config.ConfigError:
+            pass
+        steps.append("uv sync --locked --group dev" if _has_dev_group(repo_dir) else "uv sync --locked")
+    return steps
+
+
+def has_synced_env(setup: Sequence[str]) -> bool:
+    """Whether ``setup`` runs ``uv sync`` to install the project's environment."""
+    return any(re.search(r"\buv\s+sync\b", step) for step in setup)
+
+
+def add_setup_arguments(parser: argparse.ArgumentParser, *, needs: str = "--isolate") -> None:
+    """Add --setup and --no-setup, which setup_steps reads. ``needs`` is the
+    option that runs the command in the microsandbox VM."""
+    parser.add_argument(
+        "--setup",
+        action="append",
+        metavar="COMMAND",
+        help="A shell command to run in the microsandbox VM before agy, with "
+        f"{needs}; repeat for more "
+        "(default: [tool.repoutils.agy] setup, else pinned rust-just and uv sync --locked)",
+    )
+    parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before agy")
+
+
+def validate_setup_args(args: argparse.Namespace, *, needs: str = "--isolate") -> None:
+    """Reject invalid --setup / --no-setup combinations before any network or clone work.
+    ``args.isolate`` says whether ``needs``, the option that runs the command in
+    the microsandbox VM, was given."""
+    if (args.setup is not None or args.no_setup) and not args.isolate:
+        raise ValueError(f"--setup and --no-setup need {needs}, as setup commands run only in the microsandbox VM.")
+    if args.setup is not None and args.no_setup:
+        raise ValueError("--setup cannot be combined with --no-setup.")
+
+
+def setup_steps(args: argparse.Namespace, repo_dir: Path = Path(), *, needs: str = "--isolate") -> list[str]:
+    """The setup commands that --setup and --no-setup give, else ``repo_dir``'s
+    ``[tool.repoutils.agy] setup``, else ``default_setup(repo_dir)``, and none
+    without ``needs`` (``args.isolate``), as they run only in the VM. Raises
+    ValueError if either option is given without ``needs``."""
+    validate_setup_args(args, needs=needs)
+    if args.no_setup or not args.isolate:
+        return []
+    if args.setup is not None:
+        return list(args.setup)
+    section = config.section("agy", repo_dir)
+    if "setup" in section:
+        return config.string_list(section, "setup", [], "[tool.repoutils.agy]")
+    return default_setup(repo_dir)
+
+
 def ensure_volume(name: str = VOLUME_NAME) -> None:
     if not volume_exists(name):
         token = load_host_token()
@@ -222,7 +314,26 @@ def ensure_volume(name: str = VOLUME_NAME) -> None:
         seed_volume(name, token)
 
 
-def main(args: list[str]) -> int:
+def project_command(command: Sequence[str], setup: Sequence[str]) -> list[str]:
+    """The arguments that ``--project`` adds to ``microsandbox run``: mount the
+    current directory at GUEST_REPO_DIR, then, there, run each ``setup`` command
+    and then ``command`` (default ``agy``), with GUEST_ENV_EXPORT's environment.
+    A failing setup command stops the rest."""
+    mount = f"{Path.cwd().resolve()}:{GUEST_REPO_DIR}:{GUEST_UID_GID}"
+    lines = [f"cd {GUEST_REPO_DIR}", GUEST_ENV_EXPORT]
+    for step in setup:
+        lines.append(f"printf 'Running setup command: %s\\n' {shlex.quote(step)} >&2")
+        lines.append(f"( {step}\n) || exit")
+    lines.append('exec "$@"')
+    return ["--mount-dir", mount, "--", "sh", "-c", "\n".join(lines), "_", *(command or ["agy"])]
+
+
+def main(args: list[str], *, setup: Sequence[str] | None = None) -> int:
+    """Run ``microsandbox run`` with ``args``. With ``setup``, as ``--project``
+    gives, run the command after ``--`` in the project with those setup commands."""
+    if setup is not None:
+        end = args.index("--") if "--" in args else len(args)
+        args = [*args[:end], *project_command(args[end + 1 :], setup)]
     try:
         ensure_volume(VOLUME_NAME)
         cmd = build_run_command(args)
@@ -240,14 +351,31 @@ def main(args: list[str]) -> int:
 def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="repoutils agy-sandbox",
-        usage="%(prog)s [-h] [MICROSANDBOX_ARGS ...] [-- CMD_ARGS ...]",
+        allow_abbrev=False,
+        usage="%(prog)s [-h] [--project] [--setup COMMAND] [--no-setup] [MICROSANDBOX_ARGS ...] [-- CMD_ARGS ...]",
         description=summary(__doc__),
         epilog=(
-            "Arguments before -- go to `microsandbox run`, and -- with any later "
-            "arguments goes to the container command, unless -h or --help comes before any --."
+            "Arguments before -- that aren't this command's own options go to `microsandbox run`, "
+            "and -- with any later arguments goes to the container command, unless -h or --help "
+            "comes before any --."
         ),
     )
+    parser.add_argument(
+        "--project",
+        dest="isolate",
+        action="store_true",
+        help=f"Mount the current directory at {GUEST_REPO_DIR}, run the setup commands there, then run the "
+        "command after -- (default: agy) there, with the project's environment on PATH",
+    )
+    add_setup_arguments(parser, needs="--project")
     end = argv.index("--") if "--" in argv else len(argv)
     if any(argument in ("-h", "--help") for argument in argv[:end]):
         parser.parse_args(["--help"])
-    return main(argv)
+    # The options that aren't agy-sandbox's own go to `microsandbox run`.
+    args, msb_args = parser.parse_known_args(argv[:end])
+    try:
+        setup = setup_steps(args, needs="--project")
+    except ValueError as error:
+        print(f"repoutils agy-sandbox: {error}", file=sys.stderr)
+        return 1
+    return main([*msb_args, *argv[end:]], setup=setup if args.isolate else None)

@@ -39,8 +39,8 @@ file = "src/repoutils/build_info.json"
 
 [dependency-groups]
 dev = [
-    "coverage>=7.17.3",
-    "diff-cover>=11.0.2",
+    "coverage>=7.17.4",
+    "diff-cover>=11.0.4",
     "hatchling>=1.33.0",
     "jactionlint>=2.6.0",
     "mypy>=2.4.1",
@@ -48,7 +48,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
 ]
 # Mutation testing, kept out of `dev` so that every `uv run` doesn't install
 # mutmut's dependencies: run it with `uv run --group mutation mutmut run`.

@@ -1519,3 +1519,30 @@ def test_bump_pr_leaves_the_body_alone_if_the_rebuild_fails_before_updating_it(
     assert downstream.run(PR_ARGS) == 1
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert fakes.changes == []
+
+
+def test_bump_pr_puts_the_body_back_if_both_push_and_switching_back_fail(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    # Listed at a different SHA than origin/BRANCH is now at, so the push fails.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH)],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def failing_switch_back(root: Path, *args: str) -> str:
+        if args == ("switch", "main"):
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_switch_back)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
+    assert fakes.bodies[4] == MARKER

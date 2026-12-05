@@ -231,8 +231,9 @@ def rebuild(
             before_push=update_body,
         )
     except subprocess.CalledProcessError as e:
-        # Switching back to the base runs last, even after a push, which leaves the new body right.
-        if replaced and e.cmd != ["git", "switch", bump.base] and github.request("GET", url, token).get("body") == body:
+        # Switching back to the base runs last, even after a failed push, whose error it then hides.
+        pushed = e.cmd == ["git", "switch", bump.base] and e.__context__ is None
+        if replaced and not pushed and github.request("GET", url, token).get("body") == body:
             github.request("PATCH", url, token, json_body={"body": replaced[0]})
         raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
 

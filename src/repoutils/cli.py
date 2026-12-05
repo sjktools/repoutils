@@ -44,6 +44,7 @@ GROUPS: dict[str, list[Command]] = {
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
     ],
     "GitHub Actions workflows": [
+        Command("actions-lock", "actions_lock", "Regenerate actions.lock, relocking if verification fails"),
         Command("check-pins", "check_pins", "Check workflows pin the project's uv, just and locked packages' actions"),
         Command("check-checkout-credentials", "check_checkout_credentials", "Check checkouts set persist-credentials"),
         Command("autofix", "autofix", "Run the PR Fixes workflow on a PR, and wait for its fixes to be pushed"),

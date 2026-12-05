@@ -16,12 +16,11 @@ the refs to the commit the build came from instead. Stdlib-only, like every
 repoutils module."""
 
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from repoutils import downstream_pins
-from repoutils.commands import check_pins
+from repoutils.commands import actions_lock, check_pins
 from repoutils.locked_actions import ACTIONS_LOCK
 
 # A `uses:` line, as a step's key or a job's (a reusable workflow), whose ref
@@ -34,11 +33,6 @@ _USES_RE = re.compile(
 # A release tag that bump moves. A shorter one, such as v1, is often a tag
 # that moves with each release, so moving it to a fixed tag is left to a person.
 _TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
-# actions.lock's sections, its dependencies' entries, and their commits, in
-# the fixed layout `gh actions-lock` writes.
-_SECTION_RE = re.compile(r"^(?P<name>\S[^:]*):")
-_ENTRY_RE = re.compile(r"^ {4}'(?P<key>[^']+)':\s*$")
-_COMMIT_RE = re.compile(r"^ {8}commit:\s*'(?P<commit>[^']*)'\s*$")
 # A key whose value is a block scalar, such as `run: |`, whose lines follow,
 # indented further than the key itself, which is after any `- ` that starts a
 # sequence item. A sibling key, such as a step's `uses:`, is at the key's own
@@ -165,18 +159,11 @@ def move(root: Path, ref: str, moving: list[Use]) -> list[str]:
     return sorted(files)
 
 
-def locked_commits(text: str) -> dict[str, str]:
-    """The commit an actions.lock's text records for each action under dependencies."""
-    commits: dict[str, str] = {}
-    section = key = None
-    for line in text.splitlines():
-        if match := _SECTION_RE.match(line):
-            section, key = match["name"], None
-        elif section == "dependencies" and (match := _ENTRY_RE.match(line)):
-            key = match["key"]
-        elif key is not None and (match := _COMMIT_RE.match(line)):
-            commits[key] = match["commit"]
-    return commits
+def _moved_error(moved: list[str], where: str) -> str:
+    return (
+        f"{where} locks {', '.join(moved)} at another commit than {ACTIONS_LOCK} does, though the bump "
+        "doesn't change its ref, so the bump stops here: regenerate actions.lock on the default branch first"
+    )
 
 
 def check_kept(old: bytes, new: bytes, where: str) -> None:
@@ -185,19 +172,8 @@ def check_kept(old: bytes, new: bytes, where: str) -> None:
     names its ref, so the upstream's moved actions are new keys, and only an
     action whose ref didn't change can fail this, such as one at a branch
     moved back to an older commit, which `gh actions-lock --verify` may allow."""
-    try:
-        before, after = locked_commits(old.decode()), locked_commits(new.decode())
-    except UnicodeDecodeError as e:
-        raise RuntimeError(f"{where} isn't valid UTF-8") from e
-    if moved := sorted(key for key in before.keys() & after.keys() if before[key] != after[key]):
-        raise RuntimeError(
-            f"{where} locks {', '.join(moved)} at another commit than {ACTIONS_LOCK} does, though the bump "
-            "doesn't change its ref, so the bump stops here: regenerate actions.lock on the default branch first"
-        )
-
-
-def _gh_actions_lock(root: Path, *args: str) -> None:
-    subprocess.run(["gh", "actions-lock", *args], cwd=root, check=True, capture_output=True, text=True)
+    if moved := actions_lock.moved_commits(old, new, where):
+        raise RuntimeError(_moved_error(moved, where))
 
 
 def lock(root: Path) -> bool:
@@ -211,22 +187,11 @@ def lock(root: Path) -> bool:
     an action at a ref such as `v4` to the ref's current commit, so it raises
     RuntimeError if the relocked file records another commit for an action
     that the old one locked, as `check_kept` does."""
-    path = root / ACTIONS_LOCK
-    if not path.is_file():
-        return False
-    before = path.read_bytes()
-    _gh_actions_lock(root)
-    try:
-        verify(root)
-    except subprocess.CalledProcessError:
-        _gh_actions_lock(root, "--relock")
-        check_kept(before, path.read_bytes(), "gh actions-lock --relock")
-        verify(root)
-    return path.read_bytes() != before
+    return actions_lock.lock(root, create=False, moved_error=_moved_error)
 
 
 def verify(root: Path) -> None:
     """Check, with `gh actions-lock --verify`, that root's actions.lock locks
     every action its workflows use, at a commit that its ref still resolves
     to, raising CalledProcessError if not."""
-    _gh_actions_lock(root, "--verify")
+    actions_lock.verify(root)

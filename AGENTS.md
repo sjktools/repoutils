@@ -144,7 +144,8 @@ CI pins its tools, and `just check-pins` fails if a pin differs.
 Every `setup-uv` step sets `version` to the minimum in `pyproject.toml`'s `[tool.uv] required-version`, and every `setup-just` step sets `just-version` to the justfile's `minimum-version`.
 The `prepare-publish` action takes both versions as inputs, so its steps use `${{ inputs.uv-version }}` and `${{ inputs.just-version }}`, and `check-pins` checks the inputs' defaults instead.
 `.github/workflows/actions.lock` pins every action the workflows use to a commit.
-After changing any `uses:`, regenerate it with `just fix` or `just actions-lock`, which run `gh actions-lock` (the [github/gh-actions-lock](https://github.com/github/gh-actions-lock) extension), and never edit it by hand.
+After changing any `uses:`, regenerate it with `just fix` or `just actions-lock`, and never edit it by hand.
+Those recipes run `repoutils actions-lock`, which wraps `gh actions-lock` (the [github/gh-actions-lock](https://github.com/github/gh-actions-lock) extension) and relocks if `--verify` fails.
 `just actions-lock-check`, part of `just check`, verifies it.
 CI's `check-and-build` job and `fix.yml` install the extension with the `.github/actions/install-gh-actions-lock` action, which pins its release by version and SHA-256.
 That pin lives in the action's `install.sh`, which the `downstream-bump` and `downstream-push` actions run by path.

@@ -409,9 +409,9 @@ actions-lock-check:
     _recipe(
         "actions-lock",
         """
-# Pin every action the workflows use in .github/workflows/actions.lock (needs gh, logged in, with the github/gh-actions-lock extension)
+# Pin every action the workflows use in .github/workflows/actions.lock, relocking if verification fails (needs gh, logged in, with the github/gh-actions-lock extension)
 actions-lock:
-    gh actions-lock
+    uv run repoutils actions-lock
 """,
     ),
     _aggregate(

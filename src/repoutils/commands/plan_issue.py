@@ -25,8 +25,15 @@ from repoutils.docstrings import summary
 PROG = "repoutils plan-issue"
 
 
-def build_prompt(issue_context: str) -> str:
+def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
     """Build the headless Antigravity prompt."""
+    env_note = (
+        " The project's dev dependencies are installed and on `PATH`; if you run read-only "
+        "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
+        "and `just test`) rather than with `uv run --no-project --with`."
+        if dev_env_installed
+        else ""
+    )
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
         "current working directory, then producing a concrete implementation plan.\n"
@@ -35,7 +42,7 @@ def build_prompt(issue_context: str) -> str:
         "1. Follow the repository's root `AGENTS.md` (loaded automatically) and check for "
         "any relevant `AGENTS.md` files in subdirectories you inspect.\n"
         "2. Study the issue description, all comments, and the relevant parts of the codebase.\n"
-        "3. Do NOT modify any files or run destructive commands; this is a planning-only pass.\n"
+        f"3. Do NOT modify any files or run destructive commands; this is a planning-only pass.{env_note}\n"
         "4. Output ONLY the Markdown implementation plan (no preamble or conversational "
         "filler), structured clearly so it can be posted directly as a GitHub issue comment. "
         "Include:\n"
@@ -55,7 +62,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
-    setup = issue_agent.setup_steps(args)
+    issue_agent.validate_setup_args(args)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -91,10 +98,11 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
         issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--depth", "1"])
 
+        setup = issue_agent.setup_steps(args, repo_dir)
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
-        prompt = build_prompt(issue_context)
+        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and issue_agent.has_synced_env(setup))
         plan_md = issue_agent.run_antigravity(
             repo_dir,
             prompt,

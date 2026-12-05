@@ -450,6 +450,9 @@ def test_run_antigravity_isolate_streams_from_microsandbox_exec(
     cmd, kwargs = msb.execs[0]
     assert kwargs["cwd"] is None
     assert kwargs["stdin"] == subprocess.DEVNULL
+    expected_env = (
+        f'export UV_PROJECT_ENVIRONMENT={issue_agent.GUEST_VENV_DIR} PATH="{issue_agent.GUEST_VENV_DIR}/bin:$PATH"'
+    )
     assert cmd == [
         "uvx",
         "microsandbox",
@@ -460,6 +463,10 @@ def test_run_antigravity_isolate_streams_from_microsandbox_exec(
         issue_agent.GUEST_REPO_DIR,
         name,
         "--",
+        "sh",
+        "-c",
+        f'{expected_env}; exec "$@"',
+        "_",
         "agy",
         "-p",
         prompt_with_sep,
@@ -524,7 +531,10 @@ def test_run_antigravity_isolate_runs_setup_commands_first(
     assert result == "## Isolated Plan"
     assert msb.events == ["create", "setup", "setup", "exec", "remove"]
     exec_cmd = ["uvx", "microsandbox", "exec", "--no-stdin", "--workdir", issue_agent.GUEST_REPO_DIR, msb.name, "--"]
-    assert msb.setups == [[*exec_cmd, "sh", "-c", step] for step in setup]
+    expected_env = (
+        f'export UV_PROJECT_ENVIRONMENT={issue_agent.GUEST_VENV_DIR} PATH="{issue_agent.GUEST_VENV_DIR}/bin:$PATH"'
+    )
+    assert msb.setups == [[*exec_cmd, "sh", "-c", f"{expected_env}\n{step}"] for step in setup]
     err = capsys.readouterr().err
     assert "Running setup command: uv tool install rust-just" in err
     assert "Running setup command: echo 'a b' > x" in err
@@ -545,17 +555,70 @@ def setup_args(*argv: str) -> argparse.Namespace:
     return parser.parse_args(list(argv))
 
 
-def test_setup_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    assert issue_agent.setup_steps(setup_args("--isolate")) == ["uv tool install rust-just"]
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, ["uv tool install rust-just"]),
+        ({"justfile": "default:\n"}, ["uv tool install rust-just"]),
+        ({"justfile": "set minimum-version := '1.58.0'\n"}, ["uv tool install rust-just==1.58.0"]),
+        (
+            {"justfile": "set minimum-version := '1.0; rm -rf /'\n"},
+            ["uv tool install 'rust-just==1.0; rm -rf /'"],
+        ),
+        (
+            {
+                "justfile": "set minimum-version := '1.58.0'\n",
+                "uv.lock": "",
+                "pyproject.toml": '[dependency-groups]\ndev = ["pytest"]\n',
+            },
+            ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"],
+        ),
+        (
+            {"uv.lock": "", "pyproject.toml": '[project]\nname = "demo"\n'},
+            ["uv tool install rust-just", "uv sync --locked"],
+        ),
+        (
+            {"uv.lock": "", "pyproject.toml": "not valid toml = [\n"},
+            ["uv tool install rust-just", "uv sync --locked"],
+        ),
+        ({"uv.lock": ""}, ["uv tool install rust-just"]),
+    ],
+)
+def test_default_setup(tmp_path: Path, files: dict[str, str], expected: list[str]) -> None:
+    for name, content in files.items():
+        (tmp_path / name).write_text(content)
+    assert issue_agent.default_setup(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("setup", "expected"),
+    [
+        ([], False),
+        (["uv tool install rust-just"], False),
+        (["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"], True),
+        (["uv sync --locked"], True),
+    ],
+)
+def test_has_synced_env(setup: list[str], expected: bool) -> None:
+    assert issue_agent.has_synced_env(setup) is expected
+
+
+def test_setup_steps(tmp_path: Path) -> None:
+    (tmp_path / "justfile").write_text("set minimum-version := '1.58.0'\n")
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+    assert issue_agent.setup_steps(setup_args("--isolate"), tmp_path) == [
+        "uv tool install rust-just==1.58.0",
+        "uv sync --locked --group dev",
+    ]
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just --version", "uv sync"]\n')
     # Without --isolate there are no setup commands, as there is no VM.
-    assert issue_agent.setup_steps(setup_args()) == []
-    assert issue_agent.setup_steps(setup_args("--isolate")) == ["just --version", "uv sync"]
-    assert issue_agent.setup_steps(setup_args("--isolate", "--setup", "a", "--setup", "b")) == ["a", "b"]
-    assert issue_agent.setup_steps(setup_args("--isolate", "--no-setup")) == []
+    assert issue_agent.setup_steps(setup_args(), tmp_path) == []
+    assert issue_agent.setup_steps(setup_args("--isolate"), tmp_path) == ["just --version", "uv sync"]
+    assert issue_agent.setup_steps(setup_args("--isolate", "--setup", "a", "--setup", "b"), tmp_path) == ["a", "b"]
+    assert issue_agent.setup_steps(setup_args("--isolate", "--no-setup"), tmp_path) == []
     (tmp_path / "pyproject.toml").write_text("[tool.repoutils.agy]\nsetup = []\n")
-    assert issue_agent.setup_steps(setup_args("--isolate")) == []
+    assert issue_agent.setup_steps(setup_args("--isolate"), tmp_path) == []
 
 
 @pytest.mark.parametrize(
@@ -571,11 +634,10 @@ def test_setup_steps_rejects(argv: list[str], message: str) -> None:
         issue_agent.setup_steps(setup_args(*argv))
 
 
-def test_setup_steps_rejects_a_bad_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
+def test_setup_steps_rejects_a_bad_setting(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = "uv sync"\n')
     with pytest.raises(config.ConfigError, match=r"\[tool.repoutils.agy\]"):
-        issue_agent.setup_steps(setup_args("--isolate"))
+        issue_agent.setup_steps(setup_args("--isolate"), tmp_path)
 
 
 @pytest.mark.parametrize(

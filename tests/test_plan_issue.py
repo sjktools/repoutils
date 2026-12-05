@@ -159,6 +159,11 @@ def test_build_prompt_includes_context() -> None:
     prompt = plan_issue.build_prompt("# Issue #1: Demo")
     assert "# Issue #1: Demo" in prompt
     assert "Do NOT modify any files" in prompt
+    assert "uv run --no-project --with" not in prompt
+
+    with_env = plan_issue.build_prompt("# Issue #1: Demo", dev_env_installed=True)
+    assert "dev dependencies are installed and on `PATH`" in with_env
+    assert "uv run --no-project --with" in with_env
 
 
 @pytest.mark.parametrize(
@@ -251,14 +256,19 @@ def test_main_isolate_ensures_volume_and_passes_flag(
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         events.append("clone")
+        repo_dir = Path(cmd[4])
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / "justfile").write_text("set minimum-version := '1.58.0'\n")
+        (repo_dir / "uv.lock").write_text("")
+        (repo_dir / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)
     agy_calls: list[dict[str, Any]] = []
 
-    def fake_agy(*args: Any, **kw: Any) -> str:
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
         events.append("agy")
-        agy_calls.append(kw)
+        agy_calls.append({"prompt": prompt, **kw})
         return "## Plan"
 
     monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
@@ -271,10 +281,12 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agy_calls[-1]["isolate"] is True
     assert agy_calls[-1]["name_prefix"] == "plan-issue"
     assert agy_calls[-1]["read_only"] is True
-    assert agy_calls[-1]["setup"] == list(issue_agent.DEFAULT_SETUP)
+    assert agy_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert "dev dependencies are installed and on `PATH`" in agy_calls[-1]["prompt"]
 
-    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "uv sync"]) == 0
-    assert agy_calls[-1]["setup"] == ["uv sync"]
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "echo hi"]) == 0
+    assert agy_calls[-1]["setup"] == ["echo hi"]
+    assert "dev dependencies are installed and on `PATH`" not in agy_calls[-1]["prompt"]
     capsys.readouterr()
 
     # Without --isolate, ensure_volume is not called.
@@ -282,8 +294,22 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
     assert "isolated in microsandbox" not in capsys.readouterr().err
     assert events == ["clone", "agy"]
-    assert agy_calls[-1]["setup"] == []
-    assert agy_calls[-1]["isolate"] is False
+    plain_call = agy_calls[-1]
+    assert plain_call["setup"] == []
+    assert plain_call["isolate"] is False
+    assert "dev dependencies are installed and on `PATH`" not in plain_call["prompt"]
+
+
+def test_main_rejects_setup_without_isolate_before_fetching(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        issue_agent,
+        "fetch_open_issue",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not fetch issue")),
+    )
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--setup", "uv sync"]) == 1
+    assert "--setup and --no-setup need --isolate" in capsys.readouterr().err
 
 
 def test_main_isolate_rejects_custom_agy_cmd(

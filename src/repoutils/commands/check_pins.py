@@ -245,12 +245,27 @@ def uv_minimum(root: Path) -> str:
     return minimum
 
 
+def just_minimum(root: Path) -> str | None:
+    """The version in ``root/justfile``'s ``set minimum-version := '...'``, or None if absent."""
+    justfile = root / "justfile"
+    if not justfile.is_file():
+        return None
+    try:
+        text = justfile.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+    match = _JUST_MIN_RE.search(text)
+    return match["version"] if match is not None else None
+
+
 def minimums(root: Path) -> dict[tuple[str, str], str]:
     uv = uv_minimum(root)
-    match = _JUST_MIN_RE.search((root / "justfile").read_text())
-    if match is None:
+    if not (root / "justfile").is_file():
+        raise FileNotFoundError(root / "justfile")
+    just = just_minimum(root)
+    if just is None:
         raise ValueError("justfile has no `set minimum-version := '...'`")
-    return {UV: uv, JUST: match["version"]}
+    return {UV: uv, JUST: just}
 
 
 def dockerfile_problems(root: Path, uv: str) -> list[str]:

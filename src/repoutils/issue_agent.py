@@ -20,9 +20,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from repoutils import config, github
-from repoutils.commands import agy_sandbox
+from repoutils.commands import agy_sandbox, check_pins
 
 GUEST_REPO_DIR = f"{agy_sandbox.GUEST_HOME_DIR}/repo"
+GUEST_VENV_DIR = f"{agy_sandbox.GUEST_HOME_DIR}/.venv"
+_GUEST_ENV_EXPORT = f'export UV_PROJECT_ENVIRONMENT={GUEST_VENV_DIR} PATH="{GUEST_VENV_DIR}/bin:$PATH"'
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
 # The author associations whose issues and comments go into the prompt.
@@ -43,10 +45,6 @@ TOOL_DETAIL_KEYS = (
 )
 PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath"})
 MAX_TOOL_DETAIL_LEN = 120
-# The commands run in the microsandbox VM before agy, unless the project's
-# [tool.repoutils.agy] setup or --setup gives others: every repoutils project
-# uses just, which the image lacks.
-DEFAULT_SETUP = ("uv tool install rust-just",)
 
 
 def parse_issue_url(url: str) -> tuple[str, int]:
@@ -288,17 +286,35 @@ def build_antigravity_command(
         return inner_cmd
     # `microsandbox run` holds back a command's output until it exits when stdin isn't a terminal,
     # but `exec --stream` passes each line on as it comes, so the progress log keeps up.
-    return [
-        *agy_sandbox.MSB_CMD,
-        "exec",
-        "--stream",
-        "--no-stdin",
-        "--workdir",
-        GUEST_REPO_DIR,
-        sandbox_name,
-        "--",
-        *inner_cmd,
-    ]
+    exec_cmd = [*agy_sandbox.MSB_CMD, "exec", "--stream", "--no-stdin", "--workdir", GUEST_REPO_DIR, sandbox_name]
+    return [*exec_cmd, "--", "sh", "-c", f'{_GUEST_ENV_EXPORT}; exec "$@"', "_", *inner_cmd]
+
+
+def _has_dev_group(repo_dir: Path) -> bool:
+    try:
+        pyproject = config.read_pyproject(repo_dir / config.PYPROJECT)
+    except (OSError, config.ConfigError):
+        return False
+    groups = pyproject.get("dependency-groups")
+    return isinstance(groups, dict) and "dev" in groups
+
+
+def default_setup(repo_dir: Path) -> list[str]:
+    """The default setup commands for ``repo_dir`` in the microsandbox VM:
+    ``just`` at the ``justfile``'s minimum version (else latest), plus
+    ``uv sync --locked`` (with ``--group dev`` when defined) if ``uv.lock``
+    and ``pyproject.toml`` are present."""
+    just_version = check_pins.just_minimum(repo_dir)
+    just_pkg = f"rust-just=={just_version}" if just_version else "rust-just"
+    steps = [f"uv tool install {shlex.quote(just_pkg)}"]
+    if (repo_dir / "uv.lock").is_file() and (repo_dir / config.PYPROJECT).is_file():
+        steps.append("uv sync --locked --group dev" if _has_dev_group(repo_dir) else "uv sync --locked")
+    return steps
+
+
+def has_synced_env(setup: Sequence[str]) -> bool:
+    """Whether ``setup`` runs ``uv sync`` to install the project's environment."""
+    return any(re.search(r"\buv\s+sync\b", step) for step in setup)
 
 
 def add_setup_arguments(parser: argparse.ArgumentParser) -> None:
@@ -308,25 +324,33 @@ def add_setup_arguments(parser: argparse.ArgumentParser) -> None:
         action="append",
         metavar="COMMAND",
         help="A shell command to run in the microsandbox VM before agy, with --isolate; repeat for more "
-        f"(default: [tool.repoutils.agy] setup, else {' and '.join(repr(step) for step in DEFAULT_SETUP)})",
+        "(default: [tool.repoutils.agy] setup, else pinned rust-just and uv sync --locked)",
     )
     parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before agy")
 
 
-def setup_steps(args: argparse.Namespace) -> list[str]:
-    """The setup commands that --setup and --no-setup give, else the project's
-    ``[tool.repoutils.agy] setup``, else DEFAULT_SETUP, and none without
-    --isolate, as they run only in the VM. Raises ValueError if either option
-    is given without --isolate."""
+def validate_setup_args(args: argparse.Namespace) -> None:
+    """Reject invalid --setup / --no-setup combinations before any network or clone work."""
     if (args.setup is not None or args.no_setup) and not args.isolate:
         raise ValueError("--setup and --no-setup need --isolate, as setup commands run only in the microsandbox VM.")
     if args.setup is not None and args.no_setup:
         raise ValueError("--setup cannot be combined with --no-setup.")
+
+
+def setup_steps(args: argparse.Namespace, repo_dir: Path = Path()) -> list[str]:
+    """The setup commands that --setup and --no-setup give, else ``repo_dir``'s
+    ``[tool.repoutils.agy] setup``, else ``default_setup(repo_dir)``, and none
+    without --isolate, as they run only in the VM. Raises ValueError if either
+    option is given without --isolate."""
+    validate_setup_args(args)
     if args.no_setup or not args.isolate:
         return []
     if args.setup is not None:
         return list(args.setup)
-    return config.string_list(config.section("agy"), "setup", list(DEFAULT_SETUP), "[tool.repoutils.agy]")
+    section = config.section("agy", repo_dir)
+    if "setup" in section:
+        return config.string_list(section, "setup", [], "[tool.repoutils.agy]")
+    return default_setup(repo_dir)
 
 
 @contextlib.contextmanager
@@ -343,7 +367,7 @@ def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool, setup
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
             exec_cmd = [*agy_sandbox.MSB_CMD, "exec", "--no-stdin", "--workdir", GUEST_REPO_DIR, name]
-            run_cmd([*exec_cmd, "--", "sh", "-c", step])
+            run_cmd([*exec_cmd, "--", "sh", "-c", f"{_GUEST_ENV_EXPORT}\n{step}"])
         yield name
     finally:
         result = subprocess.run(

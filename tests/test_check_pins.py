@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from repoutils.commands.check_pins import PREPARE_PUBLISH, UV, main, minimums, pins, set_pins, steps
+from repoutils.commands.check_pins import PREPARE_PUBLISH, UV, just_minimum, main, minimums, pins, set_pins, steps
 from repoutils.config import ConfigError
 
 WORKFLOW = """\
@@ -386,3 +386,19 @@ def test_main_checks_prepare_publish_inputs(repo: Path, capsys: pytest.CaptureFi
         f".github/workflows/publish.yml: a {PREPARE_PUBLISH} step has no uv-version, not 0.13.6",
         f".github/workflows/publish.yml: a {PREPARE_PUBLISH} step has just-version: 1.57.0, not 1.58.0",
     ]
+
+
+def test_just_minimum(tmp_path: Path) -> None:
+    assert just_minimum(tmp_path) is None
+    (tmp_path / "justfile").write_text("default:\n")
+    assert just_minimum(tmp_path) is None
+    (tmp_path / "justfile").write_bytes(b"\xff\xfe")
+    assert just_minimum(tmp_path) is None
+    (tmp_path / "justfile").write_text("set minimum-version := '1.58.0'\n\ndefault:\n")
+    assert just_minimum(tmp_path) == "1.58.0"
+
+
+def test_minimums_raises_when_justfile_missing(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.uv]\nrequired-version = ">=0.13.6"\n')
+    with pytest.raises(FileNotFoundError):
+        minimums(tmp_path)

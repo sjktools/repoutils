@@ -90,8 +90,15 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
     return sorted(closing), sorted(mentioning - closing)
 
 
-def build_prompt(issue_context: str) -> str:
+def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
     """Build the headless Antigravity prompt."""
+    check_step = (
+        "The project's dev dependencies are installed and on `PATH`; run the checks and tests "
+        "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
+        "than with `uv run --no-project --with`."
+        if dev_env_installed
+        else "Run the tests and checks if you can."
+    )
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -101,7 +108,7 @@ def build_prompt(issue_context: str) -> str:
         "files in subdirectories you work in.\n"
         "2. Study the issue description, all comments, and the relevant parts of the codebase.\n"
         "3. Implement the issue by editing the files in the current working directory, adding or "
-        "updating tests and documentation as `AGENTS.md` asks. Run the tests and checks if you can.\n"
+        f"updating tests and documentation as `AGENTS.md` asks. {check_step}\n"
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
         "the changes are committed for you once you finish.\n"
         "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
@@ -134,7 +141,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
-    setup = issue_agent.setup_steps(args)
+    issue_agent.validate_setup_args(args)
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value < 1:
             raise ValueError(f"{option} must be at least 1.")
@@ -148,7 +155,7 @@ def _run(args: argparse.Namespace) -> int:
     )
     _check_linked(repo, number, branch, token, force=args.force)
     # Unlike plan-issue, it keeps a plan-issue plan in the prompt.
-    prompt = build_prompt(issue_agent.format_issue_context(issue, prompt_comments))
+    issue_context = issue_agent.format_issue_context(issue, prompt_comments)
 
     if args.isolate:
         issue_agent.ensure_sandbox_volume()
@@ -163,6 +170,9 @@ def _run(args: argparse.Namespace) -> int:
         )
         base = pull_request.prepare(checkout_dir, branch)
         agent_changes.export_worktree(checkout_dir, work)
+
+        setup = issue_agent.setup_steps(args, work)
+        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and issue_agent.has_synced_env(setup))
 
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""

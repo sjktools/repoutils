@@ -78,9 +78,15 @@ def commit_and_push(
     and push with --force-with-lease against lease."""
     git(root, "switch", "--force-create" if lease is not None else "--create", branch)
     try:
-        # Literal, so a path with a glob character in it stages only itself.
-        git(root, "--literal-pathspecs", "add", "--all", "--", *paths)
-        git(root, "commit", "--message", f"{title}\n\n{message}")
+        try:
+            # Literal, so a path with a glob character in it stages only itself.
+            git(root, "--literal-pathspecs", "add", "--all", "--", *paths)
+            git(root, "commit", "--message", f"{title}\n\n{message}")
+        except subprocess.CalledProcessError:
+            # prepare checked the working tree was clean, so this drops only the changes to commit, rather than
+            # carrying them back to base, where a rerun would find nothing to change.
+            git(root, "reset", "--hard", "--quiet")
+            raise
         if before_push is not None:
             before_push()
         if lease is None:

@@ -1522,6 +1522,11 @@ def test_bump_pr_leaves_the_body_alone_if_the_rebuild_fails_before_updating_it(
     assert downstream.run(PR_ARGS) == 1
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert fakes.changes == []
+    # The bump's changes are gone, so a rerun in this checkout bumps again.
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM
+    assert not git(down, "branch", "--list", BRANCH)
 
 
 def test_bump_pr_puts_the_body_back_if_both_push_and_switching_back_fail(

@@ -86,6 +86,10 @@ def commit_and_push(
             # prepare checked the working tree was clean, so this drops only the changes to commit, rather than
             # carrying them back to base, where a rerun would find nothing to change.
             git(root, "reset", "--hard", "--quiet")
+            if lease is None:
+                # Created just now, and empty, so that a rerun's prepare doesn't find it.
+                git(root, "switch", base)
+                git(root, "branch", "--delete", "--force", branch)
             raise
         if before_push is not None:
             before_push()

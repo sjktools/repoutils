@@ -1649,3 +1649,26 @@ def test_bump_pr_leaves_an_earlier_local_branch_checked_out_if_switching_back_fa
     assert git(down, "branch", "--show-current") == BRANCH
     assert git(down, "rev-parse", f"{BRANCH}^") == git(down, "rev-parse", "main")
     assert not git(down, "status", "--porcelain")
+
+
+def test_bump_pr_leaves_no_branch_if_committing_a_new_pr_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    fakes = Fakes(monkeypatch)
+    real_git = pull_request.git
+
+    def failing_commit(root: Path, *args: str) -> str:
+        if args[0] == "commit":
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_commit)
+    assert downstream.run(PR_ARGS) == 1
+    capsys.readouterr()
+    assert fakes.created == []
+    # So a rerun in this checkout starts again.
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+    assert not git(down, "branch", "--list", BRANCH)
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM

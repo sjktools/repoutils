@@ -1323,7 +1323,10 @@ def test_bump_pr_rebuild_fails_if_branch_moved_on(
     assert (
         f"Rebuilding {BRANCH} failed, so https://github.com/d/down/pull/4 wasn't updated:\n" in capsys.readouterr().err
     )
-    assert fakes.changes == []
+    # The body was updated before the push, and put back when it failed.
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
+    assert fakes.changes[0][2]["body"] != MARKER
+    assert fakes.changes[1][2] == {"body": MARKER}
     assert git(down, "rev-parse", f"origin/{BRANCH}") == real_head
     assert git(down, "branch", "--show-current") == "main"
     assert not git(down, "status", "--porcelain")

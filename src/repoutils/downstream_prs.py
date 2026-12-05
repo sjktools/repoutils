@@ -206,9 +206,12 @@ def rebuild(
     message: str,
     body: str,
 ) -> None:
-    """Commit paths to bump's branch from the current base in directory,
-    force-push it with a lease against bump.head, and update bump's pull
-    request body."""
+    """Update bump's pull request body, then commit paths to bump's branch
+    from the current base in directory, and force-push it with a lease
+    against bump.head. If the push fails, put the body back."""
+    # The body first, so a rerun, which sees a branch that is no longer behind, never keeps the old one.
+    url = f"{github.API_URL}/repos/{repo}/pulls/{bump.number}"
+    github.request("PATCH", url, token, json_body={"body": body})
     try:
         pull_request.commit_and_push(
             directory,
@@ -220,8 +223,8 @@ def rebuild(
             lease=bump.head,
         )
     except subprocess.CalledProcessError as e:
+        github.request("PATCH", url, token, json_body={"body": bump.body})
         raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
-    github.request("PATCH", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}", token, json_body={"body": body})
 
 
 def warn(repo: str, token: str, bump: Bump, marker: str, number: int, package: str, version: str) -> None:

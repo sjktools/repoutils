@@ -476,7 +476,7 @@ def main(argv: list[str]) -> int:
         "instead, adds an explicit [[tool.uv.index]] for TestPyPI and a [tool.uv.sources] entry that takes the "
         "package from it, and moves the uses: to --commit.",
         epilog="--pr uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Pull requests write "
-        "permission on the downstream, and pushes with Git's own credentials, which also need Workflows write "
+        "and Contents read permissions on the downstream, and pushes with Git's own credentials, which also need Workflows write "
         "if the bump changes a workflow. Regenerating or verifying actions.lock needs gh, with the "
         "github/gh-actions-lock extension, and a token that can read the actions' repositories.",
     )

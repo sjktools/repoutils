@@ -200,6 +200,14 @@ def bump(
                     f"The checkout is at {at}, but {base} is at {tip} on GitHub, "
                     f"so pull {base} and run again to rebuild {current.url}"
                 )
+            # Rebuilding resets the branch here too, which would lose a commit on it that isn't on GitHub.
+            if (here := pull_request.git(directory, "branch", "--list", "--format=%(objectname)", current.branch)) and (
+                here != current.head
+            ):
+                raise RuntimeError(
+                    f"Branch {current.branch} is at {here} here, not at {current.head} as on GitHub, "
+                    f"so delete it here or push it, and run again to rebuild {current.url}"
+                )
             rebuilding = current
         else:
             # One whose body has lost the marker.

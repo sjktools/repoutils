@@ -275,6 +275,9 @@ class Fakes:
             assert match, url
             return _page(self.comments.get(int(match[1]), []), url)
         self.changes.append((method, path, json_body))
+        if method == "PATCH" and (match := re.fullmatch(r"/pulls/(\d+)", path)) and isinstance(json_body, dict):
+            if "body" in json_body:
+                self.bodies[int(match[1])] = str(json_body["body"])  # pyright: ignore[reportUnknownArgumentType]
         if (method, path) == ("POST", "/pulls"):
             return {"html_url": "https://github.com/d/down/pull/5"}
         return None
@@ -1391,3 +1394,77 @@ def test_bump_pr_keeps_the_rebuilt_body_if_only_switching_back_fails(
     # Pushed, so the new body stays.
     assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4")]
     assert git(down, "rev-parse", f"origin/{BRANCH}") != old_head
+
+
+def test_bump_pr_refuses_to_rebuild_over_a_local_branch_with_other_commits(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "branch", BRANCH)
+    here = git(down, "rev-parse", BRANCH)
+    fakes = Fakes(monkeypatch, [pull(4, BRANCH)], {4: [BUMP_COMMIT]}, behind={"a" * 40: 1}, base_tip=here)
+    assert downstream.run(PR_ARGS) == 1
+    assert capsys.readouterr().err == (
+        f"Branch {BRANCH} is at {here} here, not at {'a' * 40} as on GitHub, "
+        "so delete it here or push it, and run again to rebuild https://github.com/d/down/pull/4\n"
+    )
+    assert fakes.changes == []
+    assert git(down, "rev-parse", BRANCH) == here
+
+
+def test_bump_pr_keeps_a_body_edited_while_a_failed_rebuild_ran(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    # Listed at a different SHA than origin/BRANCH is now at, so the push fails.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH)],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    request = fakes.request
+
+    def editing(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        result = request(method, url, token, json_body=json_body)
+        if method == "PATCH":
+            fakes.bodies[4] = "Edited"
+        return result
+
+    monkeypatch.setattr(github, "request", editing)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4")]
+    assert fakes.bodies[4] == "Edited"
+
+
+def test_bump_pr_rebuild_leaves_the_checkout_clean_if_the_body_update_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    with_actions(down)
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head)],
+        {4: [BUMP_COMMIT]},
+        behind={old_head: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    request = fakes.request
+
+    def failing(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if method == "PATCH":
+            raise urllib.error.HTTPError(url, 500, "no", email.message.Message(), io.BytesIO(b"no"))
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", failing)
+    assert downstream.run(PR_ARGS) == 1
+    assert "HTTP 500" in capsys.readouterr().err
+    assert git(down, "rev-parse", f"origin/{BRANCH}") == old_head
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM

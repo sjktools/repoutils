@@ -12,6 +12,7 @@ requests the token. Stdlib-only, like every repoutils module."""
 import subprocess
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -69,16 +70,19 @@ def commit_and_push(
     title: str,
     message: str,
     lease: str | None = None,
+    before_push: Callable[[], None] | None = None,
 ) -> None:
     """Commit paths (relative to root) to branch with title and message as
-    the commit message, push it to REMOTE, and switch back to base. When
-    lease is given, reset branch if it exists here and push with
-    --force-with-lease against lease."""
+    the commit message, call before_push if given, push it to REMOTE, and
+    switch back to base. When lease is given, reset branch if it exists here
+    and push with --force-with-lease against lease."""
     git(root, "switch", "--force-create" if lease is not None else "--create", branch)
     try:
         # Literal, so a path with a glob character in it stages only itself.
         git(root, "--literal-pathspecs", "add", "--all", "--", *paths)
         git(root, "commit", "--message", f"{title}\n\n{message}")
+        if before_push is not None:
+            before_push()
         if lease is None:
             git(root, "push", "--set-upstream", REMOTE, branch)
         else:

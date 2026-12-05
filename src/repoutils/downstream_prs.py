@@ -206,12 +206,17 @@ def rebuild(
     message: str,
     body: str,
 ) -> None:
-    """Update bump's pull request body, then commit paths to bump's branch
-    from the current base in directory, and force-push it with a lease
-    against bump.head. If the push fails, put the body back."""
-    # The body first, so a rerun, which sees a branch that is no longer behind, never keeps the old one.
+    """Commit paths to bump's branch from the current base in directory,
+    update bump's pull request body, and force-push the branch with a lease
+    against bump.head. If the push fails, put back the body it replaced,
+    unless someone has edited it since."""
     url = f"{github.API_URL}/repos/{repo}/pulls/{bump.number}"
-    github.request("PATCH", url, token, json_body={"body": body})
+    replaced: str = github.request("GET", url, token).get("body") or ""
+
+    def update_body() -> None:
+        # Before the push, so a rerun, which sees a branch that is no longer behind, never keeps the old body.
+        github.request("PATCH", url, token, json_body={"body": body})
+
     try:
         pull_request.commit_and_push(
             directory,
@@ -221,11 +226,12 @@ def rebuild(
             title=title,
             message=message,
             lease=bump.head,
+            before_push=update_body,
         )
     except subprocess.CalledProcessError as e:
         # Switching back to the base runs last, even after a push, which leaves the new body right.
-        if e.cmd != ["git", "switch", bump.base]:
-            github.request("PATCH", url, token, json_body={"body": bump.body})
+        if e.cmd != ["git", "switch", bump.base] and github.request("GET", url, token).get("body") == body:
+            github.request("PATCH", url, token, json_body={"body": replaced})
         raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
 
 

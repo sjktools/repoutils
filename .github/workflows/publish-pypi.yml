@@ -52,7 +52,7 @@ jobs:
       # Keep version in step with pyproject.toml's [tool.uv] required-version.
       # No cache, so nothing a cache entry holds can reach what this publishes.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.7"
           enable-cache: false
@@ -144,7 +144,7 @@ jobs:
       # Keep version in step with pyproject.toml's [tool.uv] required-version.
       # No cache, so nothing a cache entry holds can reach what this publishes.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.7"
           enable-cache: false
@@ -204,7 +204,7 @@ jobs:
       # Keep version in step with pyproject.toml's [tool.uv] required-version.
       # No cache, so nothing a cache entry holds can reach what this publishes.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.7"
           enable-cache: false

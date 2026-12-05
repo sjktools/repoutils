@@ -147,7 +147,7 @@ def test_main_pushes_and_opens_a_draft(
     assert calls[0]["read_only"] is False
     assert calls[0]["setup"] == []
     assert "Please." in calls[0]["prompt"]
-    assert "dev dependencies are installed and on `PATH`" not in calls[0]["prompt"]
+    assert "locked environment is installed and on `PATH`" not in calls[0]["prompt"]
     assert created == [
         {
             "repo": "o/r",
@@ -183,7 +183,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert calls[0]["name_prefix"] == "implement-issue"
     assert calls[0]["read_only"] is False
     assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
-    assert "dev dependencies are installed and on `PATH`" in calls[0]["prompt"]
+    assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
 
 
 @pytest.mark.usefixtures("no_links", "origin")
@@ -301,5 +301,5 @@ def test_build_prompt_includes_context() -> None:
     assert "uv run --no-project --with" not in prompt
 
     with_env = implement_issue.build_prompt("# Issue #7: Add a thing", dev_env_installed=True)
-    assert "dev dependencies are installed and on `PATH`" in with_env
+    assert "locked environment is installed and on `PATH`" in with_env
     assert "uv run --no-project --with" in with_env

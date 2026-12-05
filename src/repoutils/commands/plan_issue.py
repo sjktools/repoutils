@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 from repoutils import config, github, issue_agent
+from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils plan-issue"
@@ -28,7 +29,7 @@ PROG = "repoutils plan-issue"
 def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
     """Build the headless Antigravity prompt."""
     env_note = (
-        " The project's dev dependencies are installed and on `PATH`; if you run read-only "
+        " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
         "and `just test`) rather than with `uv run --no-project --with`."
         if dev_env_installed
@@ -62,7 +63,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
-    issue_agent.validate_setup_args(args)
+    agy_sandbox.validate_setup_args(args)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -98,11 +99,11 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
         issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--depth", "1"])
 
-        setup = issue_agent.setup_steps(args, repo_dir)
+        setup = agy_sandbox.setup_steps(args, repo_dir)
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
-        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and issue_agent.has_synced_env(setup))
+        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
         plan_md = issue_agent.run_antigravity(
             repo_dir,
             prompt,
@@ -179,7 +180,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run agy inside a microsandbox microVM using the agy-auth volume "
         "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
-    issue_agent.add_setup_arguments(parser)
+    agy_sandbox.add_setup_arguments(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

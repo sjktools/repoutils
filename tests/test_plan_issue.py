@@ -162,7 +162,7 @@ def test_build_prompt_includes_context() -> None:
     assert "uv run --no-project --with" not in prompt
 
     with_env = plan_issue.build_prompt("# Issue #1: Demo", dev_env_installed=True)
-    assert "dev dependencies are installed and on `PATH`" in with_env
+    assert "locked environment is installed and on `PATH`" in with_env
     assert "uv run --no-project --with" in with_env
 
 
@@ -282,11 +282,11 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agy_calls[-1]["name_prefix"] == "plan-issue"
     assert agy_calls[-1]["read_only"] is True
     assert agy_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
-    assert "dev dependencies are installed and on `PATH`" in agy_calls[-1]["prompt"]
+    assert "locked environment is installed and on `PATH`" in agy_calls[-1]["prompt"]
 
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "echo hi"]) == 0
     assert agy_calls[-1]["setup"] == ["echo hi"]
-    assert "dev dependencies are installed and on `PATH`" not in agy_calls[-1]["prompt"]
+    assert "locked environment is installed and on `PATH`" not in agy_calls[-1]["prompt"]
     capsys.readouterr()
 
     # Without --isolate, ensure_volume is not called.
@@ -297,7 +297,7 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     plain_call = agy_calls[-1]
     assert plain_call["setup"] == []
     assert plain_call["isolate"] is False
-    assert "dev dependencies are installed and on `PATH`" not in plain_call["prompt"]
+    assert "locked environment is installed and on `PATH`" not in plain_call["prompt"]
 
 
 def test_main_rejects_setup_without_isolate_before_fetching(

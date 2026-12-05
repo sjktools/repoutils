@@ -393,9 +393,14 @@ def test_just_minimum(tmp_path: Path) -> None:
     (tmp_path / "justfile").write_text("default:\n")
     assert just_minimum(tmp_path) is None
     (tmp_path / "justfile").write_bytes(b"\xff\xfe")
-    assert just_minimum(tmp_path) is None
+    with pytest.raises(ValueError, match="not valid UTF-8"):
+        just_minimum(tmp_path)
     (tmp_path / "justfile").write_text("set minimum-version := '1.58.0'\n\ndefault:\n")
     assert just_minimum(tmp_path) == "1.58.0"
+    (tmp_path / "justfile").write_text('set minimum-version := "1.59.0"\n')
+    assert just_minimum(tmp_path) == "1.59.0"
+    (tmp_path / "justfile").write_text("set minimum-version := '1.59.0\"\n")
+    assert just_minimum(tmp_path) is None
 
 
 def test_minimums_raises_when_justfile_missing(tmp_path: Path) -> None:

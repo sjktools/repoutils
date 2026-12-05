@@ -1,3 +1,4 @@
+import argparse
 import base64
 import json
 import os
@@ -9,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import cli
+from repoutils import cli, config
 from repoutils.commands import agy_sandbox
 
 
@@ -304,3 +305,180 @@ def test_main_handles_called_process_error_without_stderr(
     monkeypatch.setattr(agy_sandbox, "volume_exists", raise_error)
     assert cli.main(["agy-sandbox"]) == 3
     assert capsys.readouterr().err == "repoutils agy-sandbox: command failed with exit code 3\n"
+
+
+def setup_args(*argv: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--isolate", action="store_true")
+    agy_sandbox.add_setup_arguments(parser)
+    return parser.parse_args(list(argv))
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, ["uv tool install rust-just"]),
+        ({"justfile": "default:\n"}, ["uv tool install rust-just"]),
+        ({"justfile": "set minimum-version := '1.58.0'\n"}, ["uv tool install rust-just==1.58.0"]),
+        (
+            {"justfile": "set minimum-version := '1.0; rm -rf /'\n"},
+            ["uv tool install 'rust-just==1.0; rm -rf /'"],
+        ),
+        (
+            {
+                "justfile": "set minimum-version := '1.58.0'\n",
+                "uv.lock": "",
+                "pyproject.toml": '[dependency-groups]\ndev = ["pytest"]\n',
+            },
+            ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"],
+        ),
+        (
+            {"uv.lock": "", "pyproject.toml": '[project]\nname = "demo"\n'},
+            ["uv tool install rust-just", "uv sync --locked"],
+        ),
+        (
+            {"uv.lock": "", "pyproject.toml": "not valid toml = [\n"},
+            ["uv tool install rust-just", "uv sync --locked"],
+        ),
+        ({"uv.lock": ""}, ["uv tool install rust-just"]),
+    ],
+)
+def test_default_setup(tmp_path: Path, files: dict[str, str], expected: list[str]) -> None:
+    for name, content in files.items():
+        (tmp_path / name).write_text(content)
+    assert agy_sandbox.default_setup(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("setup", "expected"),
+    [
+        ([], False),
+        (["uv tool install rust-just"], False),
+        (["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"], True),
+        (["uv sync --locked"], True),
+    ],
+)
+def test_has_synced_env(setup: list[str], expected: bool) -> None:
+    assert agy_sandbox.has_synced_env(setup) is expected
+
+
+def test_setup_steps(tmp_path: Path) -> None:
+    (tmp_path / "justfile").write_text("set minimum-version := '1.58.0'\n")
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+    assert agy_sandbox.setup_steps(setup_args("--isolate"), tmp_path) == [
+        "uv tool install rust-just==1.58.0",
+        "uv sync --locked --group dev",
+    ]
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just --version", "uv sync"]\n')
+    # Without --isolate there are no setup commands, as there is no VM.
+    assert agy_sandbox.setup_steps(setup_args(), tmp_path) == []
+    assert agy_sandbox.setup_steps(setup_args("--isolate"), tmp_path) == ["just --version", "uv sync"]
+    assert agy_sandbox.setup_steps(setup_args("--isolate", "--setup", "a", "--setup", "b"), tmp_path) == ["a", "b"]
+    assert agy_sandbox.setup_steps(setup_args("--isolate", "--no-setup"), tmp_path) == []
+    (tmp_path / "pyproject.toml").write_text("[tool.repoutils.agy]\nsetup = []\n")
+    assert agy_sandbox.setup_steps(setup_args("--isolate"), tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--setup", "a"], "need --isolate"),
+        (["--no-setup"], "need --isolate"),
+        (["--isolate", "--setup", "a", "--no-setup"], "cannot be combined"),
+    ],
+)
+def test_setup_steps_rejects(argv: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        agy_sandbox.setup_steps(setup_args(*argv))
+
+
+def test_setup_steps_rejects_a_bad_setting(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = "uv sync"\n')
+    with pytest.raises(config.ConfigError, match=r"\[tool.repoutils.agy\]"):
+        agy_sandbox.setup_steps(setup_args("--isolate"), tmp_path)
+
+
+def test_project_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    cmd = agy_sandbox.project_command(["bash", "-l"], ["uv sync", "echo 'a b'"])
+    assert cmd[:3] == ["--mount-dir", f"{tmp_path.resolve()}:/home/agent/repo:uid=1000,gid=1000", "--"]
+    assert cmd[3:5] == ["sh", "-c"]
+    assert cmd[5].splitlines() == [
+        "cd /home/agent/repo",
+        agy_sandbox.GUEST_ENV_EXPORT,
+        "printf 'Running setup command: %s\\n' 'uv sync' >&2",
+        "( uv sync",
+        ") || exit",
+        "printf 'Running setup command: %s\\n' 'echo '\"'\"'a b'\"'\"'' >&2",
+        "( echo 'a b'",
+        ") || exit",
+        'exec "$@"',
+    ]
+    assert cmd[6:] == ["_", "bash", "-l"]
+    assert agy_sandbox.project_command([], [])[-2:] == ["_", "agy"]
+
+
+@pytest.mark.parametrize(
+    ("setup", "returncode", "stdout"),
+    [
+        (["echo one", "echo two # a comment"], 0, "one\ntwo\nran 1 2\n"),
+        (["echo one", "false", "echo two"], 1, "one\n"),
+    ],
+)
+def test_project_command_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setup: list[str], returncode: int, stdout: str
+) -> None:
+    # Runs the script with this machine's sh, in tmp_path rather than the VM's repository.
+    monkeypatch.setattr(agy_sandbox, "GUEST_REPO_DIR", str(tmp_path))
+    cmd = agy_sandbox.project_command(["sh", "-c", 'echo ran "$@"', "x", "1", "2"], setup)
+    result = subprocess.run(cmd[3:], capture_output=True, text=True, check=False)
+    assert (result.returncode, result.stdout) == (returncode, stdout)
+    assert "Running setup command: echo one" in result.stderr
+
+
+def test_run_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just --version"]\n')
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
+
+    def fake_execvp(file: str, args: list[str]) -> None:
+        raise _ExecCalled(file, args)
+
+    monkeypatch.setattr(os, "execvp", fake_execvp)
+    with pytest.raises(_ExecCalled) as exc_info:
+        cli.main(["agy-sandbox", "-v", "/a:/b", "--project", "--no-tty", "--", "bash"])
+    cmd = exc_info.value.cmd
+    assert cmd[9:] == [
+        "-v",
+        "/a:/b",
+        "--no-tty",
+        "--mount-dir",
+        f"{tmp_path.resolve()}:/home/agent/repo:uid=1000,gid=1000",
+        agy_sandbox.IMAGE,
+        "--",
+        "sh",
+        "-c",
+        cmd[-3],
+        "_",
+        "bash",
+    ]
+    assert "( just --version" in cmd[-3]
+
+    with pytest.raises(_ExecCalled) as exc_info:
+        cli.main(["agy-sandbox", "--project", "--no-setup"])
+    assert "Running setup command" not in exc_info.value.cmd[-3]
+    assert exc_info.value.cmd[-2:] == ["_", "agy"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--setup", "a"], "need --project"),
+        (["--no-setup", "--", "bash"], "need --project"),
+        (["--project", "--setup", "a", "--no-setup"], "cannot be combined"),
+    ],
+)
+def test_run_rejects_setup_options(argv: list[str], message: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["agy-sandbox", *argv]) == 1
+    assert message in capsys.readouterr().err

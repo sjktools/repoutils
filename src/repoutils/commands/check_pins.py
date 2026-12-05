@@ -46,7 +46,8 @@ _LOCAL_USES_RE = re.compile(r"^uses:\s*[\"']?[.$]/(?P<path>[^@\s\"']+?)/?[\"']?\
 _WITH_RE = re.compile(r"^with:\s*(?:#.*)?$")
 # A value that's all of one of a composite action's inputs.
 _INPUT_REF_RE = re.compile(r"^\$\{\{\s*inputs\.(?P<name>[\w-]+)\s*\}\}$")
-_JUST_MIN_RE = re.compile(r"^set minimum-version := '(?P<version>[^']+)'$", re.MULTILINE)
+# just takes the version in single or double quotes.
+_JUST_MIN_RE = re.compile(r"""^set minimum-version := (['"])(?P<version>[^'"]+)\1$""", re.MULTILINE)
 # The tag, without any @sha256: digest.
 # A FROM line's flags (e.g. --platform=$BUILDPLATFORM) come before the image.
 DOCKER_UV_RE = re.compile(
@@ -246,14 +247,15 @@ def uv_minimum(root: Path) -> str:
 
 
 def just_minimum(root: Path) -> str | None:
-    """The version in ``root/justfile``'s ``set minimum-version := '...'``, or None if absent."""
+    """The version in ``root/justfile``'s ``set minimum-version := '...'``, or None if absent.
+    Raises ValueError if the justfile isn't valid UTF-8."""
     justfile = root / "justfile"
     if not justfile.is_file():
         return None
     try:
         text = justfile.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return None
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{justfile}: not valid UTF-8") from error
     match = _JUST_MIN_RE.search(text)
     return match["version"] if match is not None else None
 

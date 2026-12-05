@@ -1579,3 +1579,34 @@ def test_bump_pr_puts_a_local_branch_back_if_the_rebuild_push_fails(
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert git(down, "rev-parse", BRANCH) == old_head
     assert git(down, "branch", "--show-current") == "main"
+
+
+def test_bump_pr_leaves_a_local_branch_that_moved_while_a_failed_rebuild_ran(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    with_actions(down)
+    Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head)],
+        {4: [BUMP_COMMIT]},
+        behind={old_head: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def moving_git(root: Path, *args: str) -> str:
+        if args[0] == "push":
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        result = real_git(root, *args)
+        if args == ("switch", "main"):
+            # Someone else moves the branch once the rebuild has switched back.
+            real_git(root, "branch", "--force", BRANCH, old_head)
+        return result
+
+    monkeypatch.setattr(pull_request, "git", moving_git)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert git(down, "rev-parse", BRANCH) == old_head

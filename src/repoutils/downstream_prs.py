@@ -213,15 +213,19 @@ def rebuild(
     as it was, so a rerun can rebuild it, and put back the body it replaced,
     unless someone has edited it since."""
     url = f"{github.API_URL}/repos/{repo}/pulls/{bump.number}"
-    # The body that update_body replaced, if it ran.
+    # The body that update_body replaced, and the commit the rebuild made, if update_body ran.
     replaced: list[str] = []
+    made: list[str] = []
 
     def update_body() -> None:
+        made.append(pull_request.git(directory, "rev-parse", "HEAD"))
         # Before the push, so a rerun, which sees a branch that is no longer behind, never keeps the old body.
         replaced.append(github.request("GET", url, token).get("body") or "")
         github.request("PATCH", url, token, json_body={"body": body})
 
     here = pull_request.git(directory, "branch", "--list", "--format=%(objectname)", bump.branch)
+    # Where the rebuild starts the branch.
+    start = pull_request.git(directory, "rev-parse", "HEAD")
     try:
         pull_request.commit_and_push(
             directory,
@@ -241,12 +245,15 @@ def rebuild(
             and e.__context__ is None
         )
         if not pushed:
-            # Best effort: it can't move or delete the branch if switching back failed.
+            # Only if the branch is still where the rebuild left it. Best effort: it can't move or delete the
+            # branch if switching back failed.
+            ref = f"refs/heads/{bump.branch}"
+            left = made[0] if made else start
             with contextlib.suppress(subprocess.CalledProcessError):
                 if here:
-                    pull_request.git(directory, "branch", "--force", bump.branch, here)
+                    pull_request.git(directory, "update-ref", ref, here, left)
                 else:
-                    pull_request.git(directory, "branch", "--delete", "--force", bump.branch)
+                    pull_request.git(directory, "update-ref", "-d", ref, left)
             if replaced and github.request("GET", url, token).get("body") == body:
                 github.request("PATCH", url, token, json_body={"body": replaced[0]})
         if isinstance(e, subprocess.CalledProcessError):

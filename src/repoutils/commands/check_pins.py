@@ -11,7 +11,8 @@ It also checks that the actions in .github/workflows/actions.lock from a
 package's GitHub repository are at the commit that uv.lock's version of that
 package was built from, as its wheel's build_info.json records. A package with
 no build_info.json only needs its actions' refs to be v<version>, with a
-warning."""
+warning. Pinned composite-action references in Markdown files are also checked
+against uv.lock, and --fix updates outdated ones."""
 
 import argparse
 import itertools
@@ -339,9 +340,22 @@ def problems(root: Path) -> tuple[list[str], dict[tuple[str, str], int]]:
     return found, counts
 
 
-def main(root: Path = Path(), path: list[str] | None = None) -> int:
+def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = False) -> int:
     """Run the checks in root, looking up uv.lock's packages in path, or
-    else sys.path."""
+    else sys.path. With fix, update outdated Markdown action references to
+    match uv.lock."""
+    if fix:
+        try:
+            files, count = locked_actions.fix_markdown(root, path)
+        except locked_actions.LockError as e:
+            print(e, file=sys.stderr)
+            return 1
+        if files:
+            noun = "reference" if count == 1 else "references"
+            print(f"updated {count} Markdown action {noun} in {', '.join(files)}")
+        else:
+            print("no Markdown action references needed updating")
+        return 0
     found, counts = problems(root)
     try:
         actions = locked_actions.check(root, path)
@@ -364,5 +378,11 @@ def main(root: Path = Path(), path: list[str] | None = None) -> int:
 
 
 def run(argv: list[str]) -> int:
-    argparse.ArgumentParser(prog="repoutils check-pins", description=summary(__doc__)).parse_args(argv)
-    return main()
+    parser = argparse.ArgumentParser(prog="repoutils check-pins", description=summary(__doc__))
+    parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="update outdated action version references in Markdown files to match uv.lock",
+    )
+    args = parser.parse_args(argv)
+    return main(fix=args.fix)

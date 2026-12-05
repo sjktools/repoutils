@@ -38,6 +38,7 @@ from repoutils import (
     downstream_plan,
     downstream_prs,
     github,
+    markdown_actions,
     pull_request,
     pypi_provenance,
     workflow_summaries,
@@ -92,6 +93,23 @@ def package_name(root: Path) -> str:
     return name
 
 
+def _stale_markdown(directory: Path, upstream: str, version: str, ref: str) -> list[markdown_actions.Reference]:
+    """Markdown action references to upstream in directory that aren't at
+    ref, raising RuntimeError if any is at a newer version than version."""
+    new = downstream_pins.release_key(version)
+    result: list[markdown_actions.Reference] = []
+    for item in markdown_actions.references(directory, {upstream.lower()}):
+        if item.ref == ref:
+            continue
+        if downstream_pins.release_key(item.version) > new:
+            raise RuntimeError(
+                f"{directory / item.file}:{item.line} references {item.action}@{item.ref}, "
+                f"newer than {version}, and bump never lowers a ref"
+            )
+        result.append(item)
+    return result
+
+
 def bump(
     directory: Path,
     package: str,
@@ -110,9 +128,10 @@ def bump(
     or copy lock_file over it if given. Move its uses of upstream's actions to
     the release's tag, or for a dev version, to commit, and regenerate its
     actions.lock, or copy actions_lock_file over it, and verify it, if given.
-    For a dev version, also make it take package from TestPyPI. With pr,
-    commit that to a new branch of repo, push it and open a pull request whose
-    body starts with marker."""
+    For a release, also update pinned references to upstream's actions in
+    Markdown files. For a dev version, also make it take package from
+    TestPyPI. With pr, commit that to a new branch of repo, push it and open a
+    pull request whose body starts with marker."""
     ref = downstream_actions.target(version, commit)
     dev = downstream_pins.is_dev(version)
     index = downstream_pins.index_url(version)
@@ -125,7 +144,8 @@ def bump(
             f"bump left it, so remove that source and bump it by hand"
         )
     using = downstream_actions.stale(directory, upstream, version, ref)
-    if not moving and not sourcing and not using:
+    md_using = _stale_markdown(directory, upstream, version, ref) if not dev and ref is not None else []
+    if not moving and not sourcing and not using and not md_using:
         actions = f", and uses {upstream}'s actions at {ref}" if downstream_actions.uses(directory, upstream) else ""
         source = f" from {index_name}" if dev else ""
         print(
@@ -220,8 +240,9 @@ def bump(
     # Every workflow and local action, not just the ones the bump moves, as
     # gh actions-lock or uv lock could edit any of them.
     workflows = check_pins.workflow_files(directory)
+    md_paths = sorted({directory / item.file for item in md_using})
     texts = {pyproject: pyproject.read_bytes()}
-    for path in [lockfile, actions_lock, *workflows]:
+    for path in [lockfile, actions_lock, *workflows, *md_paths]:
         if path.is_file():
             texts[path] = path.read_bytes()
     try:
@@ -230,7 +251,8 @@ def bump(
             downstream_pins.add_source(directory, package)
         # stale() finds nothing to move unless there's a ref.
         moved_files = downstream_actions.move(directory, ref or "", using)
-        ours = {path: path.read_bytes() for path in [pyproject, *workflows]}
+        moved_md = markdown_actions.replace(directory, [(item, ref or "") for item in md_using])
+        ours = {path: path.read_bytes() for path in [pyproject, *workflows, *md_paths]}
         relocked_actions = False
         if using:
             # Before uv lock, so it runs before any of the downstream's code.
@@ -255,7 +277,12 @@ def bump(
         else:
             lockfile.write_bytes(new_lock)
             relocked = new_lock != texts[lockfile]
-        names = ([config.PYPROJECT] if moving or sourcing else []) + (["uv.lock"] if relocked else []) + actions_names
+        names = (
+            ([config.PYPROJECT] if moving or sourcing else [])
+            + (["uv.lock"] if relocked else [])
+            + actions_names
+            + moved_md
+        )
         if pr:
             # prepare() saw a clean tree, so anything else changed came from this run.
             listed = pull_request.git(directory, "ls-files", "--modified", "--others", "--exclude-standard")
@@ -271,9 +298,12 @@ def bump(
     if moving:
         old = ", ".join(sorted({pin.version for pin in moving}, key=downstream_pins.release_key))
         what, change = package, f"from {old} to {version}"
-    elif using:
+    elif using or md_using:
         # The pins were already current, so only the actions moved.
-        tags = sorted({use.ref for use in using}, key=lambda tag: downstream_pins.release_key(tag[1:]))
+        tags = sorted(
+            {*(use.ref for use in using), *(item.ref for item in md_using)},
+            key=lambda tag: downstream_pins.release_key(tag[1:]),
+        )
         what, change = f"{package}'s actions", f"from {', '.join(tags)} to {ref}"
     else:
         # The pins were already at the dev version, so only the source moved.
@@ -287,6 +317,7 @@ def bump(
         changes.append(f"- `tool.uv.sources`: take `{package}` from {index_name}'s explicit index")
     # Each action once for each file, however many steps use it.
     changes += dict.fromkeys(f"- `{use.file}`: `{use.action}@{use.ref}` to `@{ref}`" for use in using)
+    changes += dict.fromkeys(f"- `{item.file}`: `{item.action}@{item.ref}` to `@{ref}`" for item in md_using)
     pins = "\n".join(changes)
     # The run this is part of, in a workflow of the upstream's.
     run_id = os.environ.get("GITHUB_RUN_ID")
@@ -294,7 +325,7 @@ def bump(
     run = f" in {server}/{upstream}/actions/runs/{run_id}" if run_id else ""
     left_open = "".join(f"{note}\n\n" for note in _left_open(package, kept))
     # What the bump moved, if not the pins.
-    of = "" if moving else "the actions of " if using else "the source of "
+    of = "" if moving else "the actions of " if using or md_using else "the source of "
     title = f"Bump {package} to {version}"
     message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
     body = (
@@ -476,8 +507,9 @@ def main(argv: list[str]) -> int:
         "to the version, then re-lock uv.lock, upgrading only the package, with the uv the downstream's "
         "[tool.uv] required-version names. It retries the re-lock for a while, in case PyPI's index lags. "
         "It also moves each uses: of an action from the upstream's repository, in the workflows and local "
-        "actions, to the tag v<version>, and regenerates .github/workflows/actions.lock with gh actions-lock, "
-        "if there is one. First it checks that PyPI's provenance names the upstream's repository as the "
+        "actions, to the tag v<version>, updates pinned references to those actions in Markdown files, and "
+        "regenerates .github/workflows/actions.lock with gh actions-lock, if there is one. "
+        "First it checks that PyPI's provenance names the upstream's repository as the "
         "trusted publisher of each of the release's files. It does nothing if every pin and uses: is already at "
         "the version, and fails if one is newer, or a uses: of the upstream's actions is at a ref that isn't a "
         "release tag. Given a dev version, X.Y.Z.devN, a test build on TestPyPI, it checks TestPyPI's provenance "

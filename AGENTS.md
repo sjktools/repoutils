@@ -42,6 +42,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/uv_bump.py` is `dependabot-uv bump`'s changes to the files that `check-pins` checks, and its re-lock of `uv.lock`, kept apart from the command for length.
   It changes them only if `check-pins` passes, before and after, and puts them back if re-locking fails.
 - `src/repoutils/locked_actions.py` is `check-pins`' check that the actions in `actions.lock` from a locked package's repository are at the commit in that package's `build_info.json`, kept apart from the command for length.
+  It also checks and fixes pinned composite-action references in Markdown files against `uv.lock`, using `src/repoutils/markdown_actions.py`.
+- `src/repoutils/markdown_actions.py` finds and rewrites pinned `owner/repo/.github/actions/<action>@v<version>` references in Markdown files, shared by `check-pins` and `downstream bump`.
 - `src/repoutils/autofix_runs.py` is `autofix resolve` and `autofix check-branch`, the checks that `fix-push.yml` and `fix.yml` make of a fix run (or relock run) and its PR, kept apart from the command for length.
   The `autofix-resolve` and `autofix-check` actions run them.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
@@ -110,7 +112,7 @@ A command that posts a PR comment finds its earlier comment by a hidden marker, 
 CI (`.github/workflows/ci.yml`) delegates each step to the `justfile`.
 Run `just ci` to run everything CI's test, build and coverage jobs run, or `just --list` for the recipes.
 `just check` runs every check except `lock-check` (which `just ci` runs first) without fixing anything.
-`just fix` reformats, applies lint autofixes, collapses doubled spaces in prose and regenerates `actions.lock`.
+`just fix` reformats, applies lint autofixes, collapses doubled spaces in prose, updates outdated Markdown action references and regenerates `actions.lock`.
 Both need `gh`, logged in, with the gh-actions-lock extension.
 By design, `just fix` fixes what `just check` finds, so whatever `just fix` fixes, `just check` must check.
 When you add a fix to `just fix`, add the check that goes with it to `just check`.
@@ -241,7 +243,7 @@ Each of its jobs runs one composite action in `.github/actions/`: `downstream-pl
 The actions find repoutils' source relative to `${{ github.action_path }}`, so other projects can use them too.
 For the same reason, they run other files of this repository by that path, and never with `uses: ./`, which names the caller's repository.
 As in Bump uv, the `bump` job re-locks with no token that can write.
-It also moves each `uses:` of repoutils' actions to the release's tag, and regenerates `actions.lock` with `gh actions-lock`.
+It also moves each `uses:` of repoutils' actions to the release's tag, updates pinned references to those actions in Markdown files, and regenerates `actions.lock` with `gh actions-lock`.
 If `gh actions-lock --verify` then fails, it relocks with `gh actions-lock --relock` and verifies again, as a plain run can leave an action that repoutils' actions use out of their lock entry, and can't repair that.
 The bump fails if the relock moves an action already in the old lock to another commit, as relocking can advance floating refs.
 The `push` job opens the PR with the `DOWNSTREAM_TOKEN` secret, and takes `uv.lock` and `actions.lock` from the `bump` job as data.

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from repoutils.commands.check_pins import main
-from repoutils.locked_actions import LockError, check, read_actions_lock, read_uv_lock
+from repoutils.locked_actions import LockError, check, fix_markdown, read_actions_lock, read_uv_lock
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
@@ -337,3 +337,77 @@ def test_check_pins_fails_on_an_error_with_the_other_problems(
         "no workflow or action has a extractions/setup-just step",
         ".github/workflows/actions.lock:2: unexpected line 'bad'",
     ]
+
+
+def test_markdown_refs_are_checked_with_or_without_actions_lock(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    install(project.parent / "site", "example-tool", "1.2.0", info={"commit": COMMIT, "dirty": False})
+    doc = project / "README.md"
+    doc.write_text("Use Example/Tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
+    result = check(project, site(project))
+    assert result.problems == [
+        "README.md:1: Example/Tool/.github/actions/setup@v1.1.0, "
+        "but uv.lock pins example-tool 1.2.0, so it should be v1.2.0"
+    ]
+    assert result.matched == []
+
+    doc.write_text("Use Example/Tool/.github/actions/setup@v1.2.0\n", encoding="utf-8")
+    result = check(project, site(project))
+    assert result.problems == []
+    assert result.matched == ["example-tool 1.2.0's Markdown action references are at v1.2.0"]
+
+
+def test_markdown_refs_skipped_for_dev_versions(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    (project / "uv.lock").write_text(UV_LOCK.replace('"1.2.0"', '"1.2.1.dev5"'))
+    install(project.parent / "site", "example-tool", "1.2.1.dev5")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.2.0\n", encoding="utf-8")
+    result = check(project, site(project))
+    assert result.problems == []
+    assert fix_markdown(project, site(project)) == ([], 0)
+
+
+def test_markdown_refs_require_synced_installed_version(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    install(project.parent / "site", "example-tool", "1.1.0")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
+    with pytest.raises(LockError, match=r"example-tool 1\.1\.0 is installed, but uv\.lock pins 1\.2\.0"):
+        check(project, site(project))
+
+
+def test_markdown_refs_conflicting_packages_for_same_repo_raise(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    extra = (
+        '\n[[package]]\nname = "example-other"\nversion = "2.0.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
+    (project / "uv.lock").write_text(UV_LOCK + extra)
+    install(project.parent / "site", "example-tool", "1.2.0")
+    install(project.parent / "site", "example-other", "2.0.0")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.2.0\n", encoding="utf-8")
+    with pytest.raises(LockError, match="multiple packages from example/tool at different versions"):
+        check(project, site(project))
+
+
+def test_check_pins_fix_updates_markdown_and_reports_errors(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    install(project.parent / "site", "example-tool", "1.2.0")
+    doc = project / "README.md"
+    doc.write_text(
+        "Use Example/Tool/.github/actions/setup@v1.0.0 and example/tool/.github/actions/run@v<version>.\n",
+        encoding="utf-8",
+    )
+    assert main(project, site(project), fix=True) == 0
+    assert capsys.readouterr().out == "updated 1 Markdown action reference in README.md\n"
+    assert (
+        doc.read_text(encoding="utf-8")
+        == "Use Example/Tool/.github/actions/setup@v1.2.0 and example/tool/.github/actions/run@v<version>.\n"
+    )
+
+    # Second run finds nothing to update.
+    assert main(project, site(project), fix=True) == 0
+    assert capsys.readouterr().out == "no Markdown action references needed updating\n"
+
+    # Unreadable Markdown file still fails.
+    (project / "BAD.md").write_bytes(b"\xff")
+    assert main(project, site(project), fix=True) == 1
+    assert "not valid UTF-8" in capsys.readouterr().err

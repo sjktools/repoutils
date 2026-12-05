@@ -154,9 +154,13 @@ prose-check:
 blame-ignore-revs-check target=env("BLAME_IGNORE_REVS_TARGET", "HEAD"):
     uv run repoutils check-blame-ignore-revs {{ quote(target) }}
 
-# Check that every workflow and local action pins the uv version pyproject.toml requires and the just version the justfile requires
+# Check uv and just pins in workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:
     uv run repoutils check-pins
+
+# Update outdated action version references in Markdown files to match uv.lock
+pins-fix:
+    uv run repoutils check-pins --fix
 
 # Check that every actions/checkout step sets persist-credentials, so none keeps its token by default
 check-checkout-credentials:
@@ -208,8 +212,8 @@ actions-lock:
 # Formatting first fixes the long lines it can, so lint-fix stops only on
 # findings that need a hand edit.
 
-# Reformat code, autofix lint issues, collapse doubled spaces in prose and update actions.lock
-fix: fmt just-fmt lint-fix doubled-spaces-fix actions-lock
+# Reformat code, autofix lint issues, collapse doubled spaces in prose, update Markdown action references and update actions.lock
+fix: fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock
 
 # Run everything CI's build, test and coverage jobs run (except the PR-only patch coverage), on this machine's Python and OS
 ci: lock-check sync check coverage build smoke

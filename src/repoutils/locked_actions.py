@@ -1,12 +1,16 @@
 """check-pins' check that a project runs a package and that package's GitHub
-Actions from the same commit.
+Actions from the same commit, and that pinned action references in Markdown
+files match ``uv.lock``.
 
 For each package in ``uv.lock`` whose ``Repository`` project URL names a
 GitHub repository that ``.github/workflows/actions.lock`` has actions from, it
 compares the commit that ``actions.lock`` records for each of those actions
 with the commit in the installed wheel's ``build_info.json``, which
 ``build_info_hook`` writes. A package without that file only has its actions'
-refs checked against ``v<version>``, with a warning. It reads only local files.
+refs checked against ``v<version>``, with a warning. It also checks pinned
+``owner/repo/.github/actions/<action>@v<version>`` references in Markdown files
+against ``v<version>`` (skipping dev versions), and ``fix_markdown`` updates
+outdated ones. It reads only local files.
 """
 
 import csv
@@ -15,9 +19,12 @@ import json
 import re
 import sys
 import tomllib
+from collections import defaultdict
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution
 from pathlib import Path, PurePosixPath
+
+from repoutils import downstream_pins, markdown_actions
 
 ACTIONS_LOCK = Path(".github/workflows/actions.lock")
 UV_LOCK = Path("uv.lock")
@@ -48,6 +55,14 @@ class LockedAction:
     repo: str
     ref: str
     commit: str
+
+
+@dataclass(frozen=True)
+class LockedPackage:
+    name: str
+    versions: list[str]
+    distribution: Distribution
+    repo: str
 
 
 @dataclass
@@ -210,31 +225,132 @@ def check_package(name: str, versions: list[str], distribution: Distribution, ac
     return result
 
 
-def check(root: Path, path: list[str] | None = None) -> Result:
-    """Check every package in root's uv.lock whose repository has actions in
-    its actions.lock. Packages are looked up in path, or else sys.path. A
-    package that isn't installed is skipped, as only its installed metadata
-    names its repository. Raises LockError if it can't tell whether they
-    match."""
-    result = Result()
-    actions_lock, uv_lock = root / ACTIONS_LOCK, root / UV_LOCK
-    if not actions_lock.is_file() or not uv_lock.is_file():
-        return result
+def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list[LockedPackage]]:
+    """Installed packages in root's uv.lock that have a GitHub Repository
+    project URL, grouped by lowercased owner/name. Packages are looked up in
+    path, or else sys.path. Returns {} if root has no uv.lock."""
+    uv_lock = root / UV_LOCK
+    if not uv_lock.is_file():
+        return {}
     try:
-        actions_text, uv_text = actions_lock.read_text(), uv_lock.read_text()
+        uv_text = uv_lock.read_text()
     except (OSError, UnicodeDecodeError) as e:
         raise LockError(str(e)) from e
-    actions = read_actions_lock(actions_text, ACTIONS_LOCK)
-    repos = {action.repo for action in actions}
+    by_repo: dict[str, list[LockedPackage]] = defaultdict(list)
     for name, versions in sorted(read_uv_lock(uv_text, UV_LOCK).items()):
         distribution = _find(name, path)
         repo = repository(distribution) if distribution is not None else None
-        if distribution is None or repo not in repos:
+        if distribution is None or repo is None:
             continue
-        found = check_package(name, versions, distribution, [action for action in actions if action.repo == repo])
-        result.problems += found.problems
-        result.warnings += found.warnings
-        result.matched += found.matched
+        by_repo[repo].append(LockedPackage(name, versions, distribution, repo))
+    return dict(by_repo)
+
+
+def _is_dev(version: str) -> bool:
+    try:
+        return downstream_pins.is_dev(version)
+    except ValueError:
+        return False
+
+
+def _markdown_check(
+    root: Path, by_repo: dict[str, list[LockedPackage]]
+) -> tuple[list[tuple[markdown_actions.Reference, str]], list[str], list[str]]:
+    """Inspect Markdown action references for repositories in by_repo.
+    Returns (updates, problems, matched)."""
+    if not by_repo:
+        return [], [], []
+    try:
+        refs = markdown_actions.references(root, set(by_repo))
+    except (OSError, ValueError) as e:
+        raise LockError(str(e)) from e
+    by_ref_repo: dict[str, list[markdown_actions.Reference]] = defaultdict(list)
+    for ref in refs:
+        by_ref_repo[ref.repo].append(ref)
+    updates: list[tuple[markdown_actions.Reference, str]] = []
+    problems: list[str] = []
+    matched: list[str] = []
+    for repo in sorted(by_ref_repo):
+        pkgs = by_repo[repo]
+        for pkg in pkgs:
+            locked = pkg.distribution.version
+            if locked not in pkg.versions:
+                raise LockError(
+                    f"{pkg.name} {locked} is installed, but uv.lock pins {' or '.join(pkg.versions)}, "
+                    "so its actions can't be checked (run uv sync)"
+                )
+        distinct = {pkg.distribution.version for pkg in pkgs}
+        if len(distinct) > 1:
+            detail = ", ".join(f"{pkg.name} {pkg.distribution.version}" for pkg in pkgs)
+            raise LockError(
+                f"uv.lock has multiple packages from {repo} at different versions ({detail}), "
+                "so its Markdown action references can't be checked"
+            )
+        pkg = pkgs[0]
+        locked = pkg.distribution.version
+        if _is_dev(locked):
+            continue
+        tag = f"v{locked}"
+        repo_problems: list[str] = []
+        for ref in by_ref_repo[repo]:
+            if ref.ref != tag:
+                updates.append((ref, tag))
+                repo_problems.append(
+                    f"{ref.file}:{ref.line}: {ref.action}@{ref.ref}, "
+                    f"but uv.lock pins {pkg.name} {locked}, so it should be {tag}"
+                )
+        if repo_problems:
+            problems.extend(repo_problems)
+        else:
+            matched.append(f"{pkg.name} {locked}'s Markdown action references are at {tag}")
+    return updates, problems, matched
+
+
+def fix_markdown(root: Path, path: list[str] | None = None) -> tuple[list[str], int]:
+    """Update outdated Markdown action references in root to match uv.lock.
+    Returns (modified relative paths, number of references updated). Raises
+    LockError if it can't read a file or determine the expected version."""
+    by_repo = locked_packages(root, path)
+    updates, _, _ = _markdown_check(root, by_repo)
+    if not updates:
+        return [], 0
+    try:
+        files = markdown_actions.replace(root, updates)
+    except (OSError, RuntimeError, ValueError) as e:
+        raise LockError(str(e)) from e
+    return files, len(updates)
+
+
+def check(root: Path, path: list[str] | None = None) -> Result:
+    """Check every package in root's uv.lock whose repository has actions in
+    its actions.lock or pinned action references in its Markdown files.
+    Packages are looked up in path, or else sys.path. A package that isn't
+    installed is skipped, as only its installed metadata names its repository.
+    Raises LockError if it can't tell whether they match."""
+    result = Result()
+    if not (root / UV_LOCK).is_file():
+        return result
+    by_repo = locked_packages(root, path)
+    actions_lock = root / ACTIONS_LOCK
+    if actions_lock.is_file():
+        try:
+            actions_text = actions_lock.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            raise LockError(str(e)) from e
+        actions = read_actions_lock(actions_text, ACTIONS_LOCK)
+        repos = {action.repo for action in actions}
+        for pkg in sorted((p for pkgs in by_repo.values() for p in pkgs), key=lambda p: p.name):
+            if pkg.repo not in repos:
+                continue
+            found = check_package(
+                pkg.name, pkg.versions, pkg.distribution, [action for action in actions if action.repo == pkg.repo]
+            )
+            result.problems += found.problems
+            result.warnings += found.warnings
+            result.matched += found.matched
+    _, md_problems, md_matched = _markdown_check(root, by_repo)
+    result.problems += md_problems
+    result.matched += md_matched
     return result
 
 

@@ -223,7 +223,9 @@ def rebuild(
             lease=bump.head,
         )
     except subprocess.CalledProcessError as e:
-        github.request("PATCH", url, token, json_body={"body": bump.body})
+        # Switching back to the base runs last, even after a push, which leaves the new body right.
+        if e.cmd != ["git", "switch", bump.base]:
+            github.request("PATCH", url, token, json_body={"body": bump.body})
         raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
 
 

@@ -11,7 +11,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from repoutils import downstream_actions, downstream_pins, github, pypi_provenance
+from repoutils import downstream_actions, downstream_pins, github, pull_request, pypi_provenance
 from repoutils.commands import downstream
 
 API = f"{github.API_URL}/repos/d/down"
@@ -1362,3 +1362,32 @@ def test_bump_pr_refuses_to_rebuild_from_a_checkout_behind_its_base(
     )
     assert fakes.changes == []
     assert (down / "pyproject.toml").read_text() == DOWNSTREAM
+
+
+def test_bump_pr_keeps_the_rebuilt_body_if_only_switching_back_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    with_actions(down)
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head)],
+        {4: [BUMP_COMMIT]},
+        behind={old_head: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def failing_switch_back(root: Path, *args: str) -> str:
+        if args == ("switch", "main"):
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_switch_back)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    # Pushed, so the new body stays.
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4")]
+    assert git(down, "rev-parse", f"origin/{BRANCH}") != old_head

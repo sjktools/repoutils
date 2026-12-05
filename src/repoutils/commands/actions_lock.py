@@ -4,8 +4,8 @@ Runs ``gh actions-lock`` and checks the result with ``gh actions-lock --verify``
 When a workflow starts using a composite action whose own ``uses:`` are already
 locked for other workflows, a plain ``gh actions-lock`` can leave those edges out
 of the new entry, which ``--verify`` rejects and a plain run can't repair. If
-``--verify`` fails, the command runs ``gh actions-lock --relock`` and verifies
-again.
+``--verify`` fails, or the plain run fails and says to relock, the command runs
+``gh actions-lock --relock`` and verifies again.
 
 Because ``--relock`` can also advance an action at a floating ref (such as ``v4``
 or ``main``) to a newer commit, the command refuses the relocked file and
@@ -57,6 +57,11 @@ def moved_commits(old: bytes, new: bytes, where: str) -> list[str]:
     return sorted(key for key in before.keys() & after.keys() if before[key] != after[key])
 
 
+# What gh actions-lock says to run when an entry misses an action its
+# action.yml uses (the incomplete-lockfile error).
+_RELOCK_HINT = "gh actions-lock --relock"
+
+
 def _gh_actions_lock(root: Path, *args: str) -> None:
     subprocess.run(["gh", "actions-lock", *args], cwd=root, check=True, capture_output=True, text=True)
 
@@ -87,7 +92,7 @@ def lock(
 
     If ``actions.lock`` does not exist and ``create`` is False, returns False
     without running ``gh``. Otherwise, if ``--verify`` fails after the plain
-    run, it runs ``gh actions-lock --relock``, checks that no already-locked
+    run, or the plain run fails saying to relock, it runs ``gh actions-lock --relock``, checks that no already-locked
     action moved to another commit (unless ``allow_moved`` is True or no prior
     lock existed), and verifies again. On any failure, restores the previous
     ``actions.lock`` (or removes a newly created one) before re-raising.
@@ -100,10 +105,14 @@ def lock(
     else:
         before = path.read_bytes()
     try:
-        _gh_actions_lock(root)
         try:
+            _gh_actions_lock(root)
             verify(root)
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as error:
+            # A plain run can fail on an incomplete lock too, and then says
+            # to relock, as --verify does; any other failure stops here.
+            if error.cmd[2:] != ["--verify"] and _RELOCK_HINT not in (error.stderr or ""):
+                raise
             _gh_actions_lock(root, "--relock")
             if before is not None and not allow_moved:
                 if moved := moved_commits(before, path.read_bytes(), "gh actions-lock --relock"):

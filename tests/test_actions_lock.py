@@ -208,6 +208,23 @@ def test_lock_plain_failure_does_not_relock(root: Path, monkeypatch: pytest.Monk
     assert path.read_text() == LOCK
 
 
+def test_lock_relocks_when_plain_run_says_to(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = root / ".github/workflows/actions.lock"
+    path.write_text(LOCK)
+    ran: list[list[str]] = []
+
+    def run(command: list[str], *, cwd: Path, **kwargs: Any) -> None:
+        ran.append(command)
+        if command == ["gh", "actions-lock"]:
+            raise subprocess.CalledProcessError(
+                1, command, stderr="! restore the edge from version control, or run `gh actions-lock --relock`\n"
+            )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert actions_lock.lock(root) is False
+    assert ran == [["gh", "actions-lock"], ["gh", "actions-lock", "--relock"], ["gh", "actions-lock", "--verify"]]
+
+
 def test_main_success(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (root / ".github/workflows/actions.lock").write_text(LOCK)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)

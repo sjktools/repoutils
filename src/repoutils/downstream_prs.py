@@ -239,21 +239,19 @@ def rebuild(
         )
     except Exception as e:
         # Switching back to the base runs last, even after a failed push, whose error it then hides.
-        pushed = (
-            isinstance(e, subprocess.CalledProcessError)
-            and e.cmd == ["git", "switch", bump.base]
-            and e.__context__ is None
-        )
+        switched_back = not (isinstance(e, subprocess.CalledProcessError) and e.cmd == ["git", "switch", bump.base])
+        pushed = not switched_back and e.__context__ is None
         if not pushed:
-            # Only if the branch is still where the rebuild left it. Best effort: it can't move or delete the
-            # branch if switching back failed.
-            ref = f"refs/heads/{bump.branch}"
-            left = made[0] if made else start
-            with contextlib.suppress(subprocess.CalledProcessError):
-                if here:
-                    pull_request.git(directory, "update-ref", ref, here, left)
-                else:
-                    pull_request.git(directory, "update-ref", "-d", ref, left)
+            # Not while the branch is still checked out, as update-ref would move or delete it under the
+            # working tree, and only if the branch is still where the rebuild left it.
+            if switched_back:
+                ref = f"refs/heads/{bump.branch}"
+                left = made[0] if made else start
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    if here:
+                        pull_request.git(directory, "update-ref", ref, here, left)
+                    else:
+                        pull_request.git(directory, "update-ref", "-d", ref, left)
             if replaced and github.request("GET", url, token).get("body") == body:
                 github.request("PATCH", url, token, json_body={"body": replaced[0]})
         if isinstance(e, subprocess.CalledProcessError):

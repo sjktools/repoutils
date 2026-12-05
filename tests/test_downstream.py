@@ -1554,6 +1554,9 @@ def test_bump_pr_puts_the_body_back_if_both_push_and_switching_back_fail(
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
     assert fakes.bodies[4] == MARKER
+    # Still checked out, so the branch stays as it is.
+    assert git(down, "branch", "--show-current") == BRANCH
+    assert git(down, "rev-parse", "HEAD") == git(down, "rev-parse", BRANCH)
 
 
 def test_bump_pr_puts_a_local_branch_back_if_the_rebuild_push_fails(
@@ -1615,3 +1618,34 @@ def test_bump_pr_leaves_a_local_branch_that_moved_while_a_failed_rebuild_ran(
     assert downstream.run(PR_ARGS) == 1
     assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
     assert git(down, "rev-parse", BRANCH) == old_head
+
+
+def test_bump_pr_leaves_an_earlier_local_branch_checked_out_if_switching_back_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    git(down, "branch", BRANCH)
+    with_actions(down)
+    Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head)],
+        {4: [BUMP_COMMIT]},
+        behind={old_head: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def failing_git(root: Path, *args: str) -> str:
+        if args[0] == "push" or args == ("switch", "main"):
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_git)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    # The rebuild's commit, still checked out, with a working tree to match.
+    assert git(down, "branch", "--show-current") == BRANCH
+    assert git(down, "rev-parse", f"{BRANCH}^") == git(down, "rev-parse", "main")
+    assert not git(down, "status", "--porcelain")

@@ -158,6 +158,7 @@ def bump(
     key = downstream_pins.release_key(version)
     earlier: list[downstream_prs.Bump] = []
     kept: list[downstream_prs.Bump] = []
+    rebuilding: downstream_prs.Bump | None = None
     if pr:
         bumps = downstream_prs.open_bumps(repo, token, package, version, marker)
         if newer := [b for b in bumps if downstream_pins.release_key(b.version) > key]:
@@ -168,16 +169,44 @@ def bump(
         # Judged before anything changes, so the new pull request's body can link the ones it leaves open.
         kept = [b for b in earlier if not downstream_prs.untouched(repo, token, b)]
         if same := [b for b in bumps if downstream_pins.release_key(b.version) == key]:
-            # A rerun, after an earlier run opened it, finishes with the earlier ones.
             current = same[0]
-            print(f"Pull request {current.url} already bumps {package} to {version}")
-            linked = _link_kept(repo, token, current, package, kept)
-            return linked | _follow_up(directory, repo, token, earlier, kept, same[0].number, package, version, marker)
-        # One whose body has lost the marker.
-        if existing := pull_request.open_pr(repo, branch, token):
-            print(f"Pull request {existing} already bumps {package} to {version}")
-            return 0
-        base = pull_request.prepare(directory, branch)
+            if not (tip := downstream_prs.behind(repo, token, current)):
+                # A rerun, after an earlier run opened it, finishes with the earlier ones.
+                print(f"Pull request {current.url} already bumps {package} to {version}")
+                linked = _link_kept(repo, token, current, package, kept)
+                return linked | _follow_up(
+                    directory, repo, token, earlier, kept, current.number, package, version, marker
+                )
+            if not downstream_prs.untouched(repo, token, current):
+                print(
+                    f"Pull request {current.url} already bumps {package} to {version}, "
+                    f"and is behind {current.base}, but has other commits, so it stays as it is"
+                )
+                warned = _warn_stale(repo, token, current, version, marker)
+                linked = _link_kept(repo, token, current, package, kept)
+                return (
+                    warned
+                    | linked
+                    | _follow_up(directory, repo, token, earlier, kept, current.number, package, version, marker)
+                )
+            base = pull_request.prepare(directory, current.branch, allow_existing=True)
+            if current.base != base:
+                raise RuntimeError(
+                    f"Pull request {current.url} targets {current.base}, not {base}, so it won't be rebuilt"
+                )
+            # Else the rebuilt branch would still be behind its base.
+            if (at := pull_request.git(directory, "rev-parse", "HEAD")) != tip:
+                raise RuntimeError(
+                    f"The checkout is at {at}, but {base} is at {tip} on GitHub, "
+                    f"so pull {base} and run again to rebuild {current.url}"
+                )
+            rebuilding = current
+        else:
+            # One whose body has lost the marker.
+            if existing := pull_request.open_pr(repo, branch, token):
+                print(f"Pull request {existing} already bumps {package} to {version}")
+                return 0
+            base = pull_request.prepare(directory, branch)
 
     pyproject = directory / config.PYPROJECT
     # Every workflow and local action, not just the ones the bump moves, as
@@ -258,18 +287,10 @@ def bump(
     left_open = "".join(f"{note}\n\n" for note in _left_open(package, kept))
     # What the bump moved, if not the pins.
     of = "" if moving else "the actions of " if using else "the source of "
-    url = pull_request.submit(
-        directory,
-        repo,
-        token,
-        branch=branch,
-        base=base,
-        paths=names,
-        title=f"Bump {package} to {version}",
-        message=f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}",
-        pr_title=TEST_TITLE if dev else None,
-        draft=dev,
-        body=f"{marker}\n"
+    title = f"Bump {package} to {version}"
+    message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
+    body = (
+        f"{marker}\n"
         f"{TEST_NOTE if dev else ''}"
         f"Bumps {of}[{package}]({index}/project/{package}/{version}/) "
         f"{change}, "
@@ -277,7 +298,24 @@ def bump(
         f"{pins}\n\n"
         f"{index_name}'s provenance names {upstream} as the trusted publisher of each of the release's files.\n\n"
         f"{left_open}"
-        f"Opened by `repoutils downstream bump --pr`{run}.",
+        f"Opened by `repoutils downstream bump --pr`{run}."
+    )
+    if rebuilding is not None:
+        downstream_prs.rebuild(directory, repo, token, rebuilding, paths=names, title=title, message=message, body=body)
+        print(f"Rebuilt {rebuilding.url}")
+        return _follow_up(directory, repo, token, earlier, kept, rebuilding.number, package, version, marker)
+    url = pull_request.submit(
+        directory,
+        repo,
+        token,
+        branch=branch,
+        base=base,
+        paths=names,
+        title=title,
+        message=message,
+        pr_title=TEST_TITLE if dev else None,
+        draft=dev,
+        body=body,
     )
     print(f"Opened {url}")
     return _follow_up(directory, repo, token, earlier, kept, int(url.rsplit("/", 1)[1]), package, version, marker)
@@ -288,6 +326,23 @@ def _unchanged(texts: dict[Path, bytes], command: str) -> None:
     for path, text in texts.items():
         if path.read_bytes() != text:
             raise RuntimeError(f"{path} changed while {command} ran, so the bump stops here")
+
+
+def _warn_stale(repo: str, token: str, current: downstream_prs.Bump, version: str, marker: str) -> int:
+    """Comment on current that its base moved on, but it wasn't rebuilt as it
+    has other commits. Returns 1 if that failed, after reporting it."""
+    stale_marker = downstream_prs.comment_marker(marker, f"{version}-stale")
+    try:
+        downstream_prs.warn_stale(repo, token, current, stale_marker)
+    except urllib.error.HTTPError as e:
+        with e:
+            detail = e.read().decode(errors="replace")
+        print(f"Commenting on {current.url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"Commenting on {current.url} failed: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _link_kept(
@@ -421,7 +476,7 @@ def main(argv: list[str]) -> int:
         "instead, adds an explicit [[tool.uv.index]] for TestPyPI and a [tool.uv.sources] entry that takes the "
         "package from it, and moves the uses: to --commit.",
         epilog="--pr uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Pull requests write "
-        "permission on the downstream, and pushes with Git's own credentials, which also need Workflows write "
+        "and Contents read permissions on the downstream, and pushes with Git's own credentials, which also need Workflows write "
         "if the bump changes a workflow. Regenerating or verifying actions.lock needs gh, with the "
         "github/gh-actions-lock extension, and a token that can read the actions' repositories.",
     )
@@ -469,8 +524,9 @@ def main(argv: list[str]) -> int:
         "if an open pull request from an earlier bump is for a newer version, change nothing; "
         "close one for an older version that has only the commits bump made, and delete its branch, "
         "or comment on one that has other commits and link it from the new pull request; "
-        "if one for this version is open, open none, but handle the older ones, and link the ones it leaves open "
-        "from that pull request",
+        "if one for this version is open, open none, but rebuild it if it is behind its base and has only the "
+        "commits bump made, or comment on it if it is behind and has other commits; either way, handle the older "
+        "ones, and link the ones it leaves open from that pull request",
     )
     bump_parser.add_argument("--repo", help="the downstream's owner/name, which --pr needs")
     finish_parser = subparsers.add_parser(

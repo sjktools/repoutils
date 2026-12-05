@@ -144,7 +144,13 @@ def upstream(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def pull(
-    number: int, branch: str, *, body: str | None = MARKER, source: str | None = "d/down", sha: str = "a" * 40
+    number: int,
+    branch: str,
+    *,
+    body: str | None = MARKER,
+    source: str | None = "d/down",
+    sha: str = "a" * 40,
+    base: str = "main",
 ) -> dict[str, Any]:
     """An open pull request as GitHub's API lists it."""
     return {
@@ -152,7 +158,7 @@ def pull(
         "html_url": f"https://github.com/d/down/pull/{number}",
         "body": body,
         "head": {"ref": branch, "sha": sha, "repo": {"full_name": source} if source else None},
-        "base": {"ref": "main"},
+        "base": {"ref": base},
         "user": {"login": "bot"},
     }
 
@@ -200,6 +206,8 @@ class Fakes:
         monkeypatch: pytest.MonkeyPatch,
         pulls: list[dict[str, Any]] | None = None,
         commits: dict[int, list[dict[str, Any]]] | None = None,
+        behind: dict[str, int] | None = None,
+        base_tip: str = "b" * 40,
     ) -> None:
         self.checked: list[tuple[str, str, str]] = []
         self.indexes: list[str] = []
@@ -209,6 +217,9 @@ class Fakes:
         self.verified: list[Path] = []
         self.pulls = pulls or []
         self.commits = commits or {}
+        self.behind = behind or {}
+        # The commit GitHub says the base branch is at.
+        self.base_tip = base_tip
         self.comments: dict[int, list[dict[str, Any]]] = {}
         # Bodies that someone edited after the pull requests were listed.
         self.bodies: dict[int, str] = {}
@@ -255,6 +266,11 @@ class Fakes:
                 return {**listed, "body": self.bodies.get(listed["number"], listed["body"])}
             if match := re.fullmatch(r"/pulls/(\d+)/commits", path):
                 return _page(self.commits[int(match[1])], url)
+            if match := re.fullmatch(r"/compare/(.+)\.\.\.(.+)", path):
+                return {
+                    "behind_by": self.behind.get(urllib.parse.unquote(match[2]), 0),
+                    "base_commit": {"sha": self.base_tip},
+                }
             match = re.fullmatch(r"/issues/(\d+)/comments", path)
             assert match, url
             return _page(self.comments.get(int(match[1]), []), url)
@@ -1132,3 +1148,217 @@ def test_bump_refuses_a_release_while_taking_it_from_testpypi(
     assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
     assert "takes pkg from TestPyPI, as a dev version's bump left it" in capsys.readouterr().err
     assert fakes.checked == []
+
+
+def test_bump_pr_rebuilds_an_untouched_stale_pr(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    # The PR branch was pushed from an earlier base, before main added a workflow.
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    with_actions(down)
+    new_base = git(down, "rev-parse", "main")
+    old_pr_sha = push_old(upstream)
+    update_merge = commit(f"Merge branch 'main' into {BRANCH}", parents=2, committer="web-flow", git_committer="GitHub")
+    fakes = Fakes(
+        monkeypatch,
+        [
+            pull(4, BRANCH, sha=old_head),
+            pull(3, OLD, sha=old_pr_sha),
+            pull(2, "downstream/pkg-0.3.4"),
+        ],
+        {
+            4: [BUMP_COMMIT, update_merge],
+            3: [BUMP_COMMIT],
+            2: [commit("Fix")],
+        },
+        behind={old_head: 1},
+        base_tip=new_base,
+    )
+    assert downstream.run(PR_ARGS) == 0
+    out = capsys.readouterr().out
+    assert "Rebuilt https://github.com/d/down/pull/4\n" in out
+    assert "Closed https://github.com/d/down/pull/3" in out
+    assert "Left https://github.com/d/down/pull/2 open" in out
+    assert fakes.created == []
+    assert [(method, path) for method, path, _ in fakes.changes] == [
+        ("PATCH", "/pulls/4"),
+        ("PATCH", "/pulls/3"),
+        ("POST", "/issues/3/comments"),
+        ("POST", "/issues/2/comments"),
+    ]
+    body = fakes.changes[0][2]["body"]
+    assert "- `.github/workflows/ci.yml`: `u/up/.github/actions/a@v0.3.0` to `@v0.4.0`\n" in body
+    assert "#2 bumps pkg to 0.3.4, and stays open" in body
+    assert git(down, "rev-parse", f"origin/{BRANCH}^") == new_base
+    assert git(down, "show", f"origin/{BRANCH}:.github/workflows/ci.yml") + "\n" == MOVED
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+    assert remote_branches(upstream) == [f"refs/heads/{BRANCH}"]
+
+
+def test_bump_pr_rebuilds_a_stale_test_pr(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{DEV_BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    with_actions(down)
+    new_base = git(down, "rev-parse", "main")
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, DEV_BRANCH, body=DEV_MARKER, sha=old_head)],
+        {4: [commit(f"Bump pkg to {DEV}\n\nBumps pkg.\n\n{downstream.TRAILER}")]},
+        behind={old_head: 1},
+        base_tip=new_base,
+    )
+    args = ["bump", "--version", DEV, "--commit", COMMIT, "--directory", "down", "--pr", "--repo", "d/down"]
+    assert downstream.run(args) == 0
+    assert capsys.readouterr().out.endswith("Rebuilt https://github.com/d/down/pull/4\n")
+    assert fakes.created == []
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4")]
+    body = fakes.changes[0][2]["body"]
+    assert body.startswith(f"{DEV_MARKER}\n**This is a test")
+    assert f"- `.github/workflows/ci.yml`: `u/up/.github/actions/a@v0.3.0` to `@{COMMIT}`\n" in body
+    assert git(down, "rev-parse", f"origin/{DEV_BRANCH}^") == new_base
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+
+
+def test_bump_pr_warns_on_a_stale_pr_with_other_commits(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    old_head = git(down, "rev-parse", "main")
+    old_pr_sha = push_old(upstream)
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha=old_head), pull(3, OLD, sha=old_pr_sha), pull(2, "downstream/pkg-0.3.4")],
+        {4: [BUMP_COMMIT, commit("Fix")], 3: [BUMP_COMMIT], 2: [commit("Other")]},
+        behind={old_head: 2},
+    )
+    assert downstream.run(PR_ARGS) == 0
+    out = capsys.readouterr().out
+    assert (
+        "Pull request https://github.com/d/down/pull/4 already bumps pkg to 0.4.0, "
+        "and is behind main, but has other commits, so it stays as it is\n"
+    ) in out
+    assert "Closed https://github.com/d/down/pull/3" in out
+    assert "Left https://github.com/d/down/pull/2 open" in out
+    stale_body = (
+        "<!-- up-downstream-pkg-0.4.0-stale -->\n"
+        "`main` has moved on since this pull request was opened, "
+        "but it has commits that `repoutils downstream bump` didn't make, so it wasn't rebuilt."
+    )
+    assert fakes.changes[0] == ("POST", "/issues/4/comments", {"body": stale_body})
+    assert fakes.changes[1][0:2] == ("PATCH", "/pulls/4")
+    assert git(down, "rev-parse", f"origin/{BRANCH}") == old_head
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM
+
+    # A rerun does not post the stale warning a second time.
+    fakes.changes.clear()
+    fakes.comments[4] = [{"user": {"login": "bot"}, "body": stale_body}]
+    fakes.pulls = [pull(4, BRANCH, sha=old_head)]
+    assert downstream.run(PR_ARGS) == 0
+    assert fakes.changes == []
+
+
+@pytest.mark.parametrize(
+    ("make_error", "message"),
+    [
+        (
+            lambda: urllib.error.HTTPError(
+                f"{API}/issues/4/comments", 403, "no", email.message.Message(), io.BytesIO(b"no")
+            ),
+            "HTTP 403:\nno",
+        ),
+        (lambda: RuntimeError("too many redirects"), "too many redirects"),
+    ],
+)
+def test_bump_pr_stale_warn_failure_still_handles_earlier_prs(
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    make_error: Callable[[], Exception],
+    message: str,
+) -> None:
+    sha = push_old(upstream)
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH), pull(3, OLD, sha=sha)],
+        {4: [commit("Fix")], 3: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+    )
+    request = fakes.request
+
+    def failing(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if (method, url) == ("POST", f"{API}/issues/4/comments"):
+            raise make_error()
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", failing)
+    assert downstream.run(PR_ARGS) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"Commenting on https://github.com/d/down/pull/4 failed: {message}\n"
+    assert "Closed https://github.com/d/down/pull/3" in captured.out
+
+
+def test_bump_pr_rebuild_fails_if_branch_moved_on(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    real_head = git(down, "rev-parse", "main")
+    # Listed at a different SHA than origin/BRANCH is now at.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, sha="a" * 40)],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+        base_tip=real_head,
+    )
+    assert downstream.run(PR_ARGS) == 1
+    assert (
+        f"Rebuilding {BRANCH} failed, so https://github.com/d/down/pull/4 wasn't updated:\n" in capsys.readouterr().err
+    )
+    # The body was updated before the push, and put back when it failed.
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
+    assert fakes.changes[0][2]["body"] != MARKER
+    assert fakes.changes[1][2] == {"body": MARKER}
+    assert git(down, "rev-parse", f"origin/{BRANCH}") == real_head
+    assert git(down, "branch", "--show-current") == "main"
+    assert not git(down, "status", "--porcelain")
+
+
+def test_bump_pr_refuses_to_rebuild_onto_another_base(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH, base="other")],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+    )
+    assert downstream.run(PR_ARGS) == 1
+    assert capsys.readouterr().err == (
+        "Pull request https://github.com/d/down/pull/4 targets other, not main, so it won't be rebuilt\n"
+    )
+    assert fakes.changes == []
+    assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
+
+
+def test_bump_pr_refuses_to_rebuild_from_a_checkout_behind_its_base(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    head = git(down, "rev-parse", "HEAD")
+    fakes = Fakes(monkeypatch, [pull(4, BRANCH)], {4: [BUMP_COMMIT]}, behind={"a" * 40: 1}, base_tip="c" * 40)
+    assert downstream.run(PR_ARGS) == 1
+    assert capsys.readouterr().err == (
+        f"The checkout is at {head}, but main is at {'c' * 40} on GitHub, "
+        "so pull main and run again to rebuild https://github.com/d/down/pull/4\n"
+    )
+    assert fakes.changes == []
+    assert (down / "pyproject.toml").read_text() == DOWNSTREAM

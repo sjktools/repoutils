@@ -1468,3 +1468,54 @@ def test_bump_pr_rebuild_leaves_the_checkout_clean_if_the_body_update_fails(
     assert git(down, "branch", "--show-current") == "main"
     assert not git(down, "status", "--porcelain")
     assert (down / "pyproject.toml").read_text() == DOWNSTREAM
+
+
+def test_bump_pr_puts_back_a_body_edited_before_the_rebuild_updated_it(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    git(down, "push", "--quiet", "origin", f"main:refs/heads/{BRANCH}")
+    # Listed at a different SHA than origin/BRANCH is now at, so the push fails.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH)],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def editing_git(root: Path, *args: str) -> str:
+        if args[0] == "commit":
+            fakes.bodies[4] = "Edited"
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", editing_git)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert [(method, path) for method, path, _ in fakes.changes] == [("PATCH", "/pulls/4"), ("PATCH", "/pulls/4")]
+    assert fakes.bodies[4] == "Edited"
+
+
+def test_bump_pr_leaves_the_body_alone_if_the_rebuild_fails_before_updating_it(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    fakes = Fakes(
+        monkeypatch,
+        [pull(4, BRANCH)],
+        {4: [BUMP_COMMIT]},
+        behind={"a" * 40: 1},
+        base_tip=git(down, "rev-parse", "main"),
+    )
+    real_git = pull_request.git
+
+    def failing_commit(root: Path, *args: str) -> str:
+        if args[0] == "commit":
+            raise subprocess.CalledProcessError(1, ["git", *args], stderr="no")
+        return real_git(root, *args)
+
+    monkeypatch.setattr(pull_request, "git", failing_commit)
+    assert downstream.run(PR_ARGS) == 1
+    assert f"Rebuilding {BRANCH} failed" in capsys.readouterr().err
+    assert fakes.changes == []

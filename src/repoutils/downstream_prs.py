@@ -211,10 +211,12 @@ def rebuild(
     against bump.head. If the push fails, put back the body it replaced,
     unless someone has edited it since."""
     url = f"{github.API_URL}/repos/{repo}/pulls/{bump.number}"
-    replaced: str = github.request("GET", url, token).get("body") or ""
+    # The body that update_body replaced, if it ran.
+    replaced: list[str] = []
 
     def update_body() -> None:
         # Before the push, so a rerun, which sees a branch that is no longer behind, never keeps the old body.
+        replaced.append(github.request("GET", url, token).get("body") or "")
         github.request("PATCH", url, token, json_body={"body": body})
 
     try:
@@ -230,8 +232,8 @@ def rebuild(
         )
     except subprocess.CalledProcessError as e:
         # Switching back to the base runs last, even after a push, which leaves the new body right.
-        if e.cmd != ["git", "switch", bump.base] and github.request("GET", url, token).get("body") == body:
-            github.request("PATCH", url, token, json_body={"body": replaced})
+        if replaced and e.cmd != ["git", "switch", bump.base] and github.request("GET", url, token).get("body") == body:
+            github.request("PATCH", url, token, json_body={"body": replaced[0]})
         raise RuntimeError(f"Rebuilding {bump.branch} failed, so {bump.url} wasn't updated:\n{e.stderr}") from e
 
 

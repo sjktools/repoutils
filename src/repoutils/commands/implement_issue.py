@@ -145,6 +145,8 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
+    agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
+    msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value < 1:
             raise ValueError(f"{option} must be at least 1.")
@@ -161,7 +163,7 @@ def _run(args: argparse.Namespace) -> int:
     issue_context = issue_agent.format_issue_context(issue, prompt_comments)
 
     if args.isolate:
-        issue_agent.ensure_sandbox_volume()
+        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     # Cleaned up by hand, so that it can be kept if a step fails once agy has started on it.
     tmp_dir = tempfile.TemporaryDirectory(prefix="issue-implement-", delete=False)
@@ -199,6 +201,7 @@ def _run(args: argparse.Namespace) -> int:
             read_only=False,
             setup=setup,
             memory=memory,
+            msb_cmd=msb_cmd,
         )
 
         if removed := agent_changes.remove_git_entries(work):
@@ -274,6 +277,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     agy_sandbox.add_setup_arguments(parser)
     agy_sandbox.add_memory_argument(parser)
+    agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

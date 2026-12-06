@@ -6,6 +6,10 @@ run, then execs `uvx microsandbox run` with the volume mounted, and with
 `[tool.repoutils.agy] memory` (default 4G) unless given microsandbox's own
 `--memory`.
 
+It runs the unpinned `uvx microsandbox` unless `--microsandbox-version` or the
+`REPOUTILS_MICROSANDBOX_VERSION` environment variable gives a version, as some
+machines can run only an older microsandbox.
+
 With `--project`, it also mounts the current directory, runs the same setup
 commands as `plan-issue --isolate` there, and runs the command after `--` (by
 default `agy`) with the project's environment on `PATH`, so `-- bash` gives a
@@ -30,6 +34,10 @@ from repoutils.commands import check_pins
 from repoutils.docstrings import summary
 
 MSB_CMD = ["uvx", "microsandbox"]
+# A version of microsandbox for every command that runs it, for a machine
+# that can run only some versions. It isn't in pyproject.toml, as it depends
+# on the machine rather than the project.
+MSB_VERSION_ENV_VAR = "REPOUTILS_MICROSANDBOX_VERSION"
 IMAGE = "sbx/antigravity-image:latest"
 # microsandbox gives a VM 512 MiB by default, too little for agy alongside a
 # project's checks, such as mypy and pyright, so its out-of-memory killer can kill agy.
@@ -66,9 +74,9 @@ def _host_token_path() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
 
 
-def volume_exists(name: str) -> bool:
+def volume_exists(name: str, *, msb_cmd: Sequence[str] = MSB_CMD) -> bool:
     result = subprocess.run(
-        [*MSB_CMD, "volume", "list", "--format=json"],
+        [*msb_cmd, "volume", "list", "--format=json"],
         capture_output=True,
         text=True,
         check=True,
@@ -79,9 +87,9 @@ def volume_exists(name: str) -> bool:
     return any(isinstance(entry, dict) and entry.get("name") == name for entry in entries)
 
 
-def remove_volume(name: str) -> None:
+def remove_volume(name: str, *, msb_cmd: Sequence[str] = MSB_CMD) -> None:
     result = subprocess.run(
-        [*MSB_CMD, "volume", "remove", name],
+        [*msb_cmd, "volume", "remove", name],
         capture_output=True,
         text=True,
         check=False,
@@ -89,7 +97,7 @@ def remove_volume(name: str) -> None:
     if result.returncode != 0:
         print(
             f"Warning: failed to remove partially created volume {name!r}. "
-            f"Remove it with `{' '.join(MSB_CMD)} volume remove {name}` before you retry.",
+            f"Remove it with `{shlex.join([*msb_cmd, 'volume', 'remove', name])}` before you retry.",
             file=sys.stderr,
         )
 
@@ -138,8 +146,8 @@ def _write_temp_file(prefix: str, content: bytes) -> str:
     return path
 
 
-def seed_volume(name: str, token_bytes: bytes | None) -> None:
-    subprocess.run([*MSB_CMD, "volume", "create", "--quiet", name], check=True)
+def seed_volume(name: str, token_bytes: bytes | None, *, msb_cmd: Sequence[str] = MSB_CMD) -> None:
+    subprocess.run([*msb_cmd, "volume", "create", "--quiet", name], check=True)
 
     tmp_paths: list[str] = []
     try:
@@ -152,7 +160,7 @@ def seed_volume(name: str, token_bytes: bytes | None) -> None:
         tmp_paths.append(onboarding_tmp)
 
         run_cmd = [
-            *MSB_CMD,
+            *msb_cmd,
             "run",
             "--no-tty",
             "--mount-file",
@@ -193,14 +201,14 @@ def seed_volume(name: str, token_bytes: bytes | None) -> None:
         )
         subprocess.run(run_cmd, check=True)
     except BaseException:
-        remove_volume(name)
+        remove_volume(name, msb_cmd=msb_cmd)
         raise
     finally:
         for path in tmp_paths:
             Path(path).unlink(missing_ok=True)
 
 
-def build_run_command(args: list[str]) -> list[str]:
+def build_run_command(args: list[str], *, msb_cmd: Sequence[str] = MSB_CMD) -> list[str]:
     if "--" in args:
         sep = args.index("--")
         msb_args = args[:sep]
@@ -209,15 +217,15 @@ def build_run_command(args: list[str]) -> list[str]:
         msb_args = args
         cmd_args = []
 
-    return [*MSB_CMD, "run", *_sandbox_options(), *msb_args, IMAGE, *cmd_args]
+    return [*msb_cmd, "run", *_sandbox_options(), *msb_args, IMAGE, *cmd_args]
 
 
-def build_create_command(name: str, args: list[str]) -> list[str]:
+def build_create_command(name: str, args: list[str], *, msb_cmd: Sequence[str] = MSB_CMD) -> list[str]:
     """Build the command that boots the sandbox ``name`` in the background, idle.
 
     It has the same environment and mounts as ``build_run_command``, plus ``args``.
     """
-    return [*MSB_CMD, "create", "--quiet", "--name", name, *_sandbox_options(), *args, IMAGE]
+    return [*msb_cmd, "create", "--quiet", "--name", name, *_sandbox_options(), *args, IMAGE]
 
 
 def _sandbox_options() -> list[str]:
@@ -256,6 +264,37 @@ def default_setup(repo_dir: Path) -> list[str]:
             pass
         steps.append("uv sync --locked --group dev" if _has_dev_group(repo_dir) else "uv sync --locked")
     return steps
+
+
+def add_microsandbox_version_argument(parser: argparse.ArgumentParser, *, needs: str | None = "--isolate") -> None:
+    """Add --microsandbox-version, which ``microsandbox_command`` reads. ``needs``
+    is the option that runs the command in the microsandbox VM, if it has one."""
+    with_needs = f" with {needs}" if needs else ""
+    parser.add_argument(
+        "--microsandbox-version",
+        metavar="VERSION",
+        help=f"Run this version of microsandbox{with_needs}, such as 0.7.14 "
+        f"(default: ${MSB_VERSION_ENV_VAR}, else the latest)",
+    )
+
+
+def validate_microsandbox_version(version: str | None, *, isolate: bool = True, needs: str = "--isolate") -> None:
+    """Reject an empty --microsandbox-version ``version``, or one without
+    ``needs``, the option that runs the command in the microsandbox VM (which
+    ``isolate`` says was given), before any network or clone work."""
+    if version is not None and not isolate:
+        raise ValueError(f"--microsandbox-version needs {needs}, as only the microsandbox VM uses it.")
+    if version is not None and not version.strip():
+        raise ValueError("--microsandbox-version must not be empty.")
+
+
+def microsandbox_command(given: str | None) -> list[str]:
+    """The command that runs microsandbox: ``uvx microsandbox==<version>`` for
+    the version ``given`` (from --microsandbox-version), else the one that
+    MSB_VERSION_ENV_VAR gives, else the unpinned MSB_CMD. An empty or blank
+    environment variable counts as unset. uv checks the version's format."""
+    version = (given if given is not None else os.environ.get(MSB_VERSION_ENV_VAR, "")).strip()
+    return [*MSB_CMD[:-1], f"{MSB_CMD[-1]}=={version}"] if version else list(MSB_CMD)
 
 
 def add_memory_argument(parser: argparse.ArgumentParser) -> None:
@@ -343,8 +382,8 @@ def setup_steps(args: argparse.Namespace, repo_dir: Path = Path(), *, needs: str
     return default_setup(repo_dir)
 
 
-def ensure_volume(name: str = VOLUME_NAME) -> None:
-    if not volume_exists(name):
+def ensure_volume(name: str = VOLUME_NAME, *, msb_cmd: Sequence[str] = MSB_CMD) -> None:
+    if not volume_exists(name, msb_cmd=msb_cmd):
         token = load_host_token()
         if token is not None:
             print(
@@ -356,7 +395,7 @@ def ensure_volume(name: str = VOLUME_NAME) -> None:
                 f"No valid local token found; initializing {name!r} with settings.json and onboarding.json only.",
                 file=sys.stderr,
             )
-        seed_volume(name, token)
+        seed_volume(name, token, msb_cmd=msb_cmd)
 
 
 def project_command(command: Sequence[str], setup: Sequence[str]) -> list[str]:
@@ -373,18 +412,19 @@ def project_command(command: Sequence[str], setup: Sequence[str]) -> list[str]:
     return ["--mount-dir", mount, "--", "sh", "-c", "\n".join(lines), "_", *(command or ["agy"])]
 
 
-def main(args: list[str], *, setup: Sequence[str] | None = None) -> int:
-    """Run ``microsandbox run`` with ``args``. With ``setup``, as ``--project``
-    gives, run the command after ``--`` in the project with those setup commands."""
+def main(args: list[str], *, setup: Sequence[str] | None = None, msb_cmd: Sequence[str] = MSB_CMD) -> int:
+    """Run ``microsandbox run`` with ``args``, using ``msb_cmd`` to run microsandbox.
+    With ``setup``, as ``--project`` gives, run the command after ``--`` in the
+    project with those setup commands."""
     if setup is not None:
         end = args.index("--") if "--" in args else len(args)
         args = [*args[:end], *project_command(args[end + 1 :], setup)]
     try:
-        ensure_volume(VOLUME_NAME)
-        cmd = build_run_command(args)
+        ensure_volume(VOLUME_NAME, msb_cmd=msb_cmd)
+        cmd = build_run_command(args, msb_cmd=msb_cmd)
         os.execvp(cmd[0], cmd)
     except FileNotFoundError as error:
-        print(f"repoutils agy-sandbox: can't run {MSB_CMD[0]}: {error}", file=sys.stderr)
+        print(f"repoutils agy-sandbox: can't run {msb_cmd[0]}: {error}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         if error.stderr:
@@ -397,7 +437,10 @@ def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="repoutils agy-sandbox",
         allow_abbrev=False,
-        usage="%(prog)s [-h] [--project] [--setup COMMAND] [--no-setup] [MICROSANDBOX_ARGS ...] [-- CMD_ARGS ...]",
+        usage=(
+            "%(prog)s [-h] [--project] [--setup COMMAND] [--no-setup] [--microsandbox-version VERSION] "
+            "[MICROSANDBOX_ARGS ...] [-- CMD_ARGS ...]"
+        ),
         description=summary(__doc__),
         epilog=(
             "Arguments before -- that aren't this command's own options go to `microsandbox run`, "
@@ -413,6 +456,7 @@ def run(argv: list[str]) -> int:
         "command after -- (default: agy) there, with the project's environment on PATH",
     )
     add_setup_arguments(parser, needs="--project")
+    add_microsandbox_version_argument(parser, needs=None)
     end = argv.index("--") if "--" in argv else len(argv)
     if any(argument in ("-h", "--help") for argument in argv[:end]):
         parser.parse_args(["--help"])
@@ -420,9 +464,14 @@ def run(argv: list[str]) -> int:
     args, msb_args = parser.parse_known_args(argv[:end])
     try:
         setup = setup_steps(args, needs="--project")
+        validate_microsandbox_version(args.microsandbox_version)
         if not _names_memory(msb_args):
             msb_args = [memory_option(memory(None)), *msb_args]
     except (ValueError, config.ConfigError) as error:
         print(f"repoutils agy-sandbox: {error}", file=sys.stderr)
         return 1
-    return main([*msb_args, *argv[end:]], setup=setup if args.isolate else None)
+    return main(
+        [*msb_args, *argv[end:]],
+        setup=setup if args.isolate else None,
+        msb_cmd=microsandbox_command(args.microsandbox_version),
+    )

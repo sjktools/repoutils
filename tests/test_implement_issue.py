@@ -14,6 +14,7 @@ from repoutils.commands import implement_issue
 
 URL = "https://github.com/o/r/issues/7"
 OWNER = {"author_association": "OWNER"}
+MSB_0_7_14 = ["uvx", "microsandbox==0.7.14"]
 ISSUE = {"number": 7, "title": "Add a thing", "state": "open", "body": "Please.", **OWNER}
 
 
@@ -171,12 +172,13 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"new/file.py": "y = 1\n"}, calls))
     volumes: list[bool] = []
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda: volumes.append(True))
     monkeypatch.setattr(
         pull_request, "create", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not open"))
     )
 
-    assert implement_issue.main([URL, "--isolate", "--branch-prefix", "fix/", "--memory", "8G", "--dry-run"]) == 0
+    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"] == MSB_0_7_14))
+    argv = [URL, "--isolate", "--branch-prefix", "fix/", "--memory", "8G", "--microsandbox-version", "0.7.14"]
+    assert implement_issue.main([*argv, "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "+++ b/new/file.py" in out
     assert out.endswith("\nAdd a thing\n\nCloses #7.\n\n## Summary\n\nAdded a thing.\n")
@@ -187,6 +189,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert calls[0]["read_only"] is False
     assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
     assert calls[0]["memory"] == "8G"
+    assert calls[0]["msb_cmd"] == MSB_0_7_14
     assert not calls[0]["repo_dir"].parent.exists()
     assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
 
@@ -307,6 +310,8 @@ def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> No
         (["--on-host", "--max-lines", "0"], "--max-lines must be at least 1."),
         (["--on-host", "--setup", "uv sync"], "--setup and --no-setup need --isolate"),
         (["--on-host", "--memory", "8G"], "--memory needs --isolate"),
+        (["--on-host", "--microsandbox-version", "0.7.14"], "--microsandbox-version needs --isolate"),
+        (["--isolate", "--microsandbox-version", " "], "--microsandbox-version must not be empty."),
     ],
 )
 def test_main_rejects_options(args: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:

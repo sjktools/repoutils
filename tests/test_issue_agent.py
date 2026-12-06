@@ -581,3 +581,26 @@ def test_run_antigravity_isolate_removes_vm_when_setup_fails(tmp_path: Path, mon
 )
 def test_format_duration(seconds: float, expected: str) -> None:
     assert issue_agent.format_duration(seconds) == expected
+
+
+def test_run_antigravity_isolate_uses_msb_cmd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM), remove_returncode=1)
+    msb_cmd = ["uvx", "microsandbox==0.7.14"]
+    result = issue_agent.run_antigravity(
+        tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=["true"], msb_cmd=msb_cmd
+    )
+    assert result == "## Isolated Plan"
+    assert [cmd[:2] for cmd in [*msb.created, *msb.setups, msb.execs[0][0], *msb.removed]] == [msb_cmd] * 4
+    assert f"`uvx microsandbox==0.7.14 remove --force {msb.name}`" in capsys.readouterr().err
+
+
+def test_ensure_sandbox_volume_names_msb_cmd(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_missing(**kwargs: Any) -> None:
+        assert kwargs == {"msb_cmd": ["uvx", "microsandbox==0.7.14"]}
+        raise FileNotFoundError
+
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", raise_missing)
+    with pytest.raises(RuntimeError, match="Required executable not found: uvx"):
+        issue_agent.ensure_sandbox_volume(msb_cmd=["uvx", "microsandbox==0.7.14"])

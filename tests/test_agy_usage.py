@@ -53,7 +53,7 @@ def test_sandbox_normal_mode_propagates_exit_code(monkeypatch: pytest.MonkeyPatc
     ensured: list[bool] = []
     calls: list[list[str]] = []
 
-    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: ensured.append(True))
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **_: ensured.append(True))
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
@@ -73,7 +73,7 @@ def test_json_mode_pretty_prints(
     ensured: list[bool] = []
     calls: list[list[str]] = []
 
-    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: ensured.append(True))
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **_: ensured.append(True))
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
@@ -128,10 +128,32 @@ def test_handles_ensure_volume_error(
     stderr: str | None,
     expected_prefix: str,
 ) -> None:
-    def raise_error() -> None:
+    def raise_error(**_: Any) -> None:
         raise subprocess.CalledProcessError(2, ["uvx"], stderr=stderr)
 
     monkeypatch.setattr(agy_sandbox, "ensure_volume", raise_error)
 
     assert cli.main(["agy-usage", "--sandbox"]) == 2
     assert capsys.readouterr().err == f"{expected_prefix}repoutils agy-usage: command failed with exit code 2\n"
+
+
+def test_sandbox_microsandbox_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    msb_cmds: list[list[str]] = []
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **kw: msb_cmds.append(list(kw["msb_cmd"])))
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return _completed()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert cli.main(["agy-usage", "--sandbox", "--microsandbox-version", "0.7.14"]) == 0
+    assert msb_cmds == [["uvx", "microsandbox==0.7.14"]]
+    assert calls == [
+        agy_sandbox.build_run_command(["--", "agy", "-p", "/usage"], msb_cmd=["uvx", "microsandbox==0.7.14"])
+    ]
+
+
+def test_microsandbox_version_needs_sandbox(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["agy-usage", "--microsandbox-version", "0.7.14"]) == 1
+    assert "--microsandbox-version needs --sandbox" in capsys.readouterr().err

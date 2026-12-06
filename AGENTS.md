@@ -71,6 +71,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   It also gives the VM's memory, from `--memory` or `[tool.repoutils.agy] memory` (default 4G), as microsandbox's default of 512M lets the out-of-memory killer stop agy.
   By default, they install `rust-just` at the `justfile`'s minimum version (or latest).
   When `uv.lock` exists, they also install uv at `[tool.uv] required-version`'s minimum, as the image's uv may be older, and run `uv sync --locked`.
+  `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
+  That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
   agy works on a copy of the checkout's files without `.git`.
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.

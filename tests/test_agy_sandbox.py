@@ -174,7 +174,7 @@ def test_seed_volume_removes_volume_and_cleans_temp_files_on_error(monkeypatch: 
         return _completed()
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(agy_sandbox, "remove_volume", removed.append)
+    monkeypatch.setattr(agy_sandbox, "remove_volume", lambda name, **_: removed.append(name))
 
     with pytest.raises(subprocess.CalledProcessError):
         agy_sandbox.seed_volume("agy-auth", None)
@@ -231,7 +231,7 @@ def test_build_create_command() -> None:
 
 
 def test_main_existing_volume_execs(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name, **_: True)
 
     def fake_execvp(file: str, args: list[str]) -> None:
         raise _ExecCalled(file, args)
@@ -260,9 +260,9 @@ def test_main_seeds_missing_volume(
     expected_msg: str,
 ) -> None:
     seeded: list[tuple[str, bytes | None]] = []
-    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: False)
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name, **_: False)
     monkeypatch.setattr(agy_sandbox, "load_host_token", lambda: token)
-    monkeypatch.setattr(agy_sandbox, "seed_volume", lambda name, t: seeded.append((name, t)))
+    monkeypatch.setattr(agy_sandbox, "seed_volume", lambda name, t, **_: seeded.append((name, t)))
 
     def fake_execvp(file: str, args: list[str]) -> None:
         raise _ExecCalled(file, args)
@@ -277,7 +277,7 @@ def test_main_seeds_missing_volume(
 
 
 def test_main_handles_missing_uvx(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    def raise_not_found(name: str) -> bool:
+    def raise_not_found(name: str, **_: Any) -> bool:
         raise FileNotFoundError("No such file or directory: 'uvx'")
 
     monkeypatch.setattr(agy_sandbox, "volume_exists", raise_not_found)
@@ -286,7 +286,7 @@ def test_main_handles_missing_uvx(monkeypatch: pytest.MonkeyPatch, capsys: pytes
 
 
 def test_main_handles_called_process_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    def raise_error(name: str) -> bool:
+    def raise_error(name: str, **_: Any) -> bool:
         raise subprocess.CalledProcessError(2, ["uvx"], stderr="microsandbox failed\n")
 
     monkeypatch.setattr(agy_sandbox, "volume_exists", raise_error)
@@ -299,7 +299,7 @@ def test_main_handles_called_process_error(monkeypatch: pytest.MonkeyPatch, caps
 def test_main_handles_called_process_error_without_stderr(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def raise_error(name: str) -> bool:
+    def raise_error(name: str, **_: Any) -> bool:
         raise subprocess.CalledProcessError(3, ["uvx"])
 
     monkeypatch.setattr(agy_sandbox, "volume_exists", raise_error)
@@ -444,7 +444,7 @@ def test_project_command_script(
 def test_run_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just --version"]\n')
-    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name, **_: True)
 
     def fake_execvp(file: str, args: list[str]) -> None:
         raise _ExecCalled(file, args)
@@ -489,7 +489,7 @@ def test_run_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_run_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], memory: list[str]) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nmemory = "6G"\n')
-    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name, **_: True)
 
     def fake_execvp(file: str, args: list[str]) -> None:
         raise _ExecCalled(file, args)
@@ -549,3 +549,69 @@ def test_validate_memory_args() -> None:
 def test_run_rejects_setup_options(argv: list[str], message: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["agy-sandbox", *argv]) == 1
     assert message in capsys.readouterr().err
+
+
+def test_microsandbox_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert agy_sandbox.microsandbox_command(None) == ["uvx", "microsandbox"]
+    assert agy_sandbox.microsandbox_command(" 0.7.14 ") == ["uvx", "microsandbox==0.7.14"]
+    monkeypatch.setenv(agy_sandbox.MSB_VERSION_ENV_VAR, " 0.7.13 ")
+    assert agy_sandbox.microsandbox_command(None) == ["uvx", "microsandbox==0.7.13"]
+    # The option wins over the environment variable.
+    assert agy_sandbox.microsandbox_command("0.7.14") == ["uvx", "microsandbox==0.7.14"]
+    # A blank environment variable counts as unset.
+    monkeypatch.setenv(agy_sandbox.MSB_VERSION_ENV_VAR, " ")
+    assert agy_sandbox.microsandbox_command(None) == ["uvx", "microsandbox"]
+
+
+def test_validate_microsandbox_version() -> None:
+    agy_sandbox.validate_microsandbox_version(None, isolate=False)
+    agy_sandbox.validate_microsandbox_version("0.7.14")
+    with pytest.raises(ValueError, match="--microsandbox-version needs --sandbox"):
+        agy_sandbox.validate_microsandbox_version("0.7.14", isolate=False, needs="--sandbox")
+    with pytest.raises(ValueError, match="--microsandbox-version must not be empty"):
+        agy_sandbox.validate_microsandbox_version(" ")
+
+
+def test_run_microsandbox_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    listed: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        listed.append(cmd)
+        return _completed('[{"name": "agy-auth"}]')
+
+    def fake_execvp(file: str, args: list[str]) -> None:
+        raise _ExecCalled(file, args)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(os, "execvp", fake_execvp)
+    with pytest.raises(_ExecCalled) as exc_info:
+        cli.main(["agy-sandbox", "--microsandbox-version", "0.7.14", "--no-tty"])
+    assert listed == [["uvx", "microsandbox==0.7.14", "volume", "list", "--format=json"]]
+    assert exc_info.value.cmd[:3] == ["uvx", "microsandbox==0.7.14", "run"]
+    # The option doesn't go on to `microsandbox run`.
+    assert exc_info.value.cmd[9:] == ["--memory=4G", "--no-tty", agy_sandbox.IMAGE]
+
+    monkeypatch.setenv(agy_sandbox.MSB_VERSION_ENV_VAR, "0.7.13")
+    with pytest.raises(_ExecCalled) as exc_info:
+        cli.main(["agy-sandbox"])
+    assert exc_info.value.cmd[:3] == ["uvx", "microsandbox==0.7.13", "run"]
+
+
+def test_run_rejects_an_empty_microsandbox_version(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["agy-sandbox", "--microsandbox-version="]) == 1
+    assert "--microsandbox-version must not be empty" in capsys.readouterr().err
+
+
+def test_seed_volume_failure_names_the_microsandbox_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[2] == "run":
+            raise subprocess.CalledProcessError(1, cmd)
+        return _completed(returncode=1 if cmd[2:4] == ["volume", "remove"] else 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        agy_sandbox.seed_volume("agy-auth", None, msb_cmd=["uvx", "microsandbox==0.7.14"])
+    assert "`uvx microsandbox==0.7.14 volume remove agy-auth`" in capsys.readouterr().err

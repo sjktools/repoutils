@@ -245,7 +245,8 @@ def bump(
     workflows = check_pins.workflow_files(directory)
     md_paths = sorted({directory / item.file for item in md_using})
     justfile_path = downstream_justfile.find_justfile(directory) if downstream_justfile.applies(package) else None
-    justfiles = [justfile_path] if justfile_path is not None else []
+    # sync leaves a symlinked justfile alone, so never write through the link.
+    justfiles = [justfile_path] if justfile_path is not None and not justfile_path.is_symlink() else []
     texts = {pyproject: pyproject.read_bytes()}
     for path in [lockfile, actions_lock, *workflows, *md_paths, *justfiles]:
         if path.is_file():

@@ -194,6 +194,8 @@ Once it merges, the `release` job in `ci.yml` runs `repoutils release-tag` throu
 `publish-pypi.yml` builds once, publishes to TestPyPI and checks the release installs from there.
 Only then, once a maintainer approves the `pypi` environment deployment, does it publish the same files to PyPI, and check they install from PyPI.
 It publishes with PEP 740 attestations, through trusted publishing (no API token).
+The description on PyPI is `README.md`, but PyPI can't resolve a relative link, so the hatch-fancy-pypi-readme metadata hook points each relative link and image at the release's tag on GitHub.
+`tests/test_readme_metadata.py` checks that the description has no relative links left, so a new kind of link in `README.md` needs a replacement in `pyproject.toml`.
 
 `GH_ACTIONS_TOKEN` and `RELEASE_DEPLOY_KEY` live in the `release` environment, which only `main` can deploy to, so a workflow run from any other branch can't read them.
 Two tag rulesets protect `v*` tags: nobody can move or delete one, and only a deploy key can create one.

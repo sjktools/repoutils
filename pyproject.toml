@@ -2,9 +2,11 @@
 name = "repoutils"
 version = "0.5.6"
 description = "Repository tooling for Python projects that use uv, just and GitHub Actions"
-readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+# The long description comes from README.md through the fancy-pypi-readme hook
+# (see `[tool.hatch.metadata.hooks.fancy-pypi-readme]`).
+dynamic = ["readme"]
 # Deliberately none: projects run repoutils in CI jobs that hold write-capable
 # tokens or check out untrusted Dependabot branches, installing repoutils alone
 # (`uv run --only-group repoutils`), so it must stay standard library only.
@@ -28,8 +30,30 @@ repoutils = "repoutils.cli:main"
 repoutils-build-info = "repoutils.build_info_hook"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme>=25.1.0"]
 build-backend = "hatchling.build"
+
+# PyPI shows README.md with no repository to resolve its relative links
+# against, so the long description points them at the release's tag on GitHub.
+# An image goes to raw.githubusercontent.com, as a blob URL serves a page. A
+# leading / (the repository's root on GitHub) is dropped, and in-page links
+# (#...) are left alone, as PyPI resolves them. The hook puts in the version
+# for $HFPR_VERSION after the replacements, so a dev version's links name a tag
+# that doesn't exist, which only TestPyPI shows.
+# tests/test_readme_metadata.py checks them.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(!\[[^\]]*\]\()(?![a-zA-Z][a-zA-Z0-9+.-]*:|#|//)/?'
+replacement = '\1https://raw.githubusercontent.com/sjktools/repoutils/v$HFPR_VERSION/'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(\]\()(?![a-zA-Z][a-zA-Z0-9+.-]*:|#|//)/?'
+replacement = '\1https://github.com/sjktools/repoutils/blob/v$HFPR_VERSION/'
 
 # Records the commit each build comes from, for `repoutils version`. It's run
 # by path, as building repoutils can't need repoutils.
@@ -41,6 +65,7 @@ file = "src/repoutils/build_info.json"
 dev = [
     "coverage>=7.17.4",
     "diff-cover>=11.0.4",
+    "hatch-fancy-pypi-readme>=25.1.0",
     "hatchling>=1.33.0",
     "jactionlint>=2.6.0",
     "mypy>=2.4.1",
@@ -442,6 +467,7 @@ also_copy = [
     ".github/",
     "AGENTS.md",
     "README.md",
+    "docs/",
     "justfile",
 ]
 # mutmut collects stats in-process and forks its own workers, so disable pytest-xdist.

@@ -167,7 +167,7 @@ def _run(args: argparse.Namespace) -> int:
     tmp_dir = tempfile.TemporaryDirectory(prefix="issue-implement-", delete=False)
     checkout_dir = Path(tmp_dir.name) / "repo"
     work = Path(tmp_dir.name) / "work"
-    has_work = keep = False
+    has_work = False
     try:
         print(f"Cloning {repo} into {checkout_dir}...", file=sys.stderr)
         issue_agent.run_cmd(
@@ -221,24 +221,25 @@ def _run(args: argparse.Namespace) -> int:
             sys.stdout.buffer.write(agent_changes.diff(git_dir, work))
             sys.stdout.buffer.flush()
             print(f"\n{title}\n\n{body}", end="")
-            return 0
-        message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
-        print(f"Pushing {branch} to {repo}...", file=sys.stderr)
-        agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
+        else:
+            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
+            print(f"Pushing {branch} to {repo}...", file=sys.stderr)
+            agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
     except BaseException:
         if has_work:
-            keep = True
             print(
                 f"Kept the copy agy worked on in {work}, and the clone it came from in {checkout_dir}. "
                 f"`{shlex.join(['git', f'--git-dir={checkout_dir / ".git"}', f'--work-tree={work}', 'status'])}` "
                 f"shows the changes. Delete {tmp_dir.name} when you're done with it.",
                 file=sys.stderr,
             )
-        raise
-    finally:
-        if not keep:
+        else:
             tmp_dir.cleanup()
+        raise
+    tmp_dir.cleanup()
 
+    if args.dry_run:
+        return 0
     url = pull_request.create(repo, token, branch=branch, base=base, title=title, body=body, draft=not args.ready)
     print(f"Opened {url} for {repo}#{number}.")
     return 0

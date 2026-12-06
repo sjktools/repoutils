@@ -575,7 +575,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
     plan_call, impl_call = calls
     assert plan_call["name_prefix"] == "plan-issue"
     assert plan_call["read_only"] is True
-    assert plan_call["dangerously_skip_permissions"] is False
+    assert plan_call["dangerously_skip_permissions"] is True
     assert plan_call["model"] == "m1"
     assert plan_call["effort"] == "high"
     assert plan_call["memory"] == "8G"
@@ -658,6 +658,8 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
 
     assert implement_issue.main([URL, "--on-host", "--plan"]) == 0
     assert len(calls) == 2
+    # --on-host passes it to neither run unless given.
+    assert [call["dangerously_skip_permissions"] for call in calls] == [False, False]
     assert "Stale Legacy Plan" not in calls[0]["prompt"]
     assert "Fresh Plan" in calls[1]["prompt"]
     assert "Stale Legacy Plan" not in calls[1]["prompt"]

@@ -152,6 +152,7 @@ def generate_plan(
     args: argparse.Namespace,
     agy_cmd: list[str],
     msb_cmd: Sequence[str],
+    dangerously_skip_permissions: bool,
 ) -> tuple[str, str]:
     """Clone ``repo`` into a temporary directory, run Antigravity to generate a
     plan, and return ``(plan_md, head_commit)``."""
@@ -178,7 +179,7 @@ def generate_plan(
             effort=args.effort,
             agy_cmd=agy_cmd,
             sandbox=args.sandbox,
-            dangerously_skip_permissions=args.dangerously_skip_permissions,
+            dangerously_skip_permissions=dangerously_skip_permissions,
             isolate=args.isolate,
             name_prefix="plan-issue",
             read_only=True,
@@ -228,7 +229,15 @@ def ensure_plan(
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
     resolved_author = None if args.dry_run else github.comment_author(None, token)
     plan_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
-    plan_md, plan_commit = generate_plan(repo, plan_context, args=args, agy_cmd=agy_cmd, msb_cmd=msb_cmd)
+    plan_md, plan_commit = generate_plan(
+        repo,
+        plan_context,
+        args=args,
+        agy_cmd=agy_cmd,
+        msb_cmd=msb_cmd,
+        # As for implementation, --isolate always passes it, which the read-only microVM makes safe.
+        dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
+    )
     plan_body = format_plan_comment(marker, plan_commit, plan_md)
     if args.dry_run:
         print(f"Dry run: passing unposted plan for {repo}#{number} directly to implementation.", file=sys.stderr)
@@ -329,7 +338,14 @@ def _run(args: argparse.Namespace) -> int:
     if args.isolate:
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
-    plan_md, commit = generate_plan(repo, issue_context, args=args, agy_cmd=agy_cmd, msb_cmd=msb_cmd)
+    plan_md, commit = generate_plan(
+        repo,
+        issue_context,
+        args=args,
+        agy_cmd=agy_cmd,
+        msb_cmd=msb_cmd,
+        dangerously_skip_permissions=args.dangerously_skip_permissions,
+    )
 
     if args.dry_run:
         print(plan_md)

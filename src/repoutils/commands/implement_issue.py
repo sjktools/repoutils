@@ -241,6 +241,8 @@ def _run(args: argparse.Namespace) -> int:
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if (args.replan or args.reuse_plan) and not args.plan:
         raise ValueError("--replan and --reuse-plan require --plan.")
+    if args.author is not None and not args.plan:
+        raise ValueError("--author requires --plan.")
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
@@ -392,6 +394,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--plan",
         action="store_true",
         help="Plan the issue first (as plan-issue does) unless a current plan comment already exists",
+    )
+    parser.add_argument(
+        "--author",
+        help="With --plan, the login the token comments as, e.g. github-actions[bot], to find its earlier plan "
+        "to replace (default: looked up, which only works for a user token)",
     )
     plan_mode = parser.add_mutually_exclusive_group()
     plan_mode.add_argument(

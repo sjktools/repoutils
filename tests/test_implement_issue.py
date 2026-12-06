@@ -320,6 +320,7 @@ def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> No
         (["--isolate", "--microsandbox-version", " "], "--microsandbox-version must not be empty."),
         (["--on-host", "--replan"], "--replan and --reuse-plan require --plan."),
         (["--on-host", "--reuse-plan"], "--replan and --reuse-plan require --plan."),
+        (["--on-host", "--author", "bot"], "--author requires --plan."),
     ],
 )
 def test_main_rejects_options(args: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -681,9 +682,10 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
     stored_comments = [bobs_plan]
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    # The real comment_author, which returns --author without a request.
 
     def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        assert kw["author"] == "alice"
         # Replacing edits only alice's own plan, so bob's stays on the issue.
         stored_comments.append(
             {"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}
@@ -704,7 +706,7 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
     monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
     monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/11")
 
-    assert implement_issue.main([URL, "--on-host", "--plan"]) == 0
+    assert implement_issue.main([URL, "--on-host", "--plan", "--author", "alice"]) == 0
     assert len(calls) == 2
     assert "Alice's New Plan" in calls[1]["prompt"]
     assert "Bob's Old Plan" not in calls[1]["prompt"]

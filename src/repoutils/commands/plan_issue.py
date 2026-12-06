@@ -236,7 +236,7 @@ def ensure_plan(
         return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker))
 
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
-    resolved_author = None if args.dry_run else github.comment_author(None, token)
+    resolved_author = None if args.dry_run else github.comment_author(args.author, token)
     plan_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
     plan_md, plan_commit = generate_plan(
         repo,

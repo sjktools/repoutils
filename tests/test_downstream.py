@@ -1722,16 +1722,19 @@ def test_bump_pr_when_only_markdown_action_references_are_stale(
     assert "- `README.md`: `u/up/.github/actions/a@v0.3.0` to `@v0.4.0`" in body
 
 
-def test_bump_pr_updates_a_markdown_file_whose_name_isnt_ascii(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Git quotes such a name unless asked for NUL-separated output.
+@pytest.mark.parametrize("name", ["café.md", " leading space.md"])
+def test_bump_pr_updates_a_markdown_file_with_an_unusual_name(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Git quotes a name that isn't ASCII unless asked for NUL-separated output,
+    # and stripping the output would change a name that starts with a space.
     down = upstream / "down"
-    with_actions(down)
-    (down / "café.md").write_text("Use `u/up/.github/actions/a@v0.3.0`.\n", encoding="utf-8")
-    git(down, "add", "café.md")
+    (down / name).write_text("Use `u/up/.github/actions/a@v0.3.0`.\n", encoding="utf-8")
+    git(down, "add", name)
     git(down, "commit", "--quiet", "--message", "docs")
     Fakes(monkeypatch)
     assert downstream.run(PR_ARGS) == 0
-    assert git(down, "show", f"{BRANCH}:café.md") == "Use `u/up/.github/actions/a@v0.4.0`."
+    assert git(down, "show", f"{BRANCH}:{name}") == "Use `u/up/.github/actions/a@v0.4.0`."
 
 
 def test_bump_refuses_to_lower_markdown_action_reference(

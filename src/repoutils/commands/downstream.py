@@ -285,8 +285,11 @@ def bump(
         )
         if pr:
             # prepare() saw a clean tree, so anything else changed came from this run.
-            # NUL-separated, as Git would otherwise quote a name that isn't ASCII.
-            listed = pull_request.git(directory, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+            # NUL-separated and unstripped, as Git would otherwise quote a name that
+            # isn't ASCII, and stripping would change one that starts with a space.
+            listed = pull_request.git_output(
+                directory, "ls-files", "-z", "--modified", "--others", "--exclude-standard"
+            )
             changed = sorted({name for name in listed.split("\0") if name})
             if changed != sorted(names):
                 raise RuntimeError(

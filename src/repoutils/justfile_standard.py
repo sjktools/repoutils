@@ -35,10 +35,17 @@ class Recipe:
     parameters: str = ""
     # How the header writes a dependency that it passes arguments, such as `(diff-cover base)`.
     calls: tuple[tuple[str, str], ...] = ()
+    # Known unmodified bodies of older versions of this recipe, which `downstream bump` may replace.
+    previous_bodies: tuple[tuple[str, ...], ...] = ()
 
 
-def _recipe(name: str, text: str, feature: str | None = None) -> Recipe:
-    return Recipe(name, text.removeprefix("\n"), feature)
+def _recipe(
+    name: str,
+    text: str,
+    feature: str | None = None,
+    previous_bodies: tuple[tuple[str, ...], ...] = (),
+) -> Recipe:
+    return Recipe(name, text.removeprefix("\n"), feature, previous_bodies=previous_bodies)
 
 
 def _aggregate(
@@ -421,6 +428,7 @@ actions-lock-check:
 actions-lock:
     uv run repoutils actions-lock
 """,
+        previous_bodies=(("gh actions-lock",),),
     ),
     _aggregate(
         "fix",

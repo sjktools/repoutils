@@ -11,7 +11,7 @@ description: >-
 # hold no token that can write, and this action takes none. It runs in the
 # upstream's checkout, which gives the package's name, and checks out the
 # downstream inside it. It runs repoutils from this action's own commit, with
-# the runner's python3, installing only uv and gh-actions-lock.
+# the runner's python3, installing only uv, just and gh-actions-lock.
 inputs:
   repository:
     description: The downstream, as owner/name.
@@ -65,6 +65,12 @@ runs:
       with:
         version: "0.13.7"
         enable-cache: false
+
+    # Keep just-version in step with the justfile's minimum-version.
+    - name: Install just
+      uses: extractions/setup-just@v4.0.0
+      with:
+        just-version: "1.58.0"
 
     # Run by path, as `uses: ./` would name the caller's repository.
     - name: Install gh-actions-lock

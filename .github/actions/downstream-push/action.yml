@@ -7,7 +7,7 @@ description: >-
 # The push job of a Bump downstream workflow (see the README), once for each
 # downstream, in an environment that only main can deploy to, which holds the
 # token. It runs only repoutils, from this action's own commit, with the
-# runner's python3, installing only gh-actions-lock, which verifies
+# runner's python3, installing only just and gh-actions-lock, which verifies
 # actions.lock, and runs no code from the downstream.
 # It runs in the upstream's checkout, which gives the package's name, and
 # checks out the downstream inside it.
@@ -96,6 +96,12 @@ runs:
           echo "::error::The downstream has moved on from $commit, so run the workflow again."
           exit 1
         fi
+
+    # Keep just-version in step with the justfile's minimum-version.
+    - name: Install just
+      uses: extractions/setup-just@v4.0.0
+      with:
+        just-version: "1.58.0"
 
     # Run by path, as `uses: ./` would name the caller's repository.
     - name: Install gh-actions-lock

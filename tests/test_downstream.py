@@ -12,7 +12,8 @@ from typing import Any, NoReturn
 import pytest
 
 from repoutils import downstream_actions, downstream_pins, github, pull_request, pypi_provenance
-from repoutils.commands import downstream
+from repoutils.commands import check_justfile, downstream
+from repoutils.justfile_standard import SETUP
 
 API = f"{github.API_URL}/repos/d/down"
 BRANCH = "downstream/pkg-0.4.0"
@@ -1783,3 +1784,136 @@ def test_bump_rolls_back_markdown_files_on_failure(
     assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
     assert "lock failed" in capsys.readouterr().err
     assert (down / "README.md").read_text(encoding="utf-8") == readme
+
+
+def _repoutils_downstream(upstream: Path, justfile_text: str) -> Path:
+    """Configure upstream and downstream for bumping repoutils, committing justfile_text."""
+    (upstream / "pyproject.toml").write_text(UPSTREAM.replace('"pkg"', '"repoutils"'), encoding="utf-8")
+    down = upstream / "down"
+    (down / "pyproject.toml").write_text(DOWNSTREAM.replace("pkg", "repoutils"), encoding="utf-8")
+    (down / "uv.lock").write_text(lock_text("0.3.0").replace('"pkg"', '"repoutils"'), encoding="utf-8")
+    (down / "justfile").write_text(justfile_text, encoding="utf-8")
+    (down / ".git-blame-ignore-revs").write_text("", encoding="utf-8")
+    git(down, "add", "--all")
+    git(down, "commit", "--quiet", "--message", "repoutils downstream")
+    return down
+
+
+def _outdated_justfile() -> str:
+    render = check_justfile.Settings(omit=frozenset({"pins-fix"}))
+    parts = ['repoutils := "uv run repoutils"\n', SETUP]
+    for recipe in render.standard():
+        if recipe.name == "actions-lock":
+            parts.append("# Lock actions\nactions-lock:\n    gh actions-lock\n")
+        else:
+            parts.append(render.text(recipe))
+    return "\n".join(part.rstrip("\n") for part in parts) + "\n"
+
+
+def test_bump_pr_updates_justfile_for_repoutils(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = _repoutils_downstream(upstream, _outdated_justfile())
+    fakes = Fakes(monkeypatch)
+    assert downstream.run(PR_ARGS) == 0
+    assert "justfile" in capsys.readouterr().out
+    committed = git(down, "show", "downstream/repoutils-0.4.0:justfile")
+    assert "pins-fix:" in committed
+    assert "uv run repoutils actions-lock" in committed
+    body = str(fakes.created[0]["body"])
+    assert "- `justfile`: add `pins-fix` recipe" in body
+    assert "- `justfile`: add `pins-fix` to `fix`" in body
+    assert "- `justfile`: update `actions-lock` recipe" in body
+    assert "AGENTS.md" in body
+    assert "couldn't be fixed automatically" not in body
+
+
+def test_bump_pr_dev_updates_justfile_for_repoutils(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    down = _repoutils_downstream(upstream, _outdated_justfile())
+    fakes = Fakes(monkeypatch)
+    assert (
+        downstream.run(
+            ["bump", "--version", DEV, "--commit", COMMIT, "--directory", "down", "--pr", "--repo", "d/down"]
+        )
+        == 0
+    )
+    committed = git(down, "show", f"downstream-test/repoutils-{DEV}:justfile")
+    assert "pins-fix:" in committed
+    body = str(fakes.created[0]["body"])
+    assert "- `justfile`: add `pins-fix` recipe" in body
+
+
+def test_bump_pr_reports_unfixable_justfile_problems_in_body(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = _outdated_justfile().replace(
+        "actions-lock:\n    gh actions-lock\n",
+        "actions-lock:\n    gh actions-lock --custom\n",
+    )
+    down = _repoutils_downstream(upstream, original)
+    fakes = Fakes(monkeypatch)
+    assert downstream.run(PR_ARGS) == 0
+    assert "Left in the justfile: `actions-lock` doesn't run `repoutils actions-lock`." in capsys.readouterr().err
+    committed = git(down, "show", "downstream/repoutils-0.4.0:justfile")
+    assert "gh actions-lock --custom" in committed
+    body = str(fakes.created[0]["body"])
+    assert "couldn't be fixed automatically" in body
+    assert "`actions-lock` doesn't run `repoutils actions-lock`." in body
+
+
+def test_bump_rolls_back_justfile_on_failure(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = _outdated_justfile()
+    down = _repoutils_downstream(upstream, original)
+    Fakes(monkeypatch)
+
+    def failing_lock(*_args: object, **_kwargs: object) -> NoReturn:
+        raise RuntimeError("lock failed")
+
+    monkeypatch.setattr(downstream_pins, "lock", failing_lock)
+    assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
+    assert "lock failed" in capsys.readouterr().err
+    assert (down / "justfile").read_text(encoding="utf-8") == original
+
+
+def test_bump_never_writes_through_a_symlinked_justfile(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = _repoutils_downstream(upstream, _outdated_justfile())
+    outside = tmp_path / "outside.just"
+    outside.write_text(_outdated_justfile(), encoding="utf-8")
+    (down / "justfile").unlink()
+    (down / "justfile").symlink_to(outside)
+    Fakes(monkeypatch)
+    written: list[Path] = []
+    real_write_bytes = Path.write_bytes
+
+    def write_bytes(path: Path, data: bytes) -> int:
+        written.append(path)
+        return real_write_bytes(path, data)
+
+    def failing_lock(*_args: object, **_kwargs: object) -> NoReturn:
+        raise RuntimeError("lock failed")
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    monkeypatch.setattr(downstream_pins, "lock", failing_lock)
+    assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
+    assert "lock failed" in capsys.readouterr().err
+    assert outside.resolve() not in {path.resolve() for path in written}
+
+
+def test_bump_does_not_touch_justfile_for_non_repoutils_package(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = _outdated_justfile()
+    down = upstream / "down"
+    (down / "justfile").write_text(original, encoding="utf-8")
+    (down / ".git-blame-ignore-revs").write_text("", encoding="utf-8")
+    git(down, "add", "--all")
+    git(down, "commit", "--quiet", "--message", "justfile")
+    fakes = Fakes(monkeypatch)
+    assert downstream.run(PR_ARGS) == 0
+    assert (down / "justfile").read_text(encoding="utf-8") == original
+    body = str(fakes.created[0]["body"])
+    assert "justfile" not in body

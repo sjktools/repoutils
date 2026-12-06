@@ -18,6 +18,7 @@ request closes or mentions, unless given ``--force``. If a step fails once
 ``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
 
 import argparse
+import itertools
 import os
 import posixpath
 import re
@@ -36,14 +37,16 @@ from repoutils.docstrings import summary
 PROG = "repoutils implement-issue"
 
 # The file:// URLs that rewrite_file_links rewrites: a link's, an autolink's and a bare one's.
-# Code spans, link reference definitions and images come first, so the URLs in them are left as they are.
+# Code spans (which may wrap over a paragraph's lines), link reference definitions and images come first,
+# so the URLs in them are left as they are.
 _FILE_LINK_RE = re.compile(
-    rf"{markdown.INLINE_CODE_RE.pattern}"
-    r"|^ {0,3}\[[^\]]+\]:.*"
+    rf"{markdown.WRAPPED_CODE_RE.pattern}"
+    r"|^ {0,3}\[[^\]]+\]:[^\n]*"
     r"|!\[[^\]]*\]\([^)]*\)"
     r"|\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://(?:[^()\s]|\([^()\s]*\))+)\)"
     r"|<(?P<autolink>(?i:file)://[^>\s]+)>"
-    r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)"
+    r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)",
+    re.DOTALL | re.MULTILINE,
 )
 # Punctuation that ends a sentence after a bare URL, rather than ending the URL.
 _TRAILING_PUNCTUATION = ".,:;!?'\"*_~"
@@ -191,10 +194,13 @@ def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
     as repository-relative inline code, outside code fences and code spans."""
     if not work_dirs:
         return text
-    return "".join(
-        line if in_fence else _FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), line)
-        for line, in_fence in markdown.fenced(text.splitlines(keepends=True))
-    )
+    out: list[str] = []
+    # A paragraph at a time, as a code span can't run past one.
+    lines = markdown.fenced(text.splitlines(keepends=True))
+    for kept, group in itertools.groupby(lines, key=lambda item: item[1] or not item[0].strip()):
+        chunk = "".join(line for line, _ in group)
+        out.append(chunk if kept else _FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), chunk))
+    return "".join(out)
 
 
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:

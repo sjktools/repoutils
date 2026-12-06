@@ -435,6 +435,12 @@ def test_build_prompt_includes_context() -> None:
             "Bare `a.py#L2`, (`b.py`) and file:///etc/hosts.",
         ),
         (
+            "Wrapped `[a.py](file:///home/agent/repo/a.py)\n[b.py](file:///home/agent/repo/b.py)` and\n"
+            "[c.py](file:///home/agent/repo/c.py) `x\n\ny` [d.py](file:///home/agent/repo/d.py)\n",
+            "Wrapped `[a.py](file:///home/agent/repo/a.py)\n[b.py](file:///home/agent/repo/b.py)` and\n"
+            "`c.py` `x\n\ny` `d.py`\n",
+        ),
+        (
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
         ),

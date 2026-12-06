@@ -23,7 +23,8 @@ JUSTFILE_NAMES = ("justfile", "Justfile", ".justfile", ".Justfile")
 PACKAGE = "repoutils"
 
 _RECIPE_INDEX = {recipe.name: index for index, recipe in enumerate(RECIPES)}
-_DIRECTIVE_RE = re.compile(r"^(?:set|alias|export|unexport|eager)\b|^(?:import|mod)\??(?:\s|$)")
+# A keyword followed by `-` starts a recipe name, such as `set-up`, not a directive.
+_DIRECTIVE_RE = re.compile(r"^(?:set|alias|export|unexport|eager)(?![\w-])|^(?:import|mod)\??(?:\s|$)")
 _HEADER_NAME_RE = re.compile(r"^(@?)([A-Za-z_][A-Za-z0-9_-]*)(?=\s|:|$)")
 
 

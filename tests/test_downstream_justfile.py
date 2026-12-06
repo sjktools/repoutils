@@ -400,3 +400,102 @@ def test_sync_appends_at_eof_when_root_has_no_standard_recipes(tmp_path: Path) -
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
     assert updated.startswith("import 'base.just'\n\n# Update outdated action version references")
     _assert_just_fmt_clean(tmp_path / "justfile")
+
+
+def test_parse_blocks_reads_recipes_named_after_directive_keywords() -> None:
+    lines = ["set-up:", '    echo """', "", "# Run the tests", "test:", "    pytest"]
+    blocks = downstream_justfile._parse_blocks(lines)
+    assert [block.name for block in blocks] == ["set-up", "test"]
+    assert blocks[1].comment_start == 3
+
+
+def test_parse_blocks_skips_strings_comments_and_continuations() -> None:
+    lines = [
+        r'a := "x\"y" + """it\"""s"""',
+        "b := '''",
+        "fake:",
+        "'''",
+        "c := 'one' + \\",
+        "    'two'",
+        "d := `echo ':'`  # e: f",
+        'g := "unterminated',
+        "",
+        "[private]",
+        "# Doc",
+        "@quiet param='a:b': dep",
+        "    echo",
+    ]
+    blocks = downstream_justfile._parse_blocks(lines)
+    assert [block.name for block in blocks] == ["quiet"]
+    block = blocks[0]
+    assert (block.quiet, block.has_attributes, block.params, block.deps) == (True, True, "param='a:b'", " dep")
+    assert block.comment_start == 9
+
+
+def test_header_colon_ignores_comments_and_quoted_colons() -> None:
+    assert downstream_justfile._header_colon("# a: b") is None
+    assert downstream_justfile._header_colon("a # b: c") is None
+    assert downstream_justfile._header_colon("a x=':' (y):") == 11
+    assert downstream_justfile._header_colon("a") is None
+
+
+def test_split_deps_needs_spaces_around_subsequent_marker() -> None:
+    tokens, subsequent, comment = downstream_justfile._split_deps(' a&&b "c d" (e "f)") && g # h')
+    assert (tokens, subsequent, comment) == (["a&&b", '"c d"', '(e "f)")'], "&& g", "# h")
+
+
+def test_can_replace_only_an_unmodified_plain_recipe() -> None:
+    recipe = next(recipe for recipe in RECIPES if recipe.name == "actions-lock")
+    cases = {
+        "actions-lock:\n    gh actions-lock": True,
+        "@actions-lock:\n    gh actions-lock": False,
+        "[private]\nactions-lock:\n    gh actions-lock": False,
+        "actions-lock *args:\n    gh actions-lock": False,
+        "actions-lock: fmt\n    gh actions-lock": False,
+        "actions-lock:\n    #!/bin/sh\n    gh actions-lock": False,
+        "actions-lock:\n    gh actions-lock --verify": False,
+    }
+    for text, expected in cases.items():
+        lines = text.split("\n")
+        (block,) = downstream_justfile._parse_blocks(lines)
+        assert downstream_justfile._can_replace(block, lines, recipe) is expected, text
+    lint = next(recipe for recipe in RECIPES if recipe.name == "lint")
+    lines = ["lint:", "    gh actions-lock"]
+    assert not downstream_justfile._can_replace(downstream_justfile._parse_blocks(lines)[0], lines, lint)
+
+
+def test_insert_recipe_before_following_recipe_and_into_empty_file() -> None:
+    recipe = RECIPES[0]
+    lines = ["x := '1'", "lock-check:", "    uv lock --check"]
+    blocks = downstream_justfile._parse_blocks(lines)
+    inserted = downstream_justfile._insert_recipe(lines, blocks, recipe, "default:\n    @just --list\n")
+    assert inserted == ["x := '1'", "", "default:", "    @just --list", "", "lock-check:", "    uv lock --check"]
+    spaced = ["x := '1'", "", "lock-check:", "    uv lock --check"]
+    blocks = downstream_justfile._parse_blocks(spaced)
+    assert downstream_justfile._insert_recipe(spaced, blocks, recipe, "default:\n    @just --list\n") == inserted
+    assert downstream_justfile._insert_recipe(["", ""], [], recipe, "default:\n    @just --list\n") == [
+        "default:",
+        "    @just --list",
+    ]
+
+
+def test_sync_adds_a_final_line_break(tmp_path: Path) -> None:
+    _make_project(tmp_path, _standard_justfile(drop={"pins-fix"}).rstrip("\n"))
+    result = downstream_justfile.sync(tmp_path, "repoutils")
+    assert result.remaining == ()
+    updated = (tmp_path / "justfile").read_text(encoding="utf-8")
+    assert updated.endswith("\n") and not updated.endswith("\n\n")
+    _assert_just_fmt_clean(tmp_path / "justfile")
+
+
+def test_sync_reports_a_justfile_that_is_not_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _make_project(tmp_path, _standard_justfile(drop={"pins-fix"}))
+    real_read_bytes = Path.read_bytes
+
+    def read_bytes(path: Path) -> bytes:
+        return b"\xff" if path.name == "justfile" else real_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = downstream_justfile.sync(tmp_path, "repoutils")
+    assert result.path is None
+    assert result.remaining[0].startswith("Couldn't decode `justfile` as UTF-8")

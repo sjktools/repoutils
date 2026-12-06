@@ -245,8 +245,9 @@ def bump(
     workflows = check_pins.workflow_files(directory)
     md_paths = sorted({directory / item.file for item in md_using})
     justfile_path = downstream_justfile.find_justfile(directory) if downstream_justfile.applies(package) else None
+    justfiles = [justfile_path] if justfile_path is not None else []
     texts = {pyproject: pyproject.read_bytes()}
-    for path in [lockfile, actions_lock, *workflows, *md_paths, *([justfile_path] if justfile_path else [])]:
+    for path in [lockfile, actions_lock, *workflows, *md_paths, *justfiles]:
         if path.is_file():
             texts[path] = path.read_bytes()
     try:
@@ -257,10 +258,7 @@ def bump(
         moved_files = downstream_actions.move(directory, ref or "", using)
         moved_md = markdown_actions.replace(directory, [(item, ref or "") for item in md_using])
         justfile_result = downstream_justfile.sync(directory, package, just=just)
-        ours = {
-            path: path.read_bytes()
-            for path in [pyproject, *workflows, *md_paths, *([justfile_path] if justfile_path else [])]
-        }
+        ours = {path: path.read_bytes() for path in [pyproject, *workflows, *md_paths, *justfiles]}
         relocked_actions = False
         if using:
             # Before uv lock, so it runs before any of the downstream's code.

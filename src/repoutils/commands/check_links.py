@@ -13,9 +13,10 @@ heading's anchor is the one GitHub makes: the heading's text in lower case,
 with punctuation removed and spaces made hyphens, and ``-1``, ``-2`` and so on
 added to a repeated one. An HTML ``id`` or ``name`` attribute is an anchor too.
 
-The check reads inline links and images, and link reference definitions, outside
-code fences and code spans. It skips a target with a scheme (such as ``https:``
-or ``mailto:``) or a host (``//``), and the ``#`` part of a link to a file that
+The check reads inline links and images, and link reference definitions whose
+label is on one line, outside code fences, code spans and HTML comments. It
+skips a target with a scheme (such as ``https:`` or ``mailto:``) or a host
+(``//``), and the ``#`` part of a link to a file that
 isn't Markdown, or of a link with a query, such as ``?plain=1#L10``, as both
 are line links.
 
@@ -24,6 +25,7 @@ reported, and fails the check.
 """
 
 import argparse
+import html
 import os
 import re
 import unicodedata
@@ -32,28 +34,53 @@ from urllib.parse import unquote
 
 from repoutils import config
 from repoutils.docstrings import summary
-from repoutils.markdown import INLINE_CODE_RE, UnreadableError, read_text, unfenced_lines
+from repoutils.markdown import INLINE_CODE_RE, UnreadableError, fenced, read_text
 
 DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
-# An inline link's or image's target, after "](": in angle brackets, or up to a space or ")", then an optional title.
-_INLINE_RE = re.compile(r"\]\(\s*(?:<([^>\n]*)>|([^\s)]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+# A link destination's character, or one level of balanced parentheses, as in "guide(v2).md".
+_DESTINATION = r"(?:[^\s()]|\([^\s()]*\))+"
+# An inline link's or image's target, after "](": in angle brackets, or a destination, then an optional title.
+_INLINE_RE = re.compile(r"\]\(\s*(?:<([^>\n]*)>|(" + _DESTINATION + r"))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
 # A link reference definition's target; not a footnote's ([^1]: text).
 _DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
 _SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _ATX_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 _HTML_ID_RE = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 _COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+# A code span, which may run over the lines of one paragraph, but not over a blank line.
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 _LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
 _TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+# Emphasis underscores: a run at the start or end of a word, not one inside it, as in "snake_case".
+_EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_+|_+(?!\w)")
+
+
+def _blank(match: re.Match[str]) -> str:
+    return re.sub(r"[^\n]", " ", match[0])
+
+
+def _prose(text: str, *, mask_code: bool) -> list[str]:
+    """The text's lines, with code fences' lines and comments blanked, and code spans too if mask_code."""
+    lines = [("" if in_fence else line) for line, in_fence in fenced(text.splitlines())]
+    joined = _COMMENT_RE.sub(_blank, "\n".join(lines))
+    if mask_code:
+        joined = _CODE_SPAN_RE.sub(_blank, joined)
+    return joined.split("\n")
 
 
 def _slug(heading: str) -> str:
     """GitHub's anchor for a heading's Markdown text, before a repeat's number is added."""
-    text = INLINE_CODE_RE.sub(lambda m: m[2], heading)
-    text = _LINK_TEXT_RE.sub(r"\1", text)
-    text = _TAG_RE.sub("", text).replace("*", "").lower()
+    parts = []
+    # Code keeps its text as it is; the rest loses its link syntax, tags, emphasis and character references.
+    for index, part in enumerate(INLINE_CODE_RE.split(heading)):
+        if index % 3 == 2:
+            parts.append(part)
+        elif index % 3 == 0:
+            part = _TAG_RE.sub("", _LINK_TEXT_RE.sub(r"\1", part))
+            parts.append(html.unescape(_EMPHASIS_UNDERSCORE_RE.sub("", part.replace("*", ""))))
+    text = "".join(parts).lower()
     kept = "".join(c for c in text if c.isalnum() or c in " -_" or unicodedata.category(c)[0] == "M")
     return kept.replace(" ", "-")
 
@@ -62,25 +89,31 @@ def anchors(text: str) -> set[str]:
     """The anchors that GitHub gives the Markdown text: its headings' and its HTML ``id`` and ``name`` attributes'."""
     found: set[str] = set()
     counts: dict[str, int] = {}
-    for _, line in unfenced_lines(_COMMENT_RE.sub(lambda m: "\n" * m[0].count("\n"), text)):
-        for match in _HTML_ID_RE.finditer(line):
+    for line, masked in zip(_prose(text, mask_code=False), _prose(text, mask_code=True), strict=True):
+        for match in _HTML_ID_RE.finditer(masked):
             found.add(match[1] if match[1] is not None else match[2])
         heading = _ATX_RE.match(line)
         if heading is None:
             continue
-        slug = _slug(heading[2] or "")
-        count = counts.get(slug, 0)
-        counts[slug] = count + 1
-        found.add(f"{slug}-{count}" if count else slug)
+        # As GitHub does: a repeat takes the next number whose anchor no heading has yet.
+        base = slug = _slug(heading[2] or "")
+        count = counts.get(base, 0)
+        if base in counts:
+            while True:
+                count += 1
+                slug = f"{base}-{count}"
+                if slug not in counts:
+                    break
+        counts[slug] = 0
+        counts[base] = count
+        found.add(slug)
     return found
 
 
 def targets(text: str) -> list[tuple[int, str]]:
     """Each link target in the Markdown text, outside code fences, code spans and comments, with its line number."""
     found = []
-    blanked = _COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
-    for number, line in unfenced_lines(blanked):
-        line = INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), line)
+    for number, line in enumerate(_prose(text, mask_code=True), 1):
         definition = _DEFINITION_RE.match(line)
         if definition:
             found.append((number, definition[1] if definition[1] is not None else definition[2]))

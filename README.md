@@ -987,7 +987,7 @@ To allow them, set `allow-after-sentence` to `true`, or pass `--allow-after-sent
 `repoutils check-links` fails when a relative link in a configured Markdown file is broken.
 The command lists each broken link with its line number.
 It reads inline links, images and link reference definitions.
-It does not read links in code blocks, inline code spans or HTML comments.
+It does not read links in fenced code blocks, inline code spans or HTML comments.
 
 The command resolves a link from the directory of the file that has the link.
 It resolves a link that starts with `/` from the current directory, as GitHub resolves it from the root of the repository.
@@ -1004,6 +1004,7 @@ The command makes the anchor of a heading as GitHub does:
 
 An `id` or `name` attribute of an HTML tag is also an anchor.
 The command reads only headings that start with `#`, not headings underlined with `=` or `-`.
+It reads a link reference definition only when its label is on one line.
 
 The command does not check these links:
 

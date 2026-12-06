@@ -23,9 +23,14 @@ def test_anchors_follow_github() -> None:
         <!--
         ## Commented out
         -->
-        <a name="named"></a> <span id='spanned'>x</span>
+        <a name="named"></a> <span id='spanned'>x</span> `<a id="ghost"></a>`
         #not-a-heading
             # Indented code
+        # _Setup_ and `snake_case` and my_var
+        # A &amp; B
+        # A
+        # A-1
+        # A
         """)
     assert anchors(text) == {
         "repoutils",
@@ -39,6 +44,11 @@ def test_anchors_follow_github() -> None:
         "",
         "named",
         "spanned",
+        "setup-and-snake_case-and-my_var",
+        "a--b",
+        "a",
+        "a-1",
+        "a-2",
     }
 
 
@@ -53,8 +63,28 @@ def test_targets_skip_code_and_comments() -> None:
         [fenced](fenced.md)
         ```
         [empty]()
+        ```
+        <!--
+        ```
+        [after](after.md) [paren](guide(v2).md)
+        <!-- end -->
+        Wrapped `code
+        [in](code.md)
+        span` here.
+
+        Unclosed `tick
+
+        [real](real.md)
         """)
-    assert targets(text) == [(1, "a.md"), (1, "b c.png"), (1, "c.md"), (3, "docs/ref.md#part")]
+    assert targets(text) == [
+        (1, "a.md"),
+        (1, "b c.png"),
+        (1, "c.md"),
+        (3, "docs/ref.md#part"),
+        (13, "after.md"),
+        (13, "guide(v2).md"),
+        (21, "real.md"),
+    ]
 
 
 def _write(tmp_path: Path, files: dict[str, str | bytes]) -> None:

@@ -667,6 +667,52 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
 
 
 @pytest.mark.usefixtures("no_links")
+def test_main_plan_leaves_out_another_authors_superseded_plan(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    bobs_plan = {
+        "body": f"{marker}\n## Bob's Old Plan\n",
+        "user": {"login": "bob"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    stored_comments = [bobs_plan]
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        # Replacing edits only alice's own plan, so bob's stays on the issue.
+        stored_comments.append(
+            {"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}
+        )
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            return "## Alice's New Plan"
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "Done."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/11")
+
+    assert implement_issue.main([URL, "--on-host", "--plan"]) == 0
+    assert len(calls) == 2
+    assert "Alice's New Plan" in calls[1]["prompt"]
+    assert "Bob's Old Plan" not in calls[1]["prompt"]
+
+    capsys.readouterr()
+
+
+@pytest.mark.usefixtures("no_links")
 def test_main_plan_replan_and_reuse_plan_overrides(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

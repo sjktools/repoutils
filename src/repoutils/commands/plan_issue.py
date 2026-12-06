@@ -110,6 +110,15 @@ def latest_plan_comment(comments: Sequence[dict[str, Any]], marker: str) -> dict
     return best[2] if best is not None else None
 
 
+def _latest_plan_only(comments: Sequence[dict[str, Any]], marker: str) -> list[dict[str, Any]]:
+    """Return ``comments`` without the plans that the newest trusted plan supersedes,
+    such as another author's, which posting a plan doesn't replace."""
+    latest = latest_plan_comment(comments, marker)
+    return [
+        comment for comment in comments if comment is latest or not str(comment.get("body") or "").startswith(marker)
+    ]
+
+
 def check_plan_current(
     comments: Sequence[dict[str, Any]],
     relevant_comments: Sequence[dict[str, Any]],
@@ -224,7 +233,7 @@ def ensure_plan(
 
     if not need_plan:
         print(f"Skipping planning for {repo}#{number}: {reason}.", file=sys.stderr)
-        return issue, issue_agent.format_issue_context(issue, prompt_comments)
+        return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker))
 
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
     resolved_author = None if args.dry_run else github.comment_author(None, token)
@@ -251,7 +260,7 @@ def ensure_plan(
     prompt_comments = issue_agent.prompt_comments(
         repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="implement"
     )
-    return issue, issue_agent.format_issue_context(issue, prompt_comments)
+    return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker))
 
 
 def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:

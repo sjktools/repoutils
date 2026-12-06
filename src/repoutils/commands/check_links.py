@@ -41,11 +41,11 @@ MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 # A link destination's character, or one level of balanced parentheses, as in "guide(v2).md".
 _DESTINATION = r"(?:[^\s()]|\([^\s()]*\))+"
-# An inline link's or image's target: an unescaped "[" and its text (which may hold one level of
-# brackets, and run over a paragraph's lines), then "](", the target in angle brackets or a
-# destination, and an optional title.
+# An inline link's or image's target: a "[" after no backslash or an escaped one, and its text
+# (which may hold one level of brackets, and run over a paragraph's lines), then "](", the target
+# in angle brackets or a destination, and an optional title.
 _INLINE_RE = re.compile(
-    r"(?<!\\)\[(?:(?!\n[ \t]*\n)[^\[\]]|\[[^\[\]]*\])*?\]\(\s*(?:<([^>\n]*)>|("
+    r"(?<!\\)(?:\\\\)*\[(?:(?!\n[ \t]*\n)[^\[\]]|\[[^\[\]]*\])*?\]\(\s*(?:<([^>\n]*)>|("
     + _DESTINATION
     + r"))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)"
 )

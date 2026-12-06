@@ -130,7 +130,7 @@ lint-workflows:
 
 # repoutils' own checks, run from this checkout, so CI dogfoods them.
 
-# Check Git-tracked text files for trailing whitespace and bad newlines
+# Check Git-tracked text files for trailing whitespace and bad newlines (LF line endings only)
 whitespace-check:
     uv run repoutils check-whitespace
 

@@ -43,7 +43,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | `actions-lock` | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, verifies the result with `gh actions-lock --verify`, and falls back to `gh actions-lock --relock` if verification fails, or if the plain run fails and says to relock. It restores the previous lock file if `--relock` moves an already-locked action to another commit, unless you pass `--allow-moved`. |
 | `check-pins` | Fails unless every `setup-uv` and `setup-just` workflow step pins the versions required by `pyproject.toml` and the justfile (see [Pinning uv and just](#pinning-uv-and-just)), the actions that the project uses from the repository of a locked package that is installed come from the commit of that package (or only from the tag of its version if the package does not record its commit), and pinned composite-action references in Markdown files match `uv.lock` (see [Checking actions against a locked package](#checking-actions-against-a-locked-package)). With `--fix`, updates outdated Markdown action references to match `uv.lock`. |
 | `check-checkout-credentials` | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
-| `autofix` | Starts the PR Fixes workflow on a pull request, waits for the workflow that pushes its fixes, and prints the new head commit of the branch. `autofix resolve` and `autofix check-branch` make the checks of the two workflows (see [Running PR Fixes with a command](#running-pr-fixes-with-a-command)). |
+| `autofix` | Starts the PR Fixes workflow on a pull request, waits for the workflow that pushes its fixes, and prints the new head commit of the branch. `autofix resolve`, `autofix check-branch` and `autofix merge` are the subcommands of the two workflows (see [Running PR Fixes with a command](#running-pr-fixes-with-a-command)). |
 | `testpypi` | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI, and prints the link to the run (see [Starting a TestPyPI release with a command](#starting-a-testpypi-release-with-a-command)). |
 | `push-bundle` | Fetches the head of a Git bundle, checks that it adds commits to a start commit and, optionally, that it changes only the paths you allow, and pushes it to a branch with a lease on the start commit (see [Pushing a Git bundle](#pushing-a-git-bundle)). |
 | `bump-version` | Bumps `[project] version` in `pyproject.toml` by one patch, minor or major level, and the entry of the project in `uv.lock` to match, without running `uv`. With `--dev <N>`, it bumps both to a dev version of the new version, numbered `N`, such as `0.4.1.devN`. With `--pr`, it opens a pull request into the default branch, unless one for that version is already open (see [Bumping the version](#bumping-the-version)). |
@@ -93,6 +93,7 @@ These commands read the token from `$GITHUB_TOKEN`, or run `gh auth token` when 
 `push-bundle` also needs a token, and reads it from `$GITHUB_TOKEN` only.
 `wait-for-base-coverage` sends `$GITHUB_TOKEN` when it is set, and does not run `gh auth token`.
 Of the `secrets` and `variables` subcommands, only `check`, `dump`, `secrets inspect-remote` and `secrets export-remote` use the token.
+`autofix merge` needs no token.
 `dependabot-uv bump --version <version>` uses the token only with `--pr`.
 With `--pr`, `bump-version`, `dependabot-uv bump`, `github-releases bump` and `downstream bump` also need the token to have the Pull requests `write` permission.
 `downstream bump --pr` also needs the Contents `read` permission, to compare a pull request with its base branch.
@@ -540,11 +541,16 @@ The `post-comment` composite action runs `repoutils post-comment`, and is the la
 Each report, of a success or a failure, is a new comment below the `/autofix` comment, because GitHub notifies the subscribers of the pull request about a new comment but not about an edit.
 The report hides the earlier reports as outdated.
 
-The two workflows check the fix run and its pull request with two subcommands, which the `autofix-check` and `autofix-resolve` composite actions run from their own commit with the `python3` of the runner:
+The two workflows run three subcommands through the `autofix-check`, `autofix-merge` and `autofix-resolve` composite actions, each from its own commit with the `python3` of the runner:
 
 - `repoutils autofix check-branch` is the first step of `fix.yml`.
   It fails unless the run is on a branch other than the default branch, at `--head-sha` if given.
   It then finds the pull request, with `--pr-number` if given, and prints its base branch as `base_branch`.
+- `repoutils autofix merge <base ref>` merges the base branch in `fix.yml` (after `uv` is installed) and needs no GitHub token.
+  When every conflicted path is an allowed lock file (`uv.lock` and `.github/workflows/actions.lock`, or only those of the two that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
+  For `.github/workflows/actions.lock`, it takes the copy from the base branch so `just fix` can regenerate it for the merged workflows.
+  For `uv.lock`, it starts from the copy of the base branch and runs `uv lock` with `--upgrade-package` only for packages that the pull request branch changed relative to the merge base.
+  It aborts the merge and fails on any other conflicted path, on modify/delete or mode conflicts, on packages that both branches changed to different versions, if `uv lock` fails, or if `uv lock` does not keep a package at the versions that a branch changed it to.
 - `repoutils autofix resolve --run-id <run ID>` is the `resolve` job of `fix-push.yml`.
   It fails unless the run is a finished `workflow_dispatch` run of `fix.yml` on a branch of the repository other than the default branch, or a relock run.
   It finds the pull request, even if the run failed, so that the `report` job can comment on it.
@@ -557,7 +563,7 @@ The two workflows check the fix run and its pull request with two subcommands, w
   Its `start_sha` is the commit in the name of its `fixes-<commit>` artifact, because the head commit of the run is on the default branch.
   Without that artifact, it is the head commit of the pull request.
 
-Both subcommands print their outputs as `name=value` lines, for `$GITHUB_OUTPUT`.
+`autofix check-branch` and `autofix resolve` print their outputs as `name=value` lines, for `$GITHUB_OUTPUT`.
 Both find the pull request in the same way.
 With a pull request number, the pull request must be open, and come from the branch in the same repository.
 Without a number, the branch must have exactly one open pull request from the same repository, counted over every page of results.
@@ -633,7 +639,8 @@ The command fails, and pushes nothing, unless all of these are true:
 - With `--expected-head`, the head is that commit.
 - With `--single-commit`, the head is one commit on `--start`.
 - With `--clean-merge-of <base>`, the head is at most one merge of a commit on the base (or a fast-forward to one), and then at most one other commit.
-  The merge must be exactly the merge that Git makes.
+  The merge must be exactly the merge that Git makes, unless you pass `--allow-conflict-path <path>` (or `allow-conflict-paths` on the `push-bundle` action).
+  With `--allow-conflict-path`, a conflicted merge is accepted only when every conflicted path is an exact match for an allowed path and the merge commit differs from Git's merge result only in the paths that conflicted.
 - No changed path is under a `--deny-path` unless it is also under an `--allow-path`.
   With `--allow-path` and no `--deny-path`, every path outside the `--allow-path` paths is denied.
   With `--clean-merge-of`, these rules apply only to the commit after the merge.

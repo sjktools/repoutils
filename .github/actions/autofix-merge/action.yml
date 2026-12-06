@@ -1,0 +1,36 @@
+name: Merge a PR's base branch for PR Fixes
+description: >-
+  Merges the pull request's base branch into the current branch with
+  `repoutils autofix merge`, resolving conflicts only when every conflicted
+  path is an allowed lock file.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. Install uv before this step so `uv lock` is available if
+# uv.lock conflicts.
+inputs:
+  base-branch:
+    description: The pull request's base branch (merged as origin/<base-branch>).
+    required: true
+  allow-conflict-paths:
+    description: >-
+      Lock file paths, one per line, whose conflicts may be resolved (optional;
+      defaults to uv.lock and .github/workflows/actions.lock).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Merge base branch
+      shell: bash
+      env:
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        ALLOW_CONFLICT_PATHS: ${{ inputs.allow-conflict-paths }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        args=()
+        while IFS= read -r path; do
+          [ -n "$path" ] && args+=(--allow-conflict-path "$path")
+        done <<< "$ALLOW_CONFLICT_PATHS"
+        python3 -m repoutils autofix merge "origin/$BASE_BRANCH" "${args[@]}"

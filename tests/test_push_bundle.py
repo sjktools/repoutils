@@ -105,6 +105,7 @@ class PushBundleTests(TestCase):
         expected_head: str | None = None,
         single_commit: bool = False,
         clean_merge_of: str | None = None,
+        allow_conflict_paths: Sequence[str] = (),
         allow_paths: Sequence[str] = (),
         deny_paths: Sequence[str] = (),
     ) -> int:
@@ -117,6 +118,7 @@ class PushBundleTests(TestCase):
             expected_head=expected_head,
             single_commit=single_commit,
             clean_merge_of=clean_merge_of,
+            allow_conflict_paths=allow_conflict_paths,
             allow_paths=allow_paths,
             deny_paths=deny_paths,
         )
@@ -359,6 +361,138 @@ class PushBundleTests(TestCase):
             self.assertEqual(self.push(clean_merge_of="origin/nope"), 1)
         self.assertIn("origin/nope isn't a commit", "".join(c.args[0] for c in stderr.write.call_args_list))
 
+    def diverge_conflict(self, main_files: dict[str, str], topic_files: dict[str, str]) -> None:
+        """Create diverging commits on main and topic, updating self.start and fetching."""
+        self.git(self.maker, "checkout", "-qb", "main-work")
+        for path, content in main_files.items():
+            self.write(path, content)
+        self.commit("on main")
+        self.git(self.maker, "push", "-q", "origin", "HEAD:refs/heads/main")
+        self.git(self.maker, "checkout", "-q", self.start)
+        for path, content in topic_files.items():
+            self.write(path, content)
+        self.start = self.commit("on topic")
+        self.git(self.maker, "push", "-q", "--force", "origin", "HEAD:refs/heads/topic")
+        self.git(self.checkout, "fetch", "-q", "origin")
+
+    def test_allows_conflict_in_allowlisted_path_alone(self) -> None:
+        self.diverge_conflict({"uv.lock": "main\n"}, {"uv.lock": "topic\n"})
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.write("uv.lock", "resolved\n")
+        self.git(self.maker, "add", "uv.lock")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        head = self.make_bundle()
+        self.assertEqual(
+            self.push(clean_merge_of="origin/main", allow_conflict_paths=["uv.lock"]),
+            0,
+        )
+        self.assertEqual(self.branch_head(), head)
+
+    def test_allows_conflict_in_allowlisted_paths_and_fix_commit(self) -> None:
+        self.diverge_conflict(
+            {"uv.lock": "main\n", ".github/workflows/actions.lock": "main\n"},
+            {"uv.lock": "topic\n", ".github/workflows/actions.lock": "topic\n"},
+        )
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.write("uv.lock", "resolved-uv\n")
+        self.write(".github/workflows/actions.lock", "main\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.write(".github/workflows/actions.lock", "regenerated\n")
+        head = self.commit_and_bundle()
+        self.assertEqual(
+            self.push(
+                clean_merge_of="origin/main",
+                allow_conflict_paths=["uv.lock", ".github/workflows/actions.lock"],
+                allow_paths=[".github/workflows/actions.lock"],
+                deny_paths=[".github/workflows"],
+            ),
+            0,
+        )
+        self.assertEqual(self.branch_head(), head)
+
+    def test_refuses_conflict_in_disallowed_path_alongside_allowlisted(self) -> None:
+        self.diverge_conflict(
+            {"uv.lock": "main\n", "a.txt": "main\n"},
+            {"uv.lock": "topic\n", "a.txt": "topic\n"},
+        )
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.write("uv.lock", "resolved\n")
+        self.write("a.txt", "resolved\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(clean_merge_of="origin/main", allow_conflict_paths=["uv.lock"]), 1)
+        self.assertIn("a.txt", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_refuses_merge_that_changes_unconflicted_path_when_conflict_allowed(self) -> None:
+        self.diverge_conflict({"uv.lock": "main\n"}, {"uv.lock": "topic\n"})
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.write("uv.lock", "resolved\n")
+        self.write(".github/workflows/actions.lock", "smuggled\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(
+                self.push(
+                    clean_merge_of="origin/main",
+                    allow_conflict_paths=["uv.lock", ".github/workflows/actions.lock"],
+                ),
+                1,
+            )
+        self.assertIn(".github/workflows/actions.lock", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_refuses_clean_merge_that_alters_allowlisted_path(self) -> None:
+        self.advance_main()
+        self.git(self.maker, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
+        self.write("uv.lock", "tampered\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(clean_merge_of="origin/main", allow_conflict_paths=["uv.lock"]), 1)
+        self.assertIn("isn't exactly what merging", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_refuses_file_directory_conflict_under_allowlisted_path(self) -> None:
+        self.diverge_conflict({"uv.lock": "main\n"}, {"uv.lock/evil": "evil\n"})
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.git(self.maker, "rm", "-qf", "uv.lock", check=False)
+        self.write("uv.lock/evil", "evil\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(clean_merge_of="origin/main", allow_conflict_paths=["uv.lock"]), 1)
+        self.assertIn("conflicts in paths it may not resolve", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_allow_conflict_path_uses_exact_match_not_directory_prefix(self) -> None:
+        self.diverge_conflict({"uv.lock/evil": "main\n"}, {"uv.lock/evil": "topic\n"})
+        self.git(self.maker, "merge", "-q", "main-work", check=False)
+        self.write("uv.lock/evil", "resolved\n")
+        self.git(self.maker, "add", "-A")
+        self.git(self.maker, "commit", "-q", "--no-edit")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(clean_merge_of="origin/main", allow_conflict_paths=["uv.lock"]), 1)
+        self.assertIn("uv.lock/evil", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_refuses_allow_conflict_path_without_clean_merge_of(self) -> None:
+        self.write("a.txt", "fixed\n")
+        self.commit_and_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(allow_conflict_paths=["uv.lock"]), 1)
+        self.assertIn("--clean-merge-of", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_refuses_empty_allow_conflict_path(self) -> None:
+        self.advance_main()
+        self.git(self.maker, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
+        self.make_bundle()
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.push(clean_merge_of="origin/main", allow_conflict_paths=[""]), 1)
+        self.assertIn("empty", "".join(c.args[0] for c in stderr.write.call_args_list))
+
 
 class RunTests(TestCase):
     def test_needs_a_token(self) -> None:
@@ -370,13 +504,30 @@ class RunTests(TestCase):
             push_bundle.run(["b", "--branch", "x", "--start", "s"])
         self.assertEqual(raised.exception.code, 2)
 
+    def test_allow_conflict_path_requires_clean_merge_of(self) -> None:
+        environ = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+        with mock.patch.dict("os.environ", environ, clear=True), self.assertRaises(SystemExit) as raised:
+            push_bundle.run(["b", "--branch", "x", "--start", "s", "--allow-conflict-path", "uv.lock"])
+        self.assertEqual(raised.exception.code, 2)
+
     def test_passes_its_options_on(self) -> None:
         environ = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_SERVER_URL": "https://example.com"}
         with (
             mock.patch.dict("os.environ", environ, clear=True),
             mock.patch.object(push_bundle, "main", return_value=0) as main,
         ):
-            argv = ["b", "--branch", "x", "--start", "s", "--single-commit", "--allow-path", "uv.lock"]
+            argv = [
+                "b",
+                "--branch",
+                "x",
+                "--start",
+                "s",
+                "--single-commit",
+                "--allow-path",
+                "uv.lock",
+                "--allow-conflict-path",
+                "uv.lock",
+            ]
             self.assertEqual(push_bundle.run([*argv, "--clean-merge-of", "origin/main", "--deny-path", "d"]), 0)
         main.assert_called_once_with(
             Path("b"),
@@ -387,6 +538,7 @@ class RunTests(TestCase):
             expected_head=None,
             single_commit=True,
             clean_merge_of="origin/main",
+            allow_conflict_paths=["uv.lock"],
             allow_paths=["uv.lock"],
             deny_paths=["d"],
         )

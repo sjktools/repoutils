@@ -48,6 +48,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/markdown_actions.py` finds and rewrites pinned `owner/repo/.github/actions/<action>@v<version>` references in Markdown files, shared by `check-pins` and `downstream bump`.
 - `src/repoutils/autofix_runs.py` is `autofix resolve` and `autofix check-branch`, the checks that `fix-push.yml` and `fix.yml` make of a fix run (or relock run) and its PR, kept apart from the command for length.
   The `autofix-resolve` and `autofix-check` actions run them.
+- `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed lock files (`uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
+  The `autofix-merge` action runs it in `fix.yml`.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
@@ -205,7 +207,8 @@ A client that can't post the comment, such as Claude Code on the web, can run `r
 `/autofix` runs `just fix` on the PR's branch and pushes the result (with the `AUTOFIX_TOKEN` secret).
 It dispatches `fix.yml` on the PR's branch, which runs `just fix` with no secrets and uploads its commits as a Git bundle.
 Then `fix-push.yml` checks that the bundle only adds commits to the branch, and pushes them from `main`, where it always runs.
-The bundle may hold only a clean merge of the PR's base and one commit that changes nothing in `.github/workflows` but `actions.lock`.
+The bundle may hold only a merge of the PR's base and one commit that changes nothing in `.github/workflows` but `actions.lock`.
+That merge must be clean, or conflict only in `uv.lock` and `.github/workflows/actions.lock` and differ from Git's merge only in the conflicted paths.
 `autofix-comment.yml` runs the `autofix-start` action, which runs `repoutils autofix`.
 That waits for the fix run and dispatches `fix-push.yml` itself, as a run dispatched with a `GITHUB_TOKEN` starts no `workflow_run` workflow.
 A `workflow_run` trigger covers a fix run that a person starts by hand.
@@ -226,7 +229,7 @@ On `main`, that would reach the jobs that publish, tag or bump a release, which 
 `AUTOFIX_TOKEN` lives in the `autofix` environment, which only `main` can deploy to, as with `release`.
 It needs Workflows write as well as Contents write, as a fix may change `actions.lock`.
 So only `fix-push.yml`'s path rule keeps a bundle from changing the workflows themselves.
-`fix.yml` checks its own run with the `autofix-check` action, and `fix-push.yml`'s `resolve` job checks the fix run with the `autofix-resolve` action.
+`fix.yml` checks its own run with the `autofix-check` action and merges the base with the `autofix-merge` action, and `fix-push.yml`'s `resolve` job checks the fix run with the `autofix-resolve` action.
 `repoutils autofix <PR>` starts a fix run as the comment does, for a client that can't post the comment, such as Claude Code on the web, whose comments get a footer.
 It finds the push run that GitHub starts by `fix-push.yml`'s run name, which names the fix run, so keep the command and the workflow in step.
 If the fix run was started by `github-actions[bot]`, or no push run appears within two minutes, the command starts `fix-push.yml` on `main` itself.

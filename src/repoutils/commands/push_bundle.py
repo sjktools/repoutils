@@ -14,6 +14,9 @@ commits to `--start`. Each option adds a check:
 - `--clean-merge-of BASE`: the head is at most one merge of a commit on BASE, which
   must be exactly what Git's merge of it gives, or a fast-forward to one, and then at
   most one other commit. The path checks then apply to that other commit only.
+- `--allow-conflict-path` (repeatable, requires `--clean-merge-of`): allow the merge
+  of BASE to conflict, provided every conflicted path is listed here and the merge
+  commit differs from Git's merge result only in the paths that conflicted.
 - `--allow-path` and `--deny-path` (each repeatable): the change touches no path under
   a `--deny-path` that isn't under an `--allow-path`. With `--allow-path` and no
   `--deny-path`, every path outside the `--allow-path`s is denied.
@@ -99,9 +102,10 @@ def _changed(old: str, new: str) -> list[str]:
     return [name for name in names.split("\0") if name]
 
 
-def _check_clean_merge(start: str, head: str, base: str) -> str:
+def _check_clean_merge(start: str, head: str, base: str, allow_conflict_paths: Sequence[str] = ()) -> str:
     """Check the head is the shape --clean-merge-of allows, and return the commit its
     other commit builds on (the head itself when there is none)."""
+    allowed = {_normalize(path) for path in allow_conflict_paths}
     base_commit = _commit(base)
 
     def on_base(commit: str) -> bool:
@@ -117,11 +121,29 @@ def _check_clean_merge(start: str, head: str, base: str) -> str:
     parents = _parents(before_fix)
     if len(parents) != 2 or parents[0] != start or not on_base(parents[1]):
         raise Refused(f"the bundle's head isn't at most one merge of {base} on {start} and one other commit")
-    # Its first line is the tree, and exit code 1 means the merge conflicts.
-    code, merged = _run_git("merge-tree", "--write-tree", start, parents[1], ok=(0, 1))
+    # The first NUL-terminated field is the tree OID; on exit code 1, the remaining
+    # non-empty fields are the conflicted paths.
+    code, merged = _run_git(
+        "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", start, parents[1], ok=(0, 1)
+    )
+    parts = merged.split("\0")
+    merged_tree = parts[0]
     if code == 1:
-        raise Refused(f"merging {parents[1]} from {base} into {start} conflicts, so merge {before_fix} isn't clean")
-    if merged.split("\n", 1)[0] != _git("rev-parse", f"{before_fix}^{{tree}}"):
+        conflicted = list(dict.fromkeys(path for path in parts[1:] if path))
+        if not conflicted:
+            raise Refused(f"merging {parents[1]} from {base} into {start} conflicts, so merge {before_fix} isn't clean")
+        disallowed = [path for path in conflicted if path not in allowed]
+        if disallowed:
+            raise Refused(
+                f"merging {parents[1]} from {base} into {start} conflicts in paths it may not resolve: "
+                + ", ".join(disallowed)
+            )
+        conflicted_set = set(conflicted)
+        extra = [path for path in _changed(merged_tree, f"{before_fix}^{{tree}}") if path not in conflicted_set]
+        if extra:
+            raise Refused(f"merge {before_fix} changes paths that didn't conflict: " + ", ".join(extra))
+        return before_fix
+    if merged_tree != _git("rev-parse", f"{before_fix}^{{tree}}"):
         raise Refused(f"merge {before_fix} isn't exactly what merging {parents[1]} from {base} gives")
     return before_fix
 
@@ -133,10 +155,13 @@ def check(
     expected_head: str | None = None,
     single_commit: bool = False,
     clean_merge_of: str | None = None,
+    allow_conflict_paths: Sequence[str] = (),
     allow_paths: Sequence[str] = (),
     deny_paths: Sequence[str] = (),
 ) -> str:
     """Fetch the bundle's head, check it, and return it."""
+    if allow_conflict_paths and clean_merge_of is None:
+        raise Refused("--allow-conflict-path requires --clean-merge-of")
     _git("bundle", "verify", "--quiet", str(bundle))
     _git("fetch", "--quiet", "--no-tags", str(bundle), "HEAD")
     head = _git("rev-parse", "FETCH_HEAD^{commit}")
@@ -148,7 +173,11 @@ def check(
         raise Refused(f"the bundle's head is {head}, not {expected_head}")
     if single_commit and _parents(head) != [start]:
         raise Refused(f"the bundle's head, {head}, isn't a single commit on {start}")
-    since = start if clean_merge_of is None else _check_clean_merge(start, head, clean_merge_of)
+    since = (
+        start
+        if clean_merge_of is None
+        else _check_clean_merge(start, head, clean_merge_of, allow_conflict_paths=allow_conflict_paths)
+    )
     denied = denied_paths(_changed(since, head), allow_paths, deny_paths)
     if denied:
         raise Refused("the bundle changes paths it may not change: " + ", ".join(denied))
@@ -186,6 +215,7 @@ def main(
     expected_head: str | None = None,
     single_commit: bool = False,
     clean_merge_of: str | None = None,
+    allow_conflict_paths: Sequence[str] = (),
     allow_paths: Sequence[str] = (),
     deny_paths: Sequence[str] = (),
 ) -> int:
@@ -198,6 +228,7 @@ def main(
             expected_head=expected_head,
             single_commit=single_commit,
             clean_merge_of=clean_merge_of,
+            allow_conflict_paths=allow_conflict_paths,
             allow_paths=allow_paths,
             deny_paths=deny_paths,
         )
@@ -222,9 +253,17 @@ def run(argv: list[str]) -> int:
     parser.add_argument("--expected-head", help="the commit the bundle's head must be")
     parser.add_argument("--single-commit", action="store_true", help="require one commit on --start")
     parser.add_argument("--clean-merge-of", metavar="BASE", help="allow one clean merge of BASE, then one commit")
+    parser.add_argument(
+        "--allow-conflict-path",
+        action="append",
+        default=[],
+        help="a path that the merge of BASE may conflict in and resolve (requires --clean-merge-of)",
+    )
     parser.add_argument("--allow-path", action="append", default=[], help="a path the change may touch")
     parser.add_argument("--deny-path", action="append", default=[], help="a path the change may not touch")
     args = parser.parse_args(argv)
+    if args.allow_conflict_path and not args.clean_merge_of:
+        parser.error("--allow-conflict-path requires --clean-merge-of")
     if not args.repository:
         parser.error("give --repository, or set $GITHUB_REPOSITORY")
     token = os.environ.get("GITHUB_TOKEN")
@@ -241,6 +280,7 @@ def run(argv: list[str]) -> int:
         expected_head=args.expected_head,
         single_commit=args.single_commit,
         clean_merge_of=args.clean_merge_of,
+        allow_conflict_paths=args.allow_conflict_path,
         allow_paths=args.allow_path,
         deny_paths=args.deny_path,
     )

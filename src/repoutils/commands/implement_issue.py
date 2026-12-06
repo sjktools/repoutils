@@ -19,6 +19,7 @@ request closes or mentions, unless given ``--force``. If a step fails once
 
 import argparse
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -34,10 +35,18 @@ from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
 
-# Match inline code spans first so file:// links inside code spans are skipped untouched.
+# The file:// URLs that rewrite_file_links rewrites: a link's, an autolink's and a bare one's.
+# Code spans, link reference definitions and images come first, so the URLs in them are left as they are.
 _FILE_LINK_RE = re.compile(
-    rf"{markdown.INLINE_CODE_RE.pattern}|(?<!!)\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://[^)\s]+)\)"
+    rf"{markdown.INLINE_CODE_RE.pattern}"
+    r"|^ {0,3}\[[^\]]+\]:.*"
+    r"|!\[[^\]]*\]\([^)]*\)"
+    r"|\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://(?:[^()\s]|\([^()\s]*\))+)\)"
+    r"|<(?P<autolink>(?i:file)://[^>\s]+)>"
+    r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)"
 )
+# Punctuation that ends a sentence after a bare URL, rather than ending the URL.
+_TRAILING_PUNCTUATION = ".,:;!?'\"*_~"
 
 # The issue's open pull requests: those that close it (by a closing keyword
 # or a Development link), and the timeline events that link or mention it.
@@ -124,54 +133,68 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
         "written to be the body of the pull request. Say what changed and why, and how it was tested. "
         "Refer to files by their repository-relative path in inline code formatting "
-        "(for example, `src/example.py`), with no links or `file://` URLs. "
+        "(for example, `src/example.py`), rather than as links or `file://` URLs. "
         "Do not add a `Closes` line; the command prepends one to the pull request body.\n"
         "\n"
         f"{issue_context}\n"
     )
 
 
-def _rewrite_link_match(match: re.Match[str], work_dirs: Sequence[Path]) -> str:
-    url = match.group("url")
-    if url is None:
-        return match.group(0)
+def _code_span(text: str) -> str:
+    """``text`` as an inline code span, fenced by more backticks than any run of them in it."""
+    longest = max((len(run) for run in re.findall("`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _repo_path(url: str, work_dirs: Sequence[Path]) -> str | None:
+    """The repository-relative path (with its fragment) that a ``file://`` URL inside ``work_dirs`` names."""
     parsed = urlparse(url)
     if parsed.netloc.lower() not in {"", "localhost"}:
-        return match.group(0)
-    path = Path(unquote(parsed.path))
+        return None
+    # Normalized, so a path that climbs out of the working copy with ".." isn't inside it.
+    path = Path(posixpath.normpath(unquote(parsed.path)))
     for base in work_dirs:
         try:
             rel = path.relative_to(base)
         except ValueError:
             continue
-        if rel == Path("."):
-            label = match.group("label")
+        return f"{rel.as_posix()}#{parsed.fragment}" if parsed.fragment else rel.as_posix()
+    return None
+
+
+def _rewrite_link_match(match: re.Match[str], work_dirs: Sequence[Path]) -> str:
+    if (url := match.group("url")) is not None:
+        target = _repo_path(url, work_dirs)
+        if target is None:
+            return match.group(0)
+        label = match.group("label")
+        if target == ".":
             return label or "`.`"
-        target = f"{rel.as_posix()}#{parsed.fragment}" if parsed.fragment else rel.as_posix()
-        return f"`{target}`"
+        # A label that only names the file adds nothing to its path.
+        if label.strip("` ") in {"", target, posixpath.basename(target.partition("#")[0])}:
+            return _code_span(target)
+        return f"{label} ({_code_span(target)})"
+    if (url := match.group("autolink")) is not None:
+        target = _repo_path(url, work_dirs)
+        return match.group(0) if target is None else _code_span(target)
+    if (url := match.group("bare")) is not None:
+        trimmed = url.rstrip(_TRAILING_PUNCTUATION)
+        target = _repo_path(trimmed, work_dirs)
+        return match.group(0) if target is None else _code_span(target) + url[len(trimmed) :]
     return match.group(0)
 
 
 def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
-    """Rewrite Markdown ``file://`` links inside ``work_dirs`` to repository-relative inline code."""
+    """Rewrite Markdown links, autolinks and bare URLs to ``file://`` paths inside ``work_dirs``
+    as repository-relative inline code, outside code fences and code spans."""
     if not work_dirs:
         return text
-    fence: tuple[str, int] | None = None
-    out: list[str] = []
-    for line in text.splitlines(keepends=True):
-        marker = markdown.fence_marker(line)
-        if marker is not None:
-            if fence is None:
-                fence = marker
-            elif marker[0] == fence[0] and marker[1] >= fence[1] and not line.strip().strip(fence[0]):
-                fence = None
-            out.append(line)
-            continue
-        if fence is not None:
-            out.append(line)
-            continue
-        out.append(_FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), line))
-    return "".join(out)
+    return "".join(
+        line if in_fence else _FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), line)
+        for line, in_fence in markdown.fenced(text.splitlines(keepends=True))
+    )
 
 
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:

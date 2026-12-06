@@ -391,9 +391,13 @@ def test_build_prompt_includes_context() -> None:
         ),
         (
             "See [`foo.py`](file:///home/agent/repo/src/foo.py#L10-L20) and [upper](FILE:///home/agent/repo/a.py).",
-            "See `src/foo.py#L10-L20` and `a.py`.",
+            "See `src/foo.py#L10-L20` and upper (`a.py`).",
         ),
-        ("Edited [my file](file://localhost/home/agent/repo/dir/my%20file.py).", "Edited `dir/my file.py`."),
+        ("Edited [my file.py](file://localhost/home/agent/repo/dir/my%20file.py).", "Edited `dir/my file.py`."),
+        (
+            "Changed [the parser](file:///home/agent/repo/src/x(1).py) and [b.py](file:///home/agent/repo/b.py#L1).",
+            "Changed the parser (`src/x(1).py`) and `b.py#L1`.",
+        ),
         ("Root [the repo](file:///home/agent/repo/) and [](file:///home/agent/repo).", "Root the repo and `.`."),
         (
             "Keep [web](https://example.com), [rel](src/a.py), [other](file:///etc/hosts), "
@@ -414,6 +418,26 @@ def test_build_prompt_includes_context() -> None:
             "Before `a.py`\n```markdown\n[b.py](file:///home/agent/repo/b.py)\n"
             "~~~not-closing\n```\n~~~\n[c.py](file:///home/agent/repo/c.py)\n~~~\nAfter `d.py`\n",
         ),
+        (
+            "Kept [up](file:///home/agent/repo/../../etc/passwd), and [down](file:///home/agent/repo/x/../a.py).",
+            "Kept [up](file:///home/agent/repo/../../etc/passwd), and down (`a.py`).",
+        ),
+        (
+            "Ticks [a`b.py](file:///home/agent/repo/a%60b.py) and [](file:///home/agent/repo/%60b).",
+            "Ticks ``a`b.py`` and `` `b ``.",
+        ),
+        (
+            "Auto <file:///home/agent/repo/a.py>, <FILE:///home/agent/repo/> and <file:///etc/hosts>.",
+            "Auto `a.py`, `.` and <file:///etc/hosts>.",
+        ),
+        (
+            "Bare file:///home/agent/repo/a.py#L2, (file:///home/agent/repo/b.py) and file:///etc/hosts.",
+            "Bare `a.py#L2`, (`b.py`) and file:///etc/hosts.",
+        ),
+        (
+            "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
+            "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
+        ),
     ],
 )
 def test_rewrite_file_links(text: str, expected: str) -> None:
@@ -425,7 +449,7 @@ def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
     real.mkdir()
     link = tmp_path / "link"
     link.symlink_to(real)
-    text = f"Both [a](file://{link}/a.py) and [b](file://{real}/b.py)."
+    text = f"Both [a.py](file://{link}/a.py) and [b.py](file://{real}/b.py)."
     assert implement_issue.rewrite_file_links(text, []) == text
     assert implement_issue.rewrite_file_links(text, (link, link.resolve())) == "Both `a.py` and `b.py`."
 

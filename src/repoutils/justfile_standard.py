@@ -266,7 +266,7 @@ lint-workflows:
     _recipe(
         "whitespace-check",
         """
-# Check Git-tracked text files for trailing whitespace and bad newlines
+# Check Git-tracked text files for trailing whitespace and bad line endings
 whitespace-check:
     uv run repoutils check-whitespace
 """,

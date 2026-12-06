@@ -2,7 +2,9 @@
 
 Creates and seeds the named `agy-auth` microsandbox volume (with settings,
 onboarding state, and the host Antigravity OAuth token if available) on first
-run, then execs `uvx microsandbox run` with the volume mounted.
+run, then execs `uvx microsandbox run` with the volume mounted, and with
+`[tool.repoutils.agy] memory` (default 4G) unless given microsandbox's own
+`--memory`.
 
 With `--project`, it also mounts the current directory, runs the same setup
 commands as `plan-issue --isolate` there, and runs the command after `--` (by
@@ -29,6 +31,9 @@ from repoutils.docstrings import summary
 
 MSB_CMD = ["uvx", "microsandbox"]
 IMAGE = "sbx/antigravity-image:latest"
+# microsandbox gives a VM 512 MiB by default, too little for agy alongside a
+# project's checks, such as mypy and pyright, so its out-of-memory killer can kill agy.
+DEFAULT_MEMORY = "4G"
 VOLUME_NAME = "agy-auth"
 GUEST_UID_GID = "uid=1000,gid=1000"
 GUEST_HOME_DIR = "/home/agent"
@@ -253,6 +258,46 @@ def default_setup(repo_dir: Path) -> list[str]:
     return steps
 
 
+def add_memory_argument(parser: argparse.ArgumentParser) -> None:
+    """Add --memory, which ``memory`` reads, for a command that runs agy in the VM with --isolate."""
+    parser.add_argument(
+        "--memory",
+        metavar="SIZE",
+        help="Memory for the microsandbox VM with --isolate, such as 8G or 2048M "
+        f"(default: [tool.repoutils.agy] memory, else {DEFAULT_MEMORY})",
+    )
+
+
+def validate_memory_args(args: argparse.Namespace) -> None:
+    """Reject --memory without --isolate, or an empty one, before any network or clone work."""
+    if args.memory is not None and not args.isolate:
+        raise ValueError("--memory needs --isolate, as only the microsandbox VM takes it.")
+    if args.memory is not None and not args.memory.strip():
+        raise ValueError("--memory must not be empty.")
+
+
+def memory(given: str | None, repo_dir: Path = Path()) -> str:
+    """The VM's memory size: ``given`` (from --memory), else ``repo_dir``'s
+    ``[tool.repoutils.agy] memory``, else DEFAULT_MEMORY. microsandbox checks its format."""
+    if given is not None:
+        return given.strip()
+    value = config.section("agy", repo_dir).get("memory", DEFAULT_MEMORY)
+    if not isinstance(value, str) or not value.strip():
+        raise config.ConfigError('[tool.repoutils.agy] memory must be a size, such as "8G"')
+    return value.strip()
+
+
+def memory_option(size: str) -> str:
+    """The ``microsandbox`` option that gives the VM ``size`` of memory, in one
+    argument, so a size starting with ``-`` can't read as another option."""
+    return f"--memory={size}"
+
+
+def _names_memory(msb_args: Sequence[str]) -> bool:
+    """Whether ``msb_args`` give microsandbox's own -m or --memory."""
+    return any(arg == "--memory" or arg.startswith(("-m", "--memory=")) for arg in msb_args)
+
+
 def has_synced_env(setup: Sequence[str]) -> bool:
     """Whether ``setup`` runs ``uv sync`` to install the project's environment."""
     return any(re.search(r"\buv\s+sync\b", step) for step in setup)
@@ -375,7 +420,9 @@ def run(argv: list[str]) -> int:
     args, msb_args = parser.parse_known_args(argv[:end])
     try:
         setup = setup_steps(args, needs="--project")
-    except ValueError as error:
+        if not _names_memory(msb_args):
+            msb_args = [memory_option(memory(None)), *msb_args]
+    except (ValueError, config.ConfigError) as error:
         print(f"repoutils agy-sandbox: {error}", file=sys.stderr)
         return 1
     return main([*msb_args, *argv[end:]], setup=setup if args.isolate else None)

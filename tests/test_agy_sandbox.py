@@ -454,6 +454,7 @@ def test_run_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cli.main(["agy-sandbox", "-v", "/a:/b", "--project", "--no-tty", "--", "bash"])
     cmd = exc_info.value.cmd
     assert cmd[9:] == [
+        "--memory=4G",
         "-v",
         "/a:/b",
         "--no-tty",
@@ -473,6 +474,68 @@ def test_run_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cli.main(["agy-sandbox", "--project", "--no-setup"])
     assert "Running setup command" not in exc_info.value.cmd[-3]
     assert exc_info.value.cmd[-2:] == ["_", "agy"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "memory"),
+    [
+        ([], ["--memory=6G"]),
+        (["--memory", "2G"], ["--memory", "2G"]),
+        (["--memory=2G"], ["--memory=2G"]),
+        (["-m", "2G"], ["-m", "2G"]),
+        (["-m2G"], ["-m2G"]),
+    ],
+)
+def test_run_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], memory: list[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nmemory = "6G"\n')
+    monkeypatch.setattr(agy_sandbox, "volume_exists", lambda name: True)
+
+    def fake_execvp(file: str, args: list[str]) -> None:
+        raise _ExecCalled(file, args)
+
+    monkeypatch.setattr(os, "execvp", fake_execvp)
+    with pytest.raises(_ExecCalled) as exc_info:
+        cli.main(["agy-sandbox", *argv])
+    # microsandbox's own --memory replaces the setting, rather than giving the option twice.
+    assert exc_info.value.cmd[9:] == [*memory, agy_sandbox.IMAGE]
+
+
+def test_run_rejects_a_bad_memory_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text("[tool.repoutils.agy]\nmemory = 4\n")
+    assert cli.main(["agy-sandbox"]) == 1
+    assert "[tool.repoutils.agy] memory must be a size" in capsys.readouterr().err
+
+
+def memory_args(*argv: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--isolate", action="store_true")
+    agy_sandbox.add_memory_argument(parser)
+    return parser.parse_args(list(argv))
+
+
+def test_memory(tmp_path: Path) -> None:
+    assert agy_sandbox.memory(None, tmp_path) == "4G"
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nmemory = " 8G "\n')
+    assert agy_sandbox.memory(None, tmp_path) == "8G"
+    assert agy_sandbox.memory(" 2048M ", tmp_path) == "2048M"
+    for bad in ('""', "8", "[]"):
+        (tmp_path / "pyproject.toml").write_text(f"[tool.repoutils.agy]\nmemory = {bad}\n")
+        with pytest.raises(config.ConfigError, match=r"\[tool.repoutils.agy\] memory must be a size"):
+            agy_sandbox.memory(None, tmp_path)
+    assert agy_sandbox.memory_option("-x") == "--memory=-x"
+
+
+def test_validate_memory_args() -> None:
+    agy_sandbox.validate_memory_args(memory_args())
+    agy_sandbox.validate_memory_args(memory_args("--isolate", "--memory", "8G"))
+    with pytest.raises(ValueError, match="--memory needs --isolate"):
+        agy_sandbox.validate_memory_args(memory_args("--memory", "8G"))
+    with pytest.raises(ValueError, match="--memory must not be empty"):
+        agy_sandbox.validate_memory_args(memory_args("--isolate", "--memory", " "))
 
 
 @pytest.mark.parametrize(

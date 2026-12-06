@@ -284,8 +284,16 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agy_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
     assert "locked environment is installed and on `PATH`" in agy_calls[-1]["prompt"]
 
-    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "echo hi"]) == 0
+    assert agy_calls[-1]["memory"] == "4G"
+
+    assert (
+        plan_issue.main(
+            ["https://github.com/o/r/issues/8", "--isolate", "--dry-run", "--setup", "echo hi", "--memory", "8G"]
+        )
+        == 0
+    )
     assert agy_calls[-1]["setup"] == ["echo hi"]
+    assert agy_calls[-1]["memory"] == "8G"
     assert "locked environment is installed and on `PATH`" not in agy_calls[-1]["prompt"]
     capsys.readouterr()
 
@@ -310,6 +318,8 @@ def test_main_rejects_setup_without_isolate_before_fetching(
     )
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--setup", "uv sync"]) == 1
     assert "--setup and --no-setup need --isolate" in capsys.readouterr().err
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--memory", "8G"]) == 1
+    assert "--memory needs --isolate" in capsys.readouterr().err
 
 
 def test_main_isolate_rejects_custom_agy_cmd(

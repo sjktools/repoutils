@@ -295,15 +295,22 @@ def build_antigravity_command(
 
 
 @contextlib.contextmanager
-def isolated_sandbox(repo_dir: Path, *, name_prefix: str, read_only: bool, setup: Sequence[str] = ()) -> Generator[str]:
-    """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``repo_dir`` mounted
-    (read-only if ``read_only``), run each ``setup`` command in it with ``sh -c``,
-    yield its name, then remove it."""
+def isolated_sandbox(
+    repo_dir: Path,
+    *,
+    name_prefix: str,
+    read_only: bool,
+    setup: Sequence[str] = (),
+    memory: str = agy_sandbox.DEFAULT_MEMORY,
+) -> Generator[str]:
+    """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
+    and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
+    command in it with ``sh -c``, yield its name, then remove it."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
-    run_cmd(agy_sandbox.build_create_command(name, ["--mount-dir", mount]))
+    run_cmd(agy_sandbox.build_create_command(name, [agy_sandbox.memory_option(memory), "--mount-dir", mount]))
     try:
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
@@ -338,14 +345,17 @@ def run_antigravity(
     name_prefix: str = "agy",
     read_only: bool = True,
     setup: Sequence[str] = (),
+    memory: str = agy_sandbox.DEFAULT_MEMORY,
 ) -> str:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
-    ``name_prefix``, ``read_only`` and ``setup``.
+    ``name_prefix``, ``read_only``, ``setup`` and ``memory``.
     """
     isolation = (
-        isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup) if isolate else None
+        isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup, memory=memory)
+        if isolate
+        else None
     )
     with isolation or contextlib.nullcontext() as sandbox_name:
         cmd = build_antigravity_command(
@@ -358,7 +368,7 @@ def run_antigravity(
             sandbox_name=sandbox_name,
         )
         if sandbox_name is not None:
-            return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR))
+            return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
         return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
 
 
@@ -371,9 +381,24 @@ def format_duration(seconds: float) -> str:
     return f"{minutes}m {secs}s" if minutes else f"{secs}s"
 
 
-def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path) -> str:
+def exit_error(returncode: int, *, isolated: bool) -> str:
+    """The error for agy exiting with ``returncode``, which says when a signal
+    probably killed it: ``microsandbox exec`` exits with 255 for a command a
+    signal killed, and ``subprocess`` gives ``-N`` for signal N."""
+    if returncode < 0:
+        return f"Antigravity was killed by signal {-returncode}."
+    if returncode == 255 and isolated:
+        return (
+            "Antigravity exited with code 255, which microsandbox gives a command that a signal killed, "
+            "often because the VM ran out of memory (give it more with --memory)."
+        )
+    return f"Antigravity exited with code {returncode}."
+
+
+def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path, isolated: bool = False) -> str:
     """Run ``cmd``, log the progress in its stream-json output, log how long
-    it ran, and return the response."""
+    it ran, and return the response. ``isolated`` says ``cmd`` runs agy with
+    ``microsandbox exec``."""
     start = time.monotonic()
     try:
         proc = subprocess.Popen(
@@ -430,7 +455,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
         suffix = f" (exit code {returncode})" if returncode != 0 else ""
         raise RuntimeError(f"Antigravity headless run failed{suffix}: {error_msg}")
     if returncode != 0:
-        raise RuntimeError(f"Antigravity exited with code {returncode}.")
+        raise RuntimeError(exit_error(returncode, isolated=isolated))
     if result_payload is None:
         raise RuntimeError("Antigravity stream ended without a final result event.")
 

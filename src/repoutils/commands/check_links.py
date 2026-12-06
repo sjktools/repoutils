@@ -41,8 +41,14 @@ MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 # A link destination's character, or one level of balanced parentheses, as in "guide(v2).md".
 _DESTINATION = r"(?:[^\s()]|\([^\s()]*\))+"
-# An inline link's or image's target, after "](": in angle brackets, or a destination, then an optional title.
-_INLINE_RE = re.compile(r"\]\(\s*(?:<([^>\n]*)>|(" + _DESTINATION + r"))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+# An inline link's or image's target: an unescaped "[" and its text (which may hold one level of
+# brackets, and run over a paragraph's lines), then "](", the target in angle brackets or a
+# destination, and an optional title.
+_INLINE_RE = re.compile(
+    r"(?<!\\)\[(?:(?!\n[ \t]*\n)[^\[\]]|\[[^\[\]]*\])*?\]\(\s*(?:<([^>\n]*)>|("
+    + _DESTINATION
+    + r"))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)"
+)
 # A link reference definition's target; not a footnote's ([^1]: text).
 _DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
 _SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -89,9 +95,10 @@ def anchors(text: str) -> set[str]:
     """The anchors that GitHub gives the Markdown text: its headings' and its HTML ``id`` and ``name`` attributes'."""
     found: set[str] = set()
     counts: dict[str, int] = {}
-    for line, masked in zip(_prose(text, mask_code=False), _prose(text, mask_code=True), strict=True):
-        for match in _HTML_ID_RE.finditer(masked):
-            found.add(match[1] if match[1] is not None else match[2])
+    # A tag's attributes may run over its lines.
+    for match in _HTML_ID_RE.finditer("\n".join(_prose(text, mask_code=True))):
+        found.add(match[1] if match[1] is not None else match[2])
+    for line in _prose(text, mask_code=False):
         heading = _ATX_RE.match(line)
         if heading is None:
             continue
@@ -112,14 +119,18 @@ def anchors(text: str) -> set[str]:
 
 def targets(text: str) -> list[tuple[int, str]]:
     """Each link target in the Markdown text, outside code fences, code spans and comments, with its line number."""
+    lines = _prose(text, mask_code=True)
     found = []
-    for number, line in enumerate(_prose(text, mask_code=True), 1):
+    for number, line in enumerate(lines, 1):
         definition = _DEFINITION_RE.match(line)
         if definition:
             found.append((number, definition[1] if definition[1] is not None else definition[2]))
-        for match in _INLINE_RE.finditer(line):
-            found.append((number, match[1] if match[1] is not None else match[2]))
-    return found
+    # A link's text may run over its paragraph's lines, so links are found in the whole text, at the line of the target.
+    joined = "\n".join(lines)
+    for match in _INLINE_RE.finditer(joined):
+        group = 1 if match[1] is not None else 2
+        found.append((joined.count("\n", 0, match.start(group)) + 1, match[group]))
+    return sorted(found, key=lambda target: target[0])
 
 
 class _Checker:

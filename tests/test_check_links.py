@@ -23,7 +23,8 @@ def test_anchors_follow_github() -> None:
         <!--
         ## Commented out
         -->
-        <a name="named"></a> <span id='spanned'>x</span> `<a id="ghost"></a>`
+        <a name="named"></a> <span id='spanned'>x</span> `<a id="ghost"></a>` <a
+        id="split"></a>
         #not-a-heading
             # Indented code
         # _Setup_ and `snake_case` and my_var
@@ -44,6 +45,7 @@ def test_anchors_follow_github() -> None:
         "",
         "named",
         "spanned",
+        "split",
         "setup-and-snake_case-and-my_var",
         "a--b",
         "a",
@@ -75,6 +77,13 @@ def test_targets_skip_code_and_comments() -> None:
         Unclosed `tick
 
         [real](real.md)
+        Text: ](bare.md) and \\[escaped](escaped.md), [x [y]](nested.md)
+        [wrapped
+        text](wrapped.md)
+
+        [split
+
+        paragraph](split.md)
         """)
     assert targets(text) == [
         (1, "a.md"),
@@ -84,6 +93,8 @@ def test_targets_skip_code_and_comments() -> None:
         (13, "after.md"),
         (13, "guide(v2).md"),
         (21, "real.md"),
+        (22, "nested.md"),
+        (24, "wrapped.md"),
     ]
 
 

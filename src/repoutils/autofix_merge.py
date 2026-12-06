@@ -14,8 +14,9 @@ every unmerged path is on the allowlist (by default ``uv.lock`` and
   ``dependabot_relock``'s lockfile diffing logic.
 
 If any other path conflicts, if a lock file has a modify/delete or mode conflict,
-if both branches changed the same package in ``uv.lock`` to different versions, or
-if ``uv lock`` fails, the merge is aborted cleanly and an error is raised.
+if both branches changed the same package in ``uv.lock`` to different versions, if
+``uv lock`` fails, or if it doesn't keep a package at the versions a branch changed
+it to, the merge is aborted cleanly and an error is raised.
 """
 
 import posixpath
@@ -41,7 +42,7 @@ def _normalize(path: str) -> str:
 
 
 def _git_bytes(*args: str) -> bytes:
-    return subprocess.run(["git", *args], env=git_env(), stdout=subprocess.PIPE, check=True).stdout
+    return subprocess.run(["git", *args], env=git_env(), capture_output=True, check=True).stdout
 
 
 def _git_text(*args: str) -> str:
@@ -105,7 +106,37 @@ def _resolve_uv_lock(path_stages: dict[int, tuple[str, str]]) -> None:
 
     LOCK_PATH.write_text(theirs_lock, encoding="utf-8")
     subprocess.run(["uv", "lock", *uv_args], check=True, capture_output=True, text=True)
+
+    # --upgrade-package only prefers a version, so uv can settle on another one.
+    # Each package either side changed must keep that side's versions.
+    relocked = locked_versions(LOCK_PATH.read_text(encoding="utf-8"))
+    moved = [
+        name
+        for name in sorted(ours_versions.keys() | theirs_versions.keys() | ancestor_versions.keys())
+        if (wanted := _wanted(name, ancestor_versions, ours_versions, theirs_versions)) is not None
+        and relocked.get(name) != wanted
+    ]
+    if moved:
+        raise RuntimeError(
+            f"re-locking {UV_LOCK_STR} didn't keep the versions the branches chose for " + ", ".join(moved)
+        )
     _git_text("add", "--", UV_LOCK_STR)
+
+
+def _wanted(
+    name: str,
+    ancestor: dict[str, tuple[str, ...]],
+    ours: dict[str, tuple[str, ...]],
+    theirs: dict[str, tuple[str, ...]],
+) -> tuple[str, ...] | None:
+    """The versions a side changed name to, or None if neither changed it.
+
+    A package a side dropped needs no check: re-locking drops it if nothing
+    needs it any more."""
+    for side in (ours, theirs):
+        if name in side and side[name] != ancestor.get(name):
+            return side[name]
+    return None
 
 
 def merge(base_ref: str, *, allow_conflict_paths: Sequence[str] = DEFAULT_ALLOW_CONFLICT_PATHS) -> None:

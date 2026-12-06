@@ -348,6 +348,42 @@ def test_aborts_when_uv_lock_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) 
     assert repo.status() == ""
 
 
+@pytest.mark.parametrize(
+    ("relocked", "moved"),
+    [
+        # uv settled on another version of the branch's upgrade.
+        (_lock(("certifi", "1.5"), ("click", "8.1")), "certifi"),
+        # uv moved the base's upgrade back.
+        (_lock(("certifi", "2.0"), ("click", "8.0")), "click"),
+    ],
+)
+def test_aborts_when_relock_moves_a_changed_package(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, relocked: str, moved: str
+) -> None:
+    repo.write("uv.lock", "revision = 1\n" + _lock(("certifi", "1.0"), ("click", "8.0")))
+    repo.commit("init")
+    repo.git("checkout", "-qb", "topic")
+    repo.write("uv.lock", "revision = 3\n" + _lock(("certifi", "2.0"), ("click", "8.0")))
+    topic_head = repo.commit("topic")
+    repo.git("checkout", "-q", "main")
+    repo.write("uv.lock", "revision = 2\n" + _lock(("certifi", "1.0"), ("click", "8.1")))
+    repo.commit("base")
+    repo.git("checkout", "-q", "topic")
+
+    _mock_uv_lock(monkeypatch, write_after=relocked)
+    with pytest.raises(RuntimeError, match=rf"didn't keep the versions the branches chose for {moved}$"):
+        autofix_merge.merge("main")
+    assert not repo.merge_in_progress()
+    assert repo.status() == ""
+    assert repo.git("rev-parse", "HEAD") == topic_head
+
+
+def test_git_failure_carries_its_stderr(repo: Repo) -> None:
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        autofix_merge._git_bytes("cat-file", "blob", "0" * 40)
+    assert excinfo.value.stderr
+
+
 def test_invalid_base_ref_fails_without_aborting(repo: Repo) -> None:
     repo.write("a.txt", "1\n")
     repo.commit("init")

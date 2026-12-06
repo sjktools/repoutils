@@ -547,10 +547,10 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
   It fails unless the run is on a branch other than the default branch, at `--head-sha` if given.
   It then finds the pull request, with `--pr-number` if given, and prints its base branch as `base_branch`.
 - `repoutils autofix merge <base ref>` merges the base branch in `fix.yml` (after `uv` is installed) and needs no GitHub token.
-  When every conflicted path is an allowed lock file (by default `uv.lock` and `.github/workflows/actions.lock`, overridable with `--allow-conflict-path`), it resolves the conflict instead of failing.
+  When every conflicted path is an allowed lock file (`uv.lock` and `.github/workflows/actions.lock`, or only those of the two that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
   For `.github/workflows/actions.lock`, it takes the copy from the base branch so `just fix` can regenerate it for the merged workflows.
   For `uv.lock`, it starts from the copy of the base branch and runs `uv lock` with `--upgrade-package` only for packages that the pull request branch changed relative to the merge base.
-  It aborts the merge and fails on any other conflicted path, on modify/delete or mode conflicts, on packages that both branches changed to different versions, or if `uv lock` fails.
+  It aborts the merge and fails on any other conflicted path, on modify/delete or mode conflicts, on packages that both branches changed to different versions, if `uv lock` fails, or if `uv lock` does not keep a package at the versions that a branch changed it to.
 - `repoutils autofix resolve --run-id <run ID>` is the `resolve` job of `fix-push.yml`.
   It fails unless the run is a finished `workflow_dispatch` run of `fix.yml` on a branch of the repository other than the default branch, or a relock run.
   It finds the pull request, even if the run failed, so that the `report` job can comment on it.

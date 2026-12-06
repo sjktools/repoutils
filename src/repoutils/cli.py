@@ -22,7 +22,11 @@ class Command:
 
 GROUPS: dict[str, list[Command]] = {
     "Repo hygiene": [
-        Command("check-whitespace", "check_whitespace", "Check Git-tracked text files for trailing whitespace"),
+        Command(
+            "check-whitespace",
+            "check_whitespace",
+            "Check Git-tracked text files for trailing whitespace and bad line endings",
+        ),
         Command(
             "check-sentence-per-line", "check_sentence_per_line", "Check Markdown files keep one sentence per line"
         ),

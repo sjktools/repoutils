@@ -32,7 +32,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 
 | Command | What it does |
 | --- | --- |
-| `check-whitespace` | Fails on trailing whitespace, a leading blank line, or a missing or extra final newline in any Git-tracked text file. |
+| `check-whitespace` | Fails on trailing whitespace, a leading blank line, a missing or extra final newline, CRLF line endings, or any other carriage return in any Git-tracked text file. Text files must use LF line endings only. |
 | `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
 | `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
 | `check-prose` | Fails if the prose in a configured Markdown file has long sentences, many joined clauses, or too many short sentences. |

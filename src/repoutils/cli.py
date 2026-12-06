@@ -10,6 +10,8 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from repoutils import terminal
+
 
 @dataclass(frozen=True)
 class Command:
@@ -138,7 +140,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"repoutils: unknown command {args[0]!r}\n\n{usage()}", file=sys.stderr)
         return 2
     # Imported here, as the commands are, to keep `repoutils --help` fast.
-    from repoutils import terminal  # noqa: PLC0415
     from repoutils.config import ConfigError  # noqa: PLC0415
 
     try:

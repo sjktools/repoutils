@@ -138,11 +138,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"repoutils: unknown command {args[0]!r}\n\n{usage()}", file=sys.stderr)
         return 2
     # Imported here, as the commands are, to keep `repoutils --help` fast.
+    from repoutils import terminal  # noqa: PLC0415
     from repoutils.config import ConfigError  # noqa: PLC0415
 
     try:
-        return load(args[0])(args[1:])
+        # A program the command runs, such as microsandbox, may turn off echo,
+        # and Ctrl+C may stop it before it turns echo back on.
+        with terminal.kept():
+            return load(args[0])(args[1:])
     except ConfigError as error:
         # Only what pyproject.toml gets wrong: any other error is a bug, and keeps its traceback.
         print(error, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # 128 + SIGINT, as a shell gives a command that Ctrl+C stopped.
+        print(file=sys.stderr)
+        return 130

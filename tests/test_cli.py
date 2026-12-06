@@ -332,6 +332,17 @@ def test_other_value_error_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) 
         cli.main(["check-prose"])
 
 
+def test_ctrl_c_exits_130_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(argv: list[str]) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "load", lambda name: run)
+    assert cli.main(["agy-usage"]) == 130
+    assert capsys.readouterr().err == "\n"
+
+
 def test_labels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     # A project with no labels fails before anything talks to GitHub.
     monkeypatch.chdir(tmp_path)

@@ -314,9 +314,17 @@ blame-ignore-revs-check target=env("BLAME_IGNORE_REVS_TARGET", "HEAD"):
     _recipe(
         "check-pins",
         """
-# Check that every workflow and local action pins the uv version pyproject.toml requires and the just version the justfile requires
+# Check uv and just pins in workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:
     uv run repoutils check-pins
+""",
+    ),
+    _recipe(
+        "pins-fix",
+        """
+# Update outdated action version references in Markdown files to match uv.lock
+pins-fix:
+    uv run repoutils check-pins --fix
 """,
     ),
     _recipe(
@@ -416,8 +424,8 @@ actions-lock:
     ),
     _aggregate(
         "fix",
-        "# Reformat code, autofix lint issues, collapse doubled spaces in prose and update actions.lock",
-        "fmt just-fmt lint-fix doubled-spaces-fix actions-lock",
+        "# Reformat code, autofix lint issues, collapse doubled spaces in prose, update Markdown action references and update actions.lock",
+        "fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock",
     ),
     _aggregate(
         "ci",
@@ -438,6 +446,7 @@ FIX_CHECK_PAIRS = (
     ("actions-lock", "actions-lock-check"),
     ("requirements-fix", "requirements-check"),
     ("doubled-spaces-fix", "doubled-spaces-check"),
+    ("pins-fix", "check-pins"),
 )
 
 # The variable that the standard recipes run repoutils with.

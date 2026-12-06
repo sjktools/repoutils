@@ -1672,3 +1672,114 @@ def test_bump_pr_leaves_no_branch_if_committing_a_new_pr_fails(
     assert not git(down, "status", "--porcelain")
     assert not git(down, "branch", "--list", BRANCH)
     assert (down / "pyproject.toml").read_text() == DOWNSTREAM
+
+
+def test_bump_pr_updates_markdown_action_references(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    with_actions(down)
+    (down / "README.md").write_text(
+        "Use `u/up/.github/actions/a@v0.3.0` and `u/up/.github/actions/a@v0.3.0`.\n"
+        "Also `u/up/.github/actions/b@v0.3.0`.\n"
+        "Already `u/up/.github/actions/c@v0.4.0`.\n",
+        encoding="utf-8",
+    )
+    git(down, "add", "README.md")
+    git(down, "commit", "--quiet", "--message", "docs")
+    fakes = Fakes(monkeypatch)
+    assert downstream.run(PR_ARGS) == 0
+    out = capsys.readouterr().out
+    assert "README.md" in out
+    assert git(down, "show", f"{BRANCH}:README.md") == (
+        "Use `u/up/.github/actions/a@v0.4.0` and `u/up/.github/actions/a@v0.4.0`.\n"
+        "Also `u/up/.github/actions/b@v0.4.0`.\n"
+        "Already `u/up/.github/actions/c@v0.4.0`."
+    )
+    body = str(fakes.created[0]["body"])
+    assert body.count("- `README.md`: `u/up/.github/actions/a@v0.3.0` to `@v0.4.0`") == 1
+    assert "- `README.md`: `u/up/.github/actions/b@v0.3.0` to `@v0.4.0`" in body
+    assert "actions/c@" not in body
+
+
+def test_bump_pr_when_only_markdown_action_references_are_stale(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    (down / "pyproject.toml").write_text(DOWNSTREAM.replace("0.3.0", "0.4.0"), encoding="utf-8")
+    (down / "uv.lock").write_text(lock_text("0.4.0"), encoding="utf-8")
+    (down / "README.md").write_text("Use `u/up/.github/actions/a@v0.3.0`.\n", encoding="utf-8")
+    git(down, "add", "--all")
+    git(down, "commit", "--quiet", "--message", "pins current")
+    fakes = Fakes(monkeypatch)
+    (upstream / "new.lock").write_text(lock_text("0.4.0"), encoding="utf-8")
+    assert downstream.run([*PR_ARGS, "--lock-file", "new.lock"]) == 0
+    out = capsys.readouterr().out
+    assert "Bumped pkg's actions from v0.3.0 to v0.4.0 in README.md" in out
+    assert git(down, "show", f"{BRANCH}:README.md") == "Use `u/up/.github/actions/a@v0.4.0`."
+    body = str(fakes.created[0]["body"])
+    assert "Bumps the actions of [pkg]" in body
+    assert "- `README.md`: `u/up/.github/actions/a@v0.3.0` to `@v0.4.0`" in body
+
+
+@pytest.mark.parametrize("name", ["café.md", " leading space.md"])
+def test_bump_pr_updates_a_markdown_file_with_an_unusual_name(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Git quotes a name that isn't ASCII unless asked for NUL-separated output,
+    # and stripping the output would change a name that starts with a space.
+    down = upstream / "down"
+    (down / name).write_text("Use `u/up/.github/actions/a@v0.3.0`.\n", encoding="utf-8")
+    git(down, "add", name)
+    git(down, "commit", "--quiet", "--message", "docs")
+    Fakes(monkeypatch)
+    assert downstream.run(PR_ARGS) == 0
+    assert git(down, "show", f"{BRANCH}:{name}") == "Use `u/up/.github/actions/a@v0.4.0`."
+
+
+def test_bump_refuses_to_lower_markdown_action_reference(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    (down / "README.md").write_text("Use `u/up/.github/actions/a@v0.5.0`.\n", encoding="utf-8")
+    git(down, "add", "README.md")
+    git(down, "commit", "--quiet", "--message", "newer doc ref")
+    Fakes(monkeypatch)
+    assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
+    assert "newer than 0.4.0, and bump never lowers a ref" in capsys.readouterr().err
+
+
+def test_bump_dev_leaves_markdown_action_references_untouched(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    down = upstream / "down"
+    with_actions(down)
+    readme = "Use `u/up/.github/actions/a@v0.3.0`.\n"
+    (down / "README.md").write_text(readme, encoding="utf-8")
+    git(down, "add", "README.md")
+    git(down, "commit", "--quiet", "--message", "docs")
+    Fakes(monkeypatch)
+    assert (
+        downstream.run(
+            ["bump", "--version", DEV, "--commit", COMMIT, "--directory", "down", "--pr", "--repo", "d/down"]
+        )
+        == 0
+    )
+    assert (down / "README.md").read_text(encoding="utf-8") == readme
+
+
+def test_bump_rolls_back_markdown_files_on_failure(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    readme = "Use `u/up/.github/actions/a@v0.3.0`.\n"
+    (down / "README.md").write_text(readme, encoding="utf-8")
+    git(down, "add", "README.md")
+    git(down, "commit", "--quiet", "--message", "docs")
+    Fakes(monkeypatch)
+
+    def failing_lock(*_args: object, **_kwargs: object) -> NoReturn:
+        raise RuntimeError("lock failed")
+
+    monkeypatch.setattr(downstream_pins, "lock", failing_lock)
+    assert downstream.run(["bump", "--version", "0.4.0", "--directory", "down"]) == 1
+    assert "lock failed" in capsys.readouterr().err
+    assert (down / "README.md").read_text(encoding="utf-8") == readme

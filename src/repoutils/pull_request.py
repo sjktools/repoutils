@@ -22,11 +22,17 @@ from repoutils import checkout, github
 REMOTE = "origin"
 
 
-def git(root: Path, *args: str) -> str:
-    """The output of a Git command run in root, raising CalledProcessError if it fails."""
+def git_output(root: Path, *args: str) -> str:
+    """The whole output of a Git command run in root, raising CalledProcessError if it fails."""
     # Without the variables that would point Git at another repository than root's.
     env = checkout.git_env()
-    return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout
+
+
+def git(root: Path, *args: str) -> str:
+    """The output of a Git command run in root, without surrounding whitespace,
+    raising CalledProcessError if it fails."""
+    return git_output(root, *args).strip()
 
 
 def open_pr(repo: str, branch: str, token: str) -> str | None:

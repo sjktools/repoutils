@@ -352,21 +352,21 @@ def test_aborts_when_uv_lock_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) 
     ("relocked", "moved"),
     [
         # uv settled on another version of the branch's upgrade.
-        (_lock(("certifi", "1.5"), ("click", "8.1")), "certifi"),
+        (_lock(("certifi", "1.5"), ("click", "8.1"), ("idna", "3.0")), "certifi"),
         # uv moved the base's upgrade back.
-        (_lock(("certifi", "2.0"), ("click", "8.0")), "click"),
+        (_lock(("certifi", "2.0"), ("click", "8.0"), ("idna", "3.0")), "click"),
     ],
 )
 def test_aborts_when_relock_moves_a_changed_package(
     repo: Repo, monkeypatch: pytest.MonkeyPatch, relocked: str, moved: str
 ) -> None:
-    repo.write("uv.lock", "revision = 1\n" + _lock(("certifi", "1.0"), ("click", "8.0")))
+    repo.write("uv.lock", "revision = 1\n" + _lock(("certifi", "1.0"), ("click", "8.0"), ("idna", "3.0")))
     repo.commit("init")
     repo.git("checkout", "-qb", "topic")
-    repo.write("uv.lock", "revision = 3\n" + _lock(("certifi", "2.0"), ("click", "8.0")))
+    repo.write("uv.lock", "revision = 3\n" + _lock(("certifi", "2.0"), ("click", "8.0"), ("idna", "3.0")))
     topic_head = repo.commit("topic")
     repo.git("checkout", "-q", "main")
-    repo.write("uv.lock", "revision = 2\n" + _lock(("certifi", "1.0"), ("click", "8.1")))
+    repo.write("uv.lock", "revision = 2\n" + _lock(("certifi", "1.0"), ("click", "8.1"), ("idna", "3.0")))
     repo.commit("base")
     repo.git("checkout", "-q", "topic")
 

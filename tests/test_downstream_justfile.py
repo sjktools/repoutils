@@ -263,7 +263,7 @@ def test_sync_preserves_detached_section_comments(tmp_path: Path) -> None:
     assert result.path == "justfile"
     assert result.remaining == ()
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
-    assert "# Section header comment\n\n# Pin every action" in updated
+    assert "# Section header comment\n\n# Old doc\nactions-lock:\n    uv run repoutils actions-lock\n" in updated
     _assert_just_fmt_clean(tmp_path / "justfile")
 
 
@@ -418,7 +418,12 @@ def test_parse_blocks_skips_strings_comments_and_continuations() -> None:
         "c := 'one' + \\",
         "    'two'",
         "d := `echo ':'`  # e: f",
-        'g := "unterminated',
+        'g := "',
+        "fake:",
+        '    \\\\"',
+        "h := '",
+        "fake2:",
+        "'",
         "",
         "[private]",
         "# Doc",
@@ -429,7 +434,7 @@ def test_parse_blocks_skips_strings_comments_and_continuations() -> None:
     assert [block.name for block in blocks] == ["quiet"]
     block = blocks[0]
     assert (block.quiet, block.has_attributes, block.params, block.deps) == (True, True, "param='a:b'", " dep")
-    assert block.comment_start == 9
+    assert block.comment_start == 14
 
 
 def test_header_colon_ignores_comments_and_quoted_colons() -> None:
@@ -437,6 +442,8 @@ def test_header_colon_ignores_comments_and_quoted_colons() -> None:
     assert downstream_justfile._header_colon("a # b: c") is None
     assert downstream_justfile._header_colon("a x=':' (y):") == 11
     assert downstream_justfile._header_colon("a") is None
+    assert downstream_justfile._header_colon('a x="\\":":') == 9
+    assert downstream_justfile._header_colon('a x="') is None
 
 
 def test_split_deps_needs_spaces_around_subsequent_marker() -> None:
@@ -501,3 +508,25 @@ def test_sync_reports_a_justfile_that_is_not_utf8(tmp_path: Path, monkeypatch: p
     result = downstream_justfile.sync(tmp_path, "repoutils")
     assert result.path is None
     assert result.remaining[0].startswith("Couldn't decode `justfile` as UTF-8")
+
+
+def test_sync_adds_the_standard_comment_to_an_uncommented_recipe(tmp_path: Path) -> None:
+    _make_project(tmp_path, _standard_justfile(override={"actions-lock": "actions-lock:\n    gh actions-lock\n"}))
+    assert downstream_justfile.sync(tmp_path, "repoutils").remaining == ()
+    assert (tmp_path / "justfile").read_text(encoding="utf-8") == _standard_justfile()
+
+
+def test_find_justfile_ignores_case(tmp_path: Path) -> None:
+    (tmp_path / "JUSTFILE").write_text("", encoding="utf-8")
+    (tmp_path / "justfile.bak").write_text("", encoding="utf-8")
+    assert downstream_justfile.find_justfile(tmp_path) == tmp_path / "JUSTFILE"
+
+
+def test_sync_leaves_a_symlinked_justfile(tmp_path: Path) -> None:
+    text = _standard_justfile(drop={"pins-fix"})
+    _make_project(tmp_path, text, filename="recipes.just")
+    (tmp_path / "justfile").symlink_to("recipes.just")
+    result = downstream_justfile.sync(tmp_path, "repoutils")
+    assert result.path is None
+    assert result.remaining[0] == "`justfile` is a symlink, so it was left as it is."
+    assert (tmp_path / "recipes.just").read_text(encoding="utf-8") == text

@@ -335,7 +335,7 @@ A downstream project needs no workflow of its own, but it must use `uv`.
   It also runs by hand, with the version as input.
   A `release: published` trigger does not work if a `GITHUB_TOKEN` creates the release, because GitHub starts no workflow for an event that a `GITHUB_TOKEN` causes.
 - The workflow has four jobs, and each job runs one composite action from this repository.
-  The actions run `repoutils` from their own commit with the `python3` of the runner, and install nothing but `uv` and the `gh-actions-lock` extension of `gh`.
+  The actions run `repoutils` from their own commit with the `python3` of the runner, and install nothing but `uv`, `just` and the `gh-actions-lock` extension of `gh`.
 - The `plan` job runs the `downstream-plan` action, which runs `downstream plan`.
   The command gives the repositories as a job matrix, and works out the version from the event that started the run.
 - The `bump` job runs the `downstream-bump` action once for each downstream project.
@@ -413,6 +413,8 @@ That run publishes a dev version of `main` to TestPyPI.
   It fails if the file locks an action at another commit than `actions.lock` does, for an action whose ref the bump does not change.
   Both need `gh` with the `gh-actions-lock` extension, and a token that can read the repositories of the actions.
 - When bumping `repoutils` itself, it reads the justfile of the downstream project with `just --dump --dump-format json`, which evaluates no assignments or recipes, and applies safe text-only edits to bring it up to the new standard.
+  It does this only when the justfile has a `check-justfile` recipe that `[tool.repoutils.justfile]` `omit` doesn't list, and leaves a justfile that is a symbolic link as it is.
+  It needs `just` on the `PATH`, or the one that `--just` names, and prints each problem that it leaves in the justfile.
   It adds missing standard recipes, adds missing standard dependencies to `check`, `fix`, `ci` and `patch-coverage`, and replaces an unmodified outdated standard recipe, while respecting `[tool.repoutils.justfile]` settings.
   It leaves a hand-edited recipe or other unsafe change as it is, and lists both the applied changes and any remaining `check-justfile` problems in the body of the pull request.
 - It does nothing if every pin and every `uses:` of the upstream repository is already at the version, and fails if any pin is newer.

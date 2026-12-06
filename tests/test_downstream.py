@@ -1843,7 +1843,9 @@ def test_bump_pr_dev_updates_justfile_for_repoutils(upstream: Path, monkeypatch:
     assert "- `justfile`: add `pins-fix` recipe" in body
 
 
-def test_bump_pr_reports_unfixable_justfile_problems_in_body(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bump_pr_reports_unfixable_justfile_problems_in_body(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     original = _outdated_justfile().replace(
         "actions-lock:\n    gh actions-lock\n",
         "actions-lock:\n    gh actions-lock --custom\n",
@@ -1851,6 +1853,7 @@ def test_bump_pr_reports_unfixable_justfile_problems_in_body(upstream: Path, mon
     down = _repoutils_downstream(upstream, original)
     fakes = Fakes(monkeypatch)
     assert downstream.run(PR_ARGS) == 0
+    assert "Left in the justfile: `actions-lock` doesn't run `repoutils actions-lock`." in capsys.readouterr().err
     committed = git(down, "show", "downstream/repoutils-0.4.0:justfile")
     assert "gh actions-lock --custom" in committed
     body = str(fakes.created[0]["body"])

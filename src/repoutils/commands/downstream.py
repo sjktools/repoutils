@@ -320,6 +320,8 @@ def bump(
         # The pins were already at the dev version, so only the source moved.
         what, change = f"{package}'s source", f"to {index_name}"
     print(f"Bumped {what} {change} in {', '.join(names)}")
+    for problem in justfile_result.remaining:
+        print(f"Left in the justfile: {problem}", file=sys.stderr)
     if not pr:
         return 0
 

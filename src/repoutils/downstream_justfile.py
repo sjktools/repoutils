@@ -17,8 +17,8 @@ from repoutils.commands import check_justfile
 from repoutils.commands.requirements_min_versions import normalize_package_name
 from repoutils.justfile_standard import RECIPES, Recipe
 
-# The names `just` looks for in a directory, in the order `just` checks them.
-JUSTFILE_NAMES = ("justfile", "Justfile", ".justfile", ".Justfile")
+# The names `just` looks for in a directory, in any case.
+JUSTFILE_NAMES = ("justfile", ".justfile")
 # The package whose standard justfile `downstream bump` syncs.
 PACKAGE = "repoutils"
 
@@ -65,10 +65,9 @@ def find_justfile(directory: Path) -> Path | None:
     """
     if not directory.is_dir():
         return None
-    entries = {entry.name: entry for entry in directory.iterdir() if entry.is_file()}
-    for name in JUSTFILE_NAMES:
-        if name in entries:
-            return entries[name]
+    for entry in sorted(directory.iterdir()):
+        if entry.name.lower() in JUSTFILE_NAMES and entry.is_file():
+            return entry
     return None
 
 
@@ -87,17 +86,20 @@ def _skip_quoted(text: str, start: int) -> int:
     return i
 
 
-def _scan_triple_quote(line: str, quote: str | None) -> str | None:
-    """Update triple-quote state across line, returning the open delimiter or None."""
+def _scan_quotes(line: str, quote: str | None) -> str | None:
+    """Update quote state across line, returning the delimiter of a string still open at its end, or None.
+
+    Any just string can span lines, not only a triple-quoted one.
+    """
     i = 0
     length = len(line)
     while i < length:
         if quote is not None:
-            if quote == '"""' and line[i] == "\\":
+            if quote in ('"', '"""') and line[i] == "\\":
                 i += 2
                 continue
             if line.startswith(quote, i):
-                i += 3
+                i += len(quote)
                 quote = None
                 continue
             i += 1
@@ -110,8 +112,7 @@ def _scan_triple_quote(line: str, quote: str | None) -> str | None:
             i += 3
             continue
         if char in ('"', "'", "`"):
-            i = _skip_quoted(line, i)
-            continue
+            quote = char
         i += 1
     return quote
 
@@ -147,14 +148,14 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
     total = len(lines)
     pending_start: int | None = None
     has_attributes = False
-    triple_quote: str | None = None
+    open_quote: str | None = None
     in_continuation = False
 
     while i < total:
         line = lines[i]
-        if triple_quote is not None or in_continuation:
-            triple_quote = _scan_triple_quote(line, triple_quote)
-            in_continuation = triple_quote is None and line.rstrip().endswith("\\")
+        if open_quote is not None or in_continuation:
+            open_quote = _scan_quotes(line, open_quote)
+            in_continuation = open_quote is None and line.rstrip().endswith("\\")
             pending_start = None
             has_attributes = False
             i += 1
@@ -223,8 +224,8 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
                 continue
 
         # Assignment, directive, or unrecognized top-level line.
-        triple_quote = _scan_triple_quote(line, None)
-        in_continuation = triple_quote is None and line.rstrip().endswith("\\")
+        open_quote = _scan_quotes(line, None)
+        in_continuation = open_quote is None and line.rstrip().endswith("\\")
         pending_start = None
         has_attributes = False
         i += 1
@@ -429,6 +430,8 @@ def sync(directory: Path, package: str, *, just: str = "just") -> Result:
     if not initial_remaining:
         return Result()
 
+    if justfile_path.is_symlink():
+        return Result(remaining=(f"`{rel}` is a symlink, so it was left as it is.", *initial_remaining))
     raw = justfile_path.read_bytes()
     try:
         text = raw.decode("utf-8")
@@ -450,7 +453,11 @@ def sync(directory: Path, package: str, *, just: str = "just") -> Result:
         block = blocks_by_name.get(recipe.name)
         if block is not None and _can_replace(block, lines, recipe):
             replacement = settings.text(recipe).rstrip("\n").split("\n")
-            lines = lines[: block.comment_start] + replacement + lines[block.end_line :]
+            if block.comment_start < block.header_start:
+                # Keep the recipe's own comment, which may say more than the standard one.
+                while replacement[0].startswith("#"):
+                    replacement.pop(0)
+            lines = lines[: block.header_start] + replacement + lines[block.end_line :]
             changes.append(f"- `{rel}`: update `{recipe.name}` recipe")
 
     # 2. Add missing standard recipes in RECIPES order.

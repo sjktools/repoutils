@@ -21,7 +21,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/cli.py` is the entry point.
   `GROUPS` lists every command with its module and one-line summary, and `main()` dispatches to that module's `run(argv) -> int`.
   It puts back the terminal settings that standard input had, using `src/repoutils/terminal.py`, as a program a command runs (such as microsandbox) may turn off echo and be stopped by Ctrl+C before it turns echo back on.
-  It exits with code `130` and no traceback on Ctrl+C.
+  It leaves Ctrl+C's `KeyboardInterrupt` traceback alone, as it shows where a command that hung was.
 - `src/repoutils/commands/<name>.py` is one module per command (`check-pins` is `check_pins.py`).
   Each parses its own arguments in `run()` with `argparse`, using `prog="repoutils <command>"`.
   Most also have a `main()` with plain parameters that the tests call directly.

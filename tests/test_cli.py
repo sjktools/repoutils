@@ -332,15 +332,14 @@ def test_other_value_error_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) 
         cli.main(["check-prose"])
 
 
-def test_ctrl_c_exits_130_without_a_traceback(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_ctrl_c_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The traceback shows where a command that hung was, so it isn't swallowed.
     def run(argv: list[str]) -> int:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "load", lambda name: run)
-    assert cli.main(["agy-usage"]) == 130
-    assert capsys.readouterr().err == "\n"
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["agy-usage"])
 
 
 def test_labels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

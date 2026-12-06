@@ -151,7 +151,3 @@ def main(argv: list[str] | None = None) -> int:
         # Only what pyproject.toml gets wrong: any other error is a bug, and keeps its traceback.
         print(error, file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
-        # 128 + SIGINT, as a shell gives a command that Ctrl+C stopped.
-        print(file=sys.stderr)
-        return 130

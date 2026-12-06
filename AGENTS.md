@@ -56,6 +56,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   It also adds a `[tool.uv.sources]` entry that takes a dev version (a test build) from TestPyPI.
   `src/repoutils/downstream_actions.py` moves a downstream's `uses:` of the upstream's actions to the release's tag, and regenerates its `actions.lock`.
   It moves them to a dev version's commit instead, as a dev version has no tag.
+  `src/repoutils/downstream_justfile.py` brings a downstream's `justfile` up to the standard when `downstream bump` bumps `repoutils` itself, using `just --dump --dump-format json` and text-only edits.
   `src/repoutils/downstream_prs.py` finds the open PRs of earlier `downstream bump --pr` runs, rebuilds one for the same version when it is behind its base and untouched, and closes or comments on earlier ones.
   A dev version's bump opens a draft test PR with its own marker and branch prefix, so a release's bump and a test bump never close or comment on each other's PRs.
   `src/repoutils/downstream_plan.py` is `downstream plan`, which works out the version a Bump downstream run bumps to from the event that started it.

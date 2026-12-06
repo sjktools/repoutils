@@ -34,6 +34,7 @@ from repoutils import (
     config,
     downstream_actions,
     downstream_finish,
+    downstream_justfile,
     downstream_pins,
     downstream_plan,
     downstream_prs,
@@ -123,15 +124,17 @@ def bump(
     actions_lock_file: Path | None = None,
     marker: str = "",
     commit: str | None = None,
+    just: str = "just",
 ) -> int:
     """Move directory's pins of package to version, and re-lock its uv.lock,
     or copy lock_file over it if given. Move its uses of upstream's actions to
     the release's tag, or for a dev version, to commit, and regenerate its
     actions.lock, or copy actions_lock_file over it, and verify it, if given.
     For a release, also update pinned references to upstream's actions in
-    Markdown files. For a dev version, also make it take package from
-    TestPyPI. With pr, commit that to a new branch of repo, push it and open a
-    pull request whose body starts with marker."""
+    Markdown files. When bumping repoutils, also bring directory's justfile up
+    to the standard where safe. For a dev version, also make it take package
+    from TestPyPI. With pr, commit that to a new branch of repo, push it and
+    open a pull request whose body starts with marker."""
     ref = downstream_actions.target(version, commit)
     dev = downstream_pins.is_dev(version)
     index = downstream_pins.index_url(version)
@@ -241,8 +244,9 @@ def bump(
     # gh actions-lock or uv lock could edit any of them.
     workflows = check_pins.workflow_files(directory)
     md_paths = sorted({directory / item.file for item in md_using})
+    justfile_path = downstream_justfile.find_justfile(directory) if downstream_justfile.applies(package) else None
     texts = {pyproject: pyproject.read_bytes()}
-    for path in [lockfile, actions_lock, *workflows, *md_paths]:
+    for path in [lockfile, actions_lock, *workflows, *md_paths, *([justfile_path] if justfile_path else [])]:
         if path.is_file():
             texts[path] = path.read_bytes()
     try:
@@ -252,7 +256,11 @@ def bump(
         # stale() finds nothing to move unless there's a ref.
         moved_files = downstream_actions.move(directory, ref or "", using)
         moved_md = markdown_actions.replace(directory, [(item, ref or "") for item in md_using])
-        ours = {path: path.read_bytes() for path in [pyproject, *workflows, *md_paths]}
+        justfile_result = downstream_justfile.sync(directory, package, just=just)
+        ours = {
+            path: path.read_bytes()
+            for path in [pyproject, *workflows, *md_paths, *([justfile_path] if justfile_path else [])]
+        }
         relocked_actions = False
         if using:
             # Before uv lock, so it runs before any of the downstream's code.
@@ -282,6 +290,7 @@ def bump(
             + (["uv.lock"] if relocked else [])
             + actions_names
             + moved_md
+            + ([justfile_result.path] if justfile_result.path is not None else [])
         )
         if pr:
             # prepare() saw a clean tree, so anything else changed came from this run.
@@ -322,12 +331,15 @@ def bump(
     # Each action once for each file, however many steps use it.
     changes += dict.fromkeys(f"- `{use.file}`: `{use.action}@{use.ref}` to `@{ref}`" for use in using)
     changes += dict.fromkeys(f"- `{item.file}`: `{item.action}@{item.ref}` to `@{ref}`" for item in md_using)
+    changes += justfile_result.changes
     pins = "\n".join(changes)
     # The run this is part of, in a workflow of the upstream's.
     run_id = os.environ.get("GITHUB_RUN_ID")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run = f" in {server}/{upstream}/actions/runs/{run_id}" if run_id else ""
-    left_open = "".join(f"{note}\n\n" for note in _left_open(package, kept))
+    notes = "".join(
+        f"{note}\n\n" for note in [*downstream_justfile.pr_notes(justfile_result), *_left_open(package, kept)]
+    )
     # What the bump moved, if not the pins.
     of = "" if moving else "the actions of " if using or md_using else "the source of "
     title = f"Bump {package} to {version}"
@@ -340,7 +352,7 @@ def bump(
         f"which [{upstream}](https://github.com/{upstream}) released.\n\n"
         f"{pins}\n\n"
         f"{index_name}'s provenance names {upstream} as the trusted publisher of each of the release's files.\n\n"
-        f"{left_open}"
+        f"{notes}"
         f"Opened by `repoutils downstream bump --pr`{run}."
     )
     if rebuilding is not None:
@@ -513,6 +525,7 @@ def main(argv: list[str]) -> int:
         "It also moves each uses: of an action from the upstream's repository, in the workflows and local "
         "actions, to the tag v<version>, updates pinned references to those actions in Markdown files, and "
         "regenerates .github/workflows/actions.lock with gh actions-lock, if there is one. "
+        "When bumping repoutils itself, it also updates the downstream's justfile to match the standard where safe. "
         "First it checks that PyPI's provenance names the upstream's repository as the "
         "trusted publisher of each of the release's files. It does nothing if every pin and uses: is already at "
         "the version, and fails if one is newer, or a uses: of the upstream's actions is at a ref that isn't a "
@@ -573,6 +586,7 @@ def main(argv: list[str]) -> int:
         "ones, and link the ones it leaves open from that pull request",
     )
     bump_parser.add_argument("--repo", help="the downstream's owner/name, which --pr needs")
+    bump_parser.add_argument("--just", default="just", help="the just to run (default: just, from the PATH)")
     finish_parser = subparsers.add_parser(
         "finish",
         help="wait for the checks on a bump's pull request, re-running failed jobs, and close a test one if they pass",
@@ -664,6 +678,7 @@ def main(argv: list[str]) -> int:
             actions_lock_file=args.actions_lock_file,
             marker=marker,
             commit=args.commit,
+            just=args.just,
         )
     except subprocess.CalledProcessError as e:
         # A command run without capturing its output (uv lock) has already shown its stderr.

@@ -84,6 +84,11 @@ def test_targets_skip_code_and_comments() -> None:
         [split
 
         paragraph](split.md)
+        <!--
+        ```
+        -->
+        [after-comment](after-comment.md) <!-- a --> [mid](mid.md) <!-- b
+        [hidden2](hidden2.md) --> [end](end.md)
         """)
     assert targets(text) == [
         (1, "a.md"),
@@ -95,6 +100,9 @@ def test_targets_skip_code_and_comments() -> None:
         (21, "real.md"),
         (22, "nested.md"),
         (24, "wrapped.md"),
+        (32, "after-comment.md"),
+        (32, "mid.md"),
+        (33, "end.md"),
     ]
 
 

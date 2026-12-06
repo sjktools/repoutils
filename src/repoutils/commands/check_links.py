@@ -34,7 +34,7 @@ from urllib.parse import unquote
 
 from repoutils import config
 from repoutils.docstrings import summary
-from repoutils.markdown import INLINE_CODE_RE, UnreadableError, fenced, read_text
+from repoutils.markdown import INLINE_CODE_RE, UnreadableError, fence_marker, read_text
 
 DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 MARKDOWN_SUFFIXES = (".md", ".markdown")
@@ -54,7 +54,6 @@ _DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<([^>\n]*)>|(\S+)
 _SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _ATX_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 _HTML_ID_RE = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
-_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # A code span, which may run over the lines of one paragraph, but not over a blank line.
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 _LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
@@ -67,10 +66,48 @@ def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
 
 
+def _uncommented(line: str, in_comment: bool) -> tuple[str, bool]:
+    """The line with its comments' text blanked, and whether a comment is still open at its end."""
+    kept = []
+    while line:
+        if in_comment:
+            end = line.find("-->")
+            if end < 0:
+                kept.append(" " * len(line))
+                break
+            kept.append(" " * (end + 3))
+            line, in_comment = line[end + 3 :], False
+        else:
+            start = line.find("<!--")
+            if start < 0:
+                kept.append(line)
+                break
+            kept.append(line[:start] + "    ")
+            line, in_comment = line[start + 4 :], True
+    return "".join(kept), in_comment
+
+
 def _prose(text: str, *, mask_code: bool) -> list[str]:
-    """The text's lines, with code fences' lines and comments blanked, and code spans too if mask_code."""
-    lines = [("" if in_fence else line) for line, in_fence in fenced(text.splitlines())]
-    joined = _COMMENT_RE.sub(_blank, "\n".join(lines))
+    """The text's lines, with code fences' lines and comments blanked, and code spans too if mask_code.
+
+    A fence marker inside a comment doesn't open a fence, and a comment marker inside a fence doesn't open a comment.
+    """
+    lines: list[str] = []
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for line in text.splitlines():
+        marker = fence_marker(line)
+        if fence is not None:
+            if marker and marker[0] == fence[0] and marker[1] >= fence[1] and not line.strip().strip(fence[0]):
+                fence = None
+            lines.append("")
+        elif marker is not None and not in_comment:
+            fence = marker
+            lines.append("")
+        else:
+            uncommented, in_comment = _uncommented(line, in_comment)
+            lines.append(uncommented)
+    joined = "\n".join(lines)
     if mask_code:
         joined = _CODE_SPAN_RE.sub(_blank, joined)
     return joined.split("\n")

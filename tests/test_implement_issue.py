@@ -1,6 +1,8 @@
 """Tests for repoutils.commands.implement_issue."""
 
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +148,7 @@ def test_main_pushes_and_opens_a_draft(
     assert calls[0]["isolate"] is False
     assert calls[0]["read_only"] is False
     assert calls[0]["setup"] == []
+    assert calls[0]["memory"] == "4G"
     assert "Please." in calls[0]["prompt"]
     assert "locked environment is installed and on `PATH`" not in calls[0]["prompt"]
     assert created == [
@@ -173,7 +176,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         pull_request, "create", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not open"))
     )
 
-    assert implement_issue.main([URL, "--isolate", "--branch-prefix", "fix/", "--dry-run"]) == 0
+    assert implement_issue.main([URL, "--isolate", "--branch-prefix", "fix/", "--memory", "8G", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "+++ b/new/file.py" in out
     assert out.endswith("\nAdd a thing\n\nCloses #7.\n\n## Summary\n\nAdded a thing.\n")
@@ -183,6 +186,8 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert calls[0]["name_prefix"] == "implement-issue"
     assert calls[0]["read_only"] is False
     assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert calls[0]["memory"] == "8G"
+    assert not calls[0]["repo_dir"].parent.exists()
     assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
 
 
@@ -201,11 +206,68 @@ def test_main_refuses_the_change(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent(edits, [], plant_git=bool(edits)))
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(issue_agent, "run_antigravity", _agent(edits, calls, plant_git=bool(edits)))
     assert implement_issue.main([URL, "--on-host", *args]) == 1
     err = capsys.readouterr().err
     assert error in err
     assert ("Ignoring the Git files" in err) == bool(edits)
+    # A change it refuses is kept, but there's nothing to keep when agy changed nothing.
+    work: Path = calls[0]["repo_dir"]
+    assert work.exists() == bool(edits)
+    assert ("Kept the copy agy worked on" in err) == bool(edits)
+    shutil.rmtree(work.parent, ignore_errors=True)
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_keeps_the_work_when_agy_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    works: list[Path] = []
+
+    def fail(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        works.append(repo_dir)
+        (repo_dir / "app.py").write_text("x = 3\n")
+        raise RuntimeError("Antigravity exited with code 255.")
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fail)
+    assert implement_issue.main([URL, "--on-host"]) == 1
+    err = capsys.readouterr().err
+    work = works[0]
+    assert (work / "app.py").read_text() == "x = 3\n"
+    assert f"Kept the copy agy worked on in {work}, and the clone it came from in {work.parent / 'repo'}." in err
+    assert f"`git --git-dir={work.parent / 'repo' / '.git'} --work-tree={work} status`" in err
+    assert f"Delete {work.parent} when you're done with it." in err
+    status = subprocess.run(
+        ["git", f"--git-dir={work.parent / 'repo' / '.git'}", f"--work-tree={work}", "status", "--short"],
+        env=git_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert status.stdout == " M app.py\n"
+    shutil.rmtree(work.parent)
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_removes_the_clone_when_cloning_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made: list[Path] = []
+    real = tempfile.TemporaryDirectory
+
+    def recording(**kw: Any) -> tempfile.TemporaryDirectory[str]:
+        tmp = real(**kw)
+        made.append(Path(tmp.name))
+        return tmp
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", recording)
+    monkeypatch.setattr(pull_request, "prepare", lambda *a: (_ for _ in ()).throw(RuntimeError("no base")))
+    assert implement_issue.main([URL, "--on-host"]) == 1
+    err = capsys.readouterr().err
+    assert "no base" in err
+    assert "Kept" not in err
+    assert not made[0].exists()
 
 
 @pytest.mark.usefixtures("no_links", "origin")
@@ -244,6 +306,7 @@ def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> No
         (["--on-host", "--agy-cmd", " "], "--agy-cmd must not be empty."),
         (["--on-host", "--max-lines", "0"], "--max-lines must be at least 1."),
         (["--on-host", "--setup", "uv sync"], "--setup and --no-setup need --isolate"),
+        (["--on-host", "--memory", "8G"], "--memory needs --isolate"),
     ],
 )
 def test_main_rejects_options(args: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:

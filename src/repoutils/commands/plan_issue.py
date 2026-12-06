@@ -64,6 +64,7 @@ def _run(args: argparse.Namespace) -> int:
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
+    agy_sandbox.validate_memory_args(args)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -100,6 +101,7 @@ def _run(args: argparse.Namespace) -> int:
         issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--depth", "1"])
 
         setup = agy_sandbox.setup_steps(args, repo_dir)
+        memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
@@ -116,6 +118,7 @@ def _run(args: argparse.Namespace) -> int:
             name_prefix="plan-issue",
             read_only=True,
             setup=setup,
+            memory=memory,
         )
 
     if args.dry_run:
@@ -181,6 +184,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
     agy_sandbox.add_setup_arguments(parser)
+    agy_sandbox.add_memory_argument(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

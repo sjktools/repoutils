@@ -378,6 +378,30 @@ def test_aborts_when_relock_moves_a_changed_package(
     assert repo.git("rev-parse", "HEAD") == topic_head
 
 
+def test_aborts_when_a_clean_merge_fails_to_commit(repo: Repo) -> None:
+    # A failing pre-merge-commit hook stops a clean merge with MERGE_HEAD set
+    # and nothing unmerged, as a failing commit-msg hook or rerere.autoUpdate can.
+    repo.write("a.txt", "1\n")
+    repo.commit("init")
+    repo.git("checkout", "-qb", "topic")
+    repo.write("t.txt", "topic\n")
+    topic_head = repo.commit("on topic")
+    repo.git("checkout", "-q", "main")
+    repo.write("m.txt", "main\n")
+    repo.commit("on main")
+    repo.git("checkout", "-q", "topic")
+    hook = repo.root / ".git" / "hooks" / "pre-merge-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+    with pytest.raises(RuntimeError, match="merge of main stopped with no unmerged paths"):
+        autofix_merge.merge("main")
+    assert not repo.merge_in_progress()
+    assert repo.status() == ""
+    assert repo.git("rev-parse", "HEAD") == topic_head
+
+
 def test_git_failure_carries_its_stderr(repo: Repo) -> None:
     with pytest.raises(subprocess.CalledProcessError) as excinfo:
         autofix_merge._git_bytes("cat-file", "blob", "0" * 40)

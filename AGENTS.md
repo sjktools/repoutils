@@ -91,6 +91,9 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   Only hatchling and the hook's tests import it, so the runtime stays standard library only.
   repoutils' own build runs the file by path, and other projects use it through the `repoutils-build-info` entry point.
   As hatchling runs it by path, it loads `checkout.py` from beside itself rather than importing `repoutils`.
+- `src/repoutils/readme_hook.py` is a hatchling metadata hook that makes `README.md` the long description, with its relative links pointed at the build's tag or commit on GitHub.
+  It reads the commit with `build_info_hook.py`, which it loads from beside itself, for the same reason.
+  repoutils' own build runs it by path, and other projects use it through the `repoutils-readme` entry point.
 - `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
@@ -194,6 +197,8 @@ Once it merges, the `release` job in `ci.yml` runs `repoutils release-tag` throu
 `publish-pypi.yml` builds once, publishes to TestPyPI and checks the release installs from there.
 Only then, once a maintainer approves the `pypi` environment deployment, does it publish the same files to PyPI, and check they install from PyPI.
 It publishes with PEP 740 attestations, through trusted publishing (no API token).
+The description on PyPI is `README.md`, but PyPI can't resolve a relative link, so `readme_hook.py` points each one at the release's tag on GitHub, or at a dev build's commit.
+`tests/test_readme_hook.py` checks that the description has no relative links left, so a new kind of link in `README.md` needs a change to the hook.
 
 `GH_ACTIONS_TOKEN` and `RELEASE_DEPLOY_KEY` live in the `release` environment, which only `main` can deploy to, so a workflow run from any other branch can't read them.
 Two tag rulesets protect `v*` tags: nobody can move or delete one, and only a deploy key can create one.

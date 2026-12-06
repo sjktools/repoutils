@@ -2,9 +2,11 @@
 name = "repoutils"
 version = "0.5.6"
 description = "Repository tooling for Python projects that use uv, just and GitHub Actions"
-readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+# The long description comes from README.md through the readme hook (see
+# `[tool.hatch.metadata.hooks.custom]`).
+dynamic = ["readme"]
 # Deliberately none: projects run repoutils in CI jobs that hold write-capable
 # tokens or check out untrusted Dependabot branches, installing repoutils alone
 # (`uv run --only-group repoutils`), so it must stay standard library only.
@@ -23,13 +25,22 @@ Repository = "https://github.com/sjktools/repoutils"
 [project.scripts]
 repoutils = "repoutils.cli:main"
 
-# The build hook that records a build's commit, for other projects' builds.
+# The hatchling hooks that record a build's commit and point the README's
+# relative links at it on GitHub, for other projects' builds.
 [project.entry-points.hatch]
 repoutils-build-info = "repoutils.build_info_hook"
+repoutils-readme = "repoutils.readme_hook"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# PyPI shows README.md with no repository to resolve its relative links
+# against, so this hook makes it the long description with those links pointed
+# at the release's tag on GitHub, or a dev build's commit. It's run by path, as
+# with the build hook below.
+[tool.hatch.metadata.hooks.custom]
+path = "src/repoutils/readme_hook.py"
 
 # Records the commit each build comes from, for `repoutils version`. It's run
 # by path, as building repoutils can't need repoutils.
@@ -442,6 +453,7 @@ also_copy = [
     ".github/",
     "AGENTS.md",
     "README.md",
+    "docs/",
     "justfile",
 ]
 # mutmut collects stats in-process and forks its own workers, so disable pytest-xdist.

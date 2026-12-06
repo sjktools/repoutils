@@ -40,6 +40,7 @@ GROUPS: dict[str, list[Command]] = {
             "check_prose",
             "Check Markdown prose for long, clause-heavy sentences, or too many short ones",
         ),
+        Command("check-links", "check_links", "Check relative links in Markdown files point at files and headings"),
         Command(
             "check-blame-ignore-revs", "check_blame_ignore_revs", "Check .git-blame-ignore-revs lists real commits"
         ),

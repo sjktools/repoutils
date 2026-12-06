@@ -1,5 +1,7 @@
 # repoutils
 
+![PyPI Version](https://img.shields.io/pypi/v/repoutils)
+
 `repoutils` is a package of repository checks and CI helper commands for Python projects that use `uv`, `just` and GitHub Actions.
 Run a command as `repoutils <command>`.
 

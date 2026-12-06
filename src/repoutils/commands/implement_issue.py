@@ -19,17 +19,25 @@ request closes or mentions, unless given ``--force``. If a step fails once
 
 import argparse
 import os
+import re
 import shlex
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
-from repoutils import agent_changes, checkout, github, issue_agent, pull_request
+from repoutils import agent_changes, checkout, github, issue_agent, markdown, pull_request
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
+
+# Match inline code spans first so file:// links inside code spans are skipped untouched.
+_FILE_LINK_RE = re.compile(
+    rf"{markdown.INLINE_CODE_RE.pattern}|(?<!!)\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://[^)\s]+)\)"
+)
 
 # The issue's open pull requests: those that close it (by a closing keyword
 # or a Development link), and the timeline events that link or mention it.
@@ -114,10 +122,74 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
         "the changes are committed for you once you finish.\n"
         "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
-        "written to be the body of the pull request. Say what changed and why, and how it was tested.\n"
+        "written to be the body of the pull request. Say what changed and why, and how it was tested. "
+        "Refer to files by their repository-relative path in inline code formatting "
+        "(for example, `src/example.py`), with no links or `file://` URLs. "
+        "Do not add a `Closes` line; the command prepends one to the pull request body.\n"
         "\n"
         f"{issue_context}\n"
     )
+
+
+def _rewrite_link_match(match: re.Match[str], work_dirs: Sequence[Path]) -> str:
+    url = match.group("url")
+    if url is None:
+        return match.group(0)
+    parsed = urlparse(url)
+    if parsed.netloc.lower() not in {"", "localhost"}:
+        return match.group(0)
+    path = Path(unquote(parsed.path))
+    for base in work_dirs:
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        if rel == Path("."):
+            label = match.group("label")
+            return label or "`.`"
+        target = f"{rel.as_posix()}#{parsed.fragment}" if parsed.fragment else rel.as_posix()
+        return f"`{target}`"
+    return match.group(0)
+
+
+def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
+    """Rewrite Markdown ``file://`` links inside ``work_dirs`` to repository-relative inline code."""
+    if not work_dirs:
+        return text
+    fence: tuple[str, int] | None = None
+    out: list[str] = []
+    for line in text.splitlines(keepends=True):
+        marker = markdown.fence_marker(line)
+        if marker is not None:
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and marker[1] >= fence[1] and not line.strip().strip(fence[0]):
+                fence = None
+            out.append(line)
+            continue
+        if fence is not None:
+            out.append(line)
+            continue
+        out.append(_FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), line))
+    return "".join(out)
+
+
+def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:
+    """Build the pull request body from agy's summary, rewriting working-copy links and dropping a duplicate close."""
+    rewritten = rewrite_file_links(summary_text, work_dirs).strip()
+    closing_re = re.compile(
+        rf"^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:{re.escape(repo)})?#{number}[.:]?\s*$",
+        re.IGNORECASE,
+    )
+    lines = rewritten.splitlines()
+    if lines and closing_re.match(lines[0]):
+        lines = lines[1:]
+        while lines and not lines[0].strip():
+            lines = lines[1:]
+        rewritten = "\n".join(lines)
+    if not rewritten:
+        return f"Closes #{number}.\n"
+    return f"Closes #{number}.\n\n{rewritten}\n"
 
 
 def _check_linked(repo: str, number: int, branch: str, token: str, *, force: bool) -> None:
@@ -217,7 +289,8 @@ def _run(args: argparse.Namespace) -> int:
             max_lines=args.max_lines,
         )
         title = str(issue["title"])
-        body = f"Closes #{number}.\n\n{change_summary}\n"
+        work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (work, work.resolve())
+        body = format_pr_body(change_summary, repo=repo, number=number, work_dirs=work_dirs)
         if args.dry_run:
             # As bytes, so a file that isn't UTF-8 shows as it is.
             sys.stdout.flush()

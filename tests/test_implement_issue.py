@@ -110,7 +110,13 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return bare
 
 
-def _agent(edits: dict[str, str], calls: list[dict[str, Any]], *, plant_git: bool = True) -> Any:
+def _agent(
+    edits: dict[str, str],
+    calls: list[dict[str, Any]],
+    *,
+    plant_git: bool = True,
+    response: str | None = None,
+) -> Any:
     def fake(repo_dir: Path, prompt: str, **kw: Any) -> str:
         calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
         assert not (repo_dir / ".git").exists()
@@ -121,7 +127,7 @@ def _agent(edits: dict[str, str], calls: list[dict[str, Any]], *, plant_git: boo
             # A Git directory the agent makes is never used.
             (repo_dir / ".git").mkdir()
             (repo_dir / ".git" / "config").write_text("[core]\n\tfsmonitor = false\n")
-        return "## Summary\n\nAdded a thing."
+        return response.format(repo_dir=repo_dir) if response is not None else "## Summary\n\nAdded a thing."
 
     return fake
 
@@ -367,7 +373,106 @@ def test_build_prompt_includes_context() -> None:
     assert "not a Git checkout" in prompt
     assert "Run the tests and checks if you can." in prompt
     assert "uv run --no-project --with" not in prompt
+    assert "repository-relative path in inline code formatting" in prompt
+    assert "`file://`" in prompt
+    assert "Do not add a `Closes` line" in prompt
 
     with_env = implement_issue.build_prompt("# Issue #7: Add a thing", dev_env_installed=True)
     assert "locked environment is installed and on `PATH`" in with_env
     assert "uv run --no-project --with" in with_env
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Updated [push_bundle.py](file:///home/agent/repo/src/repoutils/commands/push_bundle.py).",
+            "Updated `src/repoutils/commands/push_bundle.py`.",
+        ),
+        (
+            "See [`foo.py`](file:///home/agent/repo/src/foo.py#L10-L20) and [upper](FILE:///home/agent/repo/a.py).",
+            "See `src/foo.py#L10-L20` and `a.py`.",
+        ),
+        ("Edited [my file](file://localhost/home/agent/repo/dir/my%20file.py).", "Edited `dir/my file.py`."),
+        ("Root [the repo](file:///home/agent/repo/) and [](file:///home/agent/repo).", "Root the repo and `.`."),
+        (
+            "Keep [web](https://example.com), [rel](src/a.py), [other](file:///etc/hosts), "
+            "[remote](file://otherhost/home/agent/repo/a.py), and ![img](file:///home/agent/repo/a.png).",
+            "Keep [web](https://example.com), [rel](src/a.py), [other](file:///etc/hosts), "
+            "[remote](file://otherhost/home/agent/repo/a.py), and ![img](file:///home/agent/repo/a.png).",
+        ),
+        (
+            "Example `[a.py](file:///home/agent/repo/a.py)` and `` [`b.py`](file:///home/agent/repo/b.py) `` "
+            "plus [c.py](file:///home/agent/repo/c.py).",
+            "Example `[a.py](file:///home/agent/repo/a.py)` and `` [`b.py`](file:///home/agent/repo/b.py) `` "
+            "plus `c.py`.",
+        ),
+        (
+            "Before [a.py](file:///home/agent/repo/a.py)\n```markdown\n[b.py](file:///home/agent/repo/b.py)\n"
+            "~~~not-closing\n```\n~~~\n[c.py](file:///home/agent/repo/c.py)\n~~~\n"
+            "After [d.py](file:///home/agent/repo/d.py)\n",
+            "Before `a.py`\n```markdown\n[b.py](file:///home/agent/repo/b.py)\n"
+            "~~~not-closing\n```\n~~~\n[c.py](file:///home/agent/repo/c.py)\n~~~\nAfter `d.py`\n",
+        ),
+    ],
+)
+def test_rewrite_file_links(text: str, expected: str) -> None:
+    assert implement_issue.rewrite_file_links(text, [Path("/home/agent/repo")]) == expected
+
+
+def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    text = f"Both [a](file://{link}/a.py) and [b](file://{real}/b.py)."
+    assert implement_issue.rewrite_file_links(text, []) == text
+    assert implement_issue.rewrite_file_links(text, (link, link.resolve())) == "Both `a.py` and `b.py`."
+
+
+@pytest.mark.parametrize(
+    ("summary_text", "expected"),
+    [
+        ("Closes #7.\n\n## Summary\n\nDone.", "Closes #7.\n\n## Summary\n\nDone.\n"),
+        ("Closes #7\n\nDone.", "Closes #7.\n\nDone.\n"),
+        ("closes #7:\n   \n  - item", "Closes #7.\n\n  - item\n"),
+        ("Fixes #7.\n\nDone.", "Closes #7.\n\nDone.\n"),
+        ("Resolves o/r#7.\n\nDone.", "Closes #7.\n\nDone.\n"),
+        ("Closes #7.", "Closes #7.\n"),
+        ("Closes #8.\n\nDone.", "Closes #7.\n\nCloses #8.\n\nDone.\n"),
+        ("Closes #7 by adding a helper.", "Closes #7.\n\nCloses #7 by adding a helper.\n"),
+        ("Done.\n\nCloses #7.", "Closes #7.\n\nDone.\n\nCloses #7.\n"),
+    ],
+)
+def test_format_pr_body(summary_text: str, expected: str) -> None:
+    result = implement_issue.format_pr_body(summary_text, repo="o/r", number=7, work_dirs=(Path("/home/agent/repo"),))
+    assert result == expected
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_sanitizes_pr_body_on_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+    response = "Closes #7.\n\nUpdated [app.py](file://{repo_dir}/app.py#L1)."
+    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls, response=response))
+    created: list[dict[str, Any]] = []
+
+    def fake_create(repo: str, token: str, **kw: Any) -> str:
+        created.append(kw)
+        return "u/pr/8"
+
+    monkeypatch.setattr(pull_request, "create", fake_create)
+
+    assert implement_issue.main([URL, "--on-host"]) == 0
+    assert created[0]["body"] == "Closes #7.\n\nUpdated `app.py#L1`.\n"
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[dict[str, Any]] = []
+    response = "Closes o/r#7.\n\nAdded [file.py](file:///home/agent/repo/new/file.py)."
+    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
+    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
+
+    assert implement_issue.main([URL, "--isolate", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert out.endswith("\nAdd a thing\n\nCloses #7.\n\nAdded `new/file.py`.\n")

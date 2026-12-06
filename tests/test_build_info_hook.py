@@ -197,7 +197,7 @@ def test_the_file_option_is_required(tmp_path: Path, file: str | None) -> None:
 
 def test_the_entry_point_registers_the_hook() -> None:
     entry_points = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["entry-points"]["hatch"]
-    assert entry_points == {build_info_hook.PLUGIN_NAME: "repoutils.build_info_hook"}
+    assert entry_points[build_info_hook.PLUGIN_NAME] == "repoutils.build_info_hook"
     assert build_info_hook.hatch_register_build_hook() is build_info_hook.BuildInfoHook
     assert build_info_hook.BuildInfoHook.PLUGIN_NAME == "repoutils-build-info"
 

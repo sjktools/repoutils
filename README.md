@@ -1857,6 +1857,50 @@ The check fails on any of these errors:
 
 A project without `uv.lock` has nothing to check.
 
+## Relative links on PyPI
+
+PyPI shows the README of a project as its description, but PyPI cannot resolve a relative link, such as `[AGENTS.md](AGENTS.md)`, because PyPI has no repository.
+`repoutils` includes a metadata hook for [hatchling](https://hatch.pypa.io/latest/plugins/metadata-hook/reference/) that makes `README.md` the description, and points its relative links at the files of the build on GitHub.
+`repoutils` uses the hook for its own description.
+Another project that builds with hatchling can use the hook too:
+
+```toml
+[project]
+dynamic = ["readme"]
+
+[build-system]
+requires = ["hatchling", "repoutils==<version>"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata.hooks.repoutils-readme]
+```
+
+Remove `readme` from `[project]`.
+The hook reads `README.md` from the project, and resolves the links from the root of the repository, so the project must be at the root of the repository.
+
+A link goes to the tag of the version, such as `v1.2.0`, when the build is of the commit of that tag and has no uncommitted changes, as the build of a release is.
+Otherwise, the link goes to the commit of the build, because a dev version has no tag.
+The commit must be on GitHub, as it is for a build that CI publishes.
+When the project is not in a Git repository with a commit, the link goes to the tag of the version.
+
+The hook changes these parts of the README:
+
+- A relative link goes to `https://github.com/<owner>/<repo>/blob/<ref>/<path>`.
+  This includes a reference definition, such as `[name]: path`.
+- A relative image goes to `https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>`, because a `blob` URL gives a page, not the image.
+- A leading `/`, which GitHub resolves from the root of the repository, is removed.
+
+The hook does not change a link to a heading (`#...`), which PyPI resolves, a link with a scheme, such as `https:` or `mailto:`, or a fenced code block.
+
+The hook has two options:
+
+- `repository` is the URL of the repository on GitHub, such as `https://github.com/owner/repo`.
+  The default is the `Repository` or `Source` URL in `[project.urls]`.
+- `tag-prefix` is the prefix of the tag of a version.
+  The default is `v`.
+
+A wheel that is built from an sdist gets the description of the sdist, because hatchling reads it from the `PKG-INFO` file of the sdist.
+
 ## Development
 
 See [AGENTS.md](AGENTS.md).

@@ -252,7 +252,7 @@ def test_main_isolate_ensures_volume_and_passes_flag(
         lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", "body": "B", **OWNER}, []),
     )
     events: list[str] = []
-    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: events.append("ensure_volume"))
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **_: events.append("ensure_volume"))
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         events.append("clone")
@@ -285,6 +285,7 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert "locked environment is installed and on `PATH`" in agy_calls[-1]["prompt"]
 
     assert agy_calls[-1]["memory"] == "4G"
+    assert agy_calls[-1]["msb_cmd"] == ["uvx", "microsandbox"]
 
     assert (
         plan_issue.main(
@@ -295,6 +296,15 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agy_calls[-1]["setup"] == ["echo hi"]
     assert agy_calls[-1]["memory"] == "8G"
     assert "locked environment is installed and on `PATH`" not in agy_calls[-1]["prompt"]
+    capsys.readouterr()
+
+    monkeypatch.setenv(agy_sandbox.MSB_VERSION_ENV_VAR, "0.7.14")
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **kw: events.append(" ".join(kw["msb_cmd"])))
+    events.clear()
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 0
+    assert events == ["uvx microsandbox==0.7.14", "clone", "agy"]
+    assert agy_calls[-1]["msb_cmd"] == ["uvx", "microsandbox==0.7.14"]
+    monkeypatch.delenv(agy_sandbox.MSB_VERSION_ENV_VAR)
     capsys.readouterr()
 
     # Without --isolate, ensure_volume is not called.
@@ -320,6 +330,8 @@ def test_main_rejects_setup_without_isolate_before_fetching(
     assert "--setup and --no-setup need --isolate" in capsys.readouterr().err
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--memory", "8G"]) == 1
     assert "--memory needs --isolate" in capsys.readouterr().err
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--microsandbox-version", "0.7.14"]) == 1
+    assert "--microsandbox-version needs --isolate" in capsys.readouterr().err
 
 
 def test_main_isolate_rejects_custom_agy_cmd(
@@ -393,7 +405,7 @@ def test_main_isolate_ensure_volume_errors(
         "fetch_open_issue",
         lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
     )
-    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda: (_ for _ in ()).throw(exc))
+    monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **_: (_ for _ in ()).throw(exc))
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )

@@ -246,12 +246,12 @@ def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None)
     return None
 
 
-def ensure_sandbox_volume() -> None:
+def ensure_sandbox_volume(*, msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD) -> None:
     """Initialize the agy-auth microsandbox volume, translating errors to RuntimeError."""
     try:
-        agy_sandbox.ensure_volume()
+        agy_sandbox.ensure_volume(msb_cmd=msb_cmd)
     except FileNotFoundError as exc:
-        raise RuntimeError(f"Required executable not found: {agy_sandbox.MSB_CMD[0]}") from exc
+        raise RuntimeError(f"Required executable not found: {msb_cmd[0]}") from exc
     except subprocess.CalledProcessError as exc:
         stderr = (exc.stderr or "").strip()
         details = stderr or f"exit code {exc.returncode}"
@@ -267,8 +267,10 @@ def build_antigravity_command(
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
     sandbox_name: str | None = None,
+    msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
 ) -> list[str]:
-    """Build the command to run Antigravity directly, or in the microsandbox VM ``sandbox_name``."""
+    """Build the command to run Antigravity directly, or in the microsandbox VM
+    ``sandbox_name`` with ``msb_cmd``."""
     inner_cmd = [*agy_cmd, "-p", prompt]
     if model is not None:
         inner_cmd.extend(["--model", model])
@@ -283,7 +285,7 @@ def build_antigravity_command(
     # `microsandbox run` holds back a command's output until it exits when stdin isn't a terminal,
     # but `exec --stream` passes each line on as it comes, so the progress log keeps up.
     exec_cmd = [
-        *agy_sandbox.MSB_CMD,
+        *msb_cmd,
         "exec",
         "--stream",
         "--no-stdin",
@@ -302,24 +304,30 @@ def isolated_sandbox(
     read_only: bool,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
+    msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
 ) -> Generator[str]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
-    command in it with ``sh -c``, yield its name, then remove it."""
+    command in it with ``sh -c``, yield its name, then remove it. ``msb_cmd``
+    runs microsandbox."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
-    run_cmd(agy_sandbox.build_create_command(name, [agy_sandbox.memory_option(memory), "--mount-dir", mount]))
+    run_cmd(
+        agy_sandbox.build_create_command(
+            name, [agy_sandbox.memory_option(memory), "--mount-dir", mount], msb_cmd=msb_cmd
+        )
+    )
     try:
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
-            exec_cmd = [*agy_sandbox.MSB_CMD, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, name]
+            exec_cmd = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, name]
             run_cmd([*exec_cmd, "--", "sh", "-c", f"{agy_sandbox.GUEST_ENV_EXPORT}\n{step}"])
         yield name
     finally:
         result = subprocess.run(
-            [*agy_sandbox.MSB_CMD, "remove", "--force", "--quiet", name],
+            [*msb_cmd, "remove", "--force", "--quiet", name],
             capture_output=True,
             text=True,
             check=False,
@@ -327,7 +335,7 @@ def isolated_sandbox(
         if result.returncode != 0:
             print(
                 f"Warning: failed to remove microsandbox VM {name!r}. "
-                f"Remove it with `{shlex.join([*agy_sandbox.MSB_CMD, 'remove', '--force', name])}`.",
+                f"Remove it with `{shlex.join([*msb_cmd, 'remove', '--force', name])}`.",
                 file=sys.stderr,
             )
 
@@ -346,14 +354,17 @@ def run_antigravity(
     read_only: bool = True,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
+    msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
 ) -> str:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
-    ``name_prefix``, ``read_only``, ``setup`` and ``memory``.
+    ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     """
     isolation = (
-        isolated_sandbox(repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup, memory=memory)
+        isolated_sandbox(
+            repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup, memory=memory, msb_cmd=msb_cmd
+        )
         if isolate
         else None
     )
@@ -366,6 +377,7 @@ def run_antigravity(
             sandbox=sandbox,
             dangerously_skip_permissions=dangerously_skip_permissions,
             sandbox_name=sandbox_name,
+            msb_cmd=msb_cmd,
         )
         if sandbox_name is not None:
             return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)

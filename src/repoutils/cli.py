@@ -10,6 +10,8 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from repoutils import terminal
+
 
 @dataclass(frozen=True)
 class Command:
@@ -141,7 +143,10 @@ def main(argv: list[str] | None = None) -> int:
     from repoutils.config import ConfigError  # noqa: PLC0415
 
     try:
-        return load(args[0])(args[1:])
+        # A program the command runs, such as microsandbox, may turn off echo,
+        # and Ctrl+C may stop it before it turns echo back on.
+        with terminal.kept():
+            return load(args[0])(args[1:])
     except ConfigError as error:
         # Only what pyproject.toml gets wrong: any other error is a bug, and keeps its traceback.
         print(error, file=sys.stderr)

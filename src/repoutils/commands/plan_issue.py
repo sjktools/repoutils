@@ -65,6 +65,8 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
+    agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
+    msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     marker = f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{args.marker_name} -->"
 
@@ -92,7 +94,7 @@ def _run(args: argparse.Namespace) -> int:
     issue_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
 
     if args.isolate:
-        issue_agent.ensure_sandbox_volume()
+        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
@@ -119,6 +121,7 @@ def _run(args: argparse.Namespace) -> int:
             read_only=True,
             setup=setup,
             memory=memory,
+            msb_cmd=msb_cmd,
         )
 
     if args.dry_run:
@@ -185,6 +188,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     agy_sandbox.add_setup_arguments(parser)
     agy_sandbox.add_memory_argument(parser)
+    agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

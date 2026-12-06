@@ -18,18 +18,38 @@ request closes or mentions, unless given ``--force``. If a step fails once
 ``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
 
 import argparse
+import itertools
 import os
+import posixpath
+import re
 import shlex
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
-from repoutils import agent_changes, checkout, github, issue_agent, pull_request
+from repoutils import agent_changes, checkout, github, issue_agent, markdown, pull_request
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
+
+# The file:// URLs that rewrite_file_links rewrites: a link's, an autolink's and a bare one's.
+# Code spans (which may wrap over a paragraph's lines), link reference definitions and images come first,
+# so the URLs in them are left as they are.
+_FILE_LINK_RE = re.compile(
+    rf"{markdown.WRAPPED_CODE_RE.pattern}"
+    r"|^ {0,3}\[[^\]]+\]:[^\n]*"
+    r"|!\[[^\]]*\]\([^)]*\)"
+    r"|\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://(?:[^()\s]|\([^()\s]*\))+)\)"
+    r"|<(?P<autolink>(?i:file)://[^>\s]+)>"
+    r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)",
+    re.DOTALL | re.MULTILINE,
+)
+# Punctuation that ends a sentence after a bare URL, rather than ending the URL.
+_TRAILING_PUNCTUATION = ".,:;!?'\"*_~"
 
 # The issue's open pull requests: those that close it (by a closing keyword
 # or a Development link), and the timeline events that link or mention it.
@@ -114,10 +134,91 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
         "the changes are committed for you once you finish.\n"
         "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
-        "written to be the body of the pull request. Say what changed and why, and how it was tested.\n"
+        "written to be the body of the pull request. Say what changed and why, and how it was tested. "
+        "Refer to files by their repository-relative path in inline code formatting "
+        "(for example, `src/example.py`), rather than as links or `file://` URLs. "
+        "Do not add a `Closes` line; the command prepends one to the pull request body.\n"
         "\n"
         f"{issue_context}\n"
     )
+
+
+def _code_span(text: str) -> str:
+    """``text`` as an inline code span, fenced by more backticks than any run of them in it."""
+    longest = max((len(run) for run in re.findall("`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _repo_path(url: str, work_dirs: Sequence[Path]) -> str | None:
+    """The repository-relative path (with its fragment) that a ``file://`` URL inside ``work_dirs`` names."""
+    parsed = urlparse(url)
+    if parsed.netloc.lower() not in {"", "localhost"}:
+        return None
+    # Normalized, so a path that climbs out of the working copy with ".." isn't inside it.
+    path = Path(posixpath.normpath(unquote(parsed.path)))
+    for base in work_dirs:
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        return f"{rel.as_posix()}#{parsed.fragment}" if parsed.fragment else rel.as_posix()
+    return None
+
+
+def _rewrite_link_match(match: re.Match[str], work_dirs: Sequence[Path]) -> str:
+    if (url := match.group("url")) is not None:
+        target = _repo_path(url, work_dirs)
+        if target is None:
+            return match.group(0)
+        label = match.group("label")
+        if target == ".":
+            return label or "`.`"
+        # A label that only names the file adds nothing to its path.
+        if label.strip("` ") in {"", target, posixpath.basename(target.partition("#")[0])}:
+            return _code_span(target)
+        return f"{label} ({_code_span(target)})"
+    if (url := match.group("autolink")) is not None:
+        target = _repo_path(url, work_dirs)
+        return match.group(0) if target is None else _code_span(target)
+    if (url := match.group("bare")) is not None:
+        trimmed = url.rstrip(_TRAILING_PUNCTUATION)
+        target = _repo_path(trimmed, work_dirs)
+        return match.group(0) if target is None else _code_span(target) + url[len(trimmed) :]
+    return match.group(0)
+
+
+def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
+    """Rewrite Markdown links, autolinks and bare URLs to ``file://`` paths inside ``work_dirs``
+    as repository-relative inline code, outside code fences and code spans."""
+    if not work_dirs:
+        return text
+    out: list[str] = []
+    # A paragraph at a time, as a code span can't run past one.
+    lines = markdown.fenced(text.splitlines(keepends=True))
+    for kept, group in itertools.groupby(lines, key=lambda item: item[1] or not item[0].strip()):
+        chunk = "".join(line for line, _ in group)
+        out.append(chunk if kept else _FILE_LINK_RE.sub(lambda match: _rewrite_link_match(match, work_dirs), chunk))
+    return "".join(out)
+
+
+def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:
+    """Build the pull request body from agy's summary, rewriting working-copy links and dropping a duplicate close."""
+    rewritten = rewrite_file_links(summary_text, work_dirs).strip()
+    closing_re = re.compile(
+        rf"^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:{re.escape(repo)})?#{number}[.:]?\s*$",
+        re.IGNORECASE,
+    )
+    lines = rewritten.splitlines()
+    if lines and closing_re.match(lines[0]):
+        lines = lines[1:]
+        while lines and not lines[0].strip():
+            lines = lines[1:]
+        rewritten = "\n".join(lines)
+    if not rewritten:
+        return f"Closes #{number}.\n"
+    return f"Closes #{number}.\n\n{rewritten}\n"
 
 
 def _check_linked(repo: str, number: int, branch: str, token: str, *, force: bool) -> None:
@@ -217,7 +318,8 @@ def _run(args: argparse.Namespace) -> int:
             max_lines=args.max_lines,
         )
         title = str(issue["title"])
-        body = f"Closes #{number}.\n\n{change_summary}\n"
+        work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (work, work.resolve())
+        body = format_pr_body(change_summary, repo=repo, number=number, work_dirs=work_dirs)
         if args.dry_run:
             # As bytes, so a file that isn't UTF-8 shows as it is.
             sys.stdout.flush()

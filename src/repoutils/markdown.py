@@ -6,7 +6,7 @@ not as a full CommonMark parser.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 # A code span: a run of backticks, then the shortest text up to a run of the same length; an unmatched run is literal.
@@ -105,18 +105,25 @@ def fence_marker(line: str) -> tuple[str, int] | None:
     return None
 
 
-def unfenced_lines(text: str) -> Iterator[tuple[int, str]]:
-    """Each line outside a code fence, with its number (from 1); the fence lines themselves are left out."""
+def fenced(lines: Iterable[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it opens, closes or lies inside a code fence."""
     fence: tuple[str, int] | None = None
-    for number, line in enumerate(text.splitlines(), 1):
+    for line in lines:
         marker = fence_marker(line)
         if marker is not None:
             if fence is None:
                 fence = marker
             elif marker[0] == fence[0] and marker[1] >= fence[1] and not line.strip().strip(fence[0]):
                 fence = None
-            continue
-        if fence is None:
+            yield line, True
+        else:
+            yield line, fence is not None
+
+
+def unfenced_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Each line outside a code fence, with its number (from 1); the fence lines themselves are left out."""
+    for number, (line, in_fence) in enumerate(fenced(text.splitlines()), 1):
+        if not in_fence:
             yield number, line
 
 

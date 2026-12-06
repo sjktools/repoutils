@@ -1835,7 +1835,7 @@ It reads only local files:
 
 If the package has no `build_info.json`, or its `commit` is `null`, `check-pins` checks only that the ref of each action is `v<version>`, and prints a warning.
 When `uv.lock` exists, `check-pins` also scans Markdown files for pinned composite-action references (`owner/repo/.github/actions/<action>@v<version>`) from the repository of any installed package in `uv.lock`, except the project's own repository, whose documents can name a version it hasn't released yet.
-It skips dev versions, and fails if any reference does not match `v<version>`.
+It checks only a package whose installed version is a release of the form `X.Y.Z`, and fails if any reference does not match `v<version>`.
 Run `repoutils check-pins --fix` (or `just pins-fix`, which `just fix` includes) to update outdated Markdown references to match `uv.lock`.
 The check fails on any of these errors:
 

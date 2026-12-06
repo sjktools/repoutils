@@ -285,8 +285,9 @@ def bump(
         )
         if pr:
             # prepare() saw a clean tree, so anything else changed came from this run.
-            listed = pull_request.git(directory, "ls-files", "--modified", "--others", "--exclude-standard")
-            changed = sorted(set(listed.splitlines()))
+            # NUL-separated, as Git would otherwise quote a name that isn't ASCII.
+            listed = pull_request.git(directory, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+            changed = sorted({name for name in listed.split("\0") if name})
             if changed != sorted(names):
                 raise RuntimeError(
                     f"The bump changed {', '.join(changed)}, not just {', '.join(names)}, so it stops here"

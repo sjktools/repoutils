@@ -9,7 +9,7 @@ with the commit in the installed wheel's ``build_info.json``, which
 ``build_info_hook`` writes. A package without that file only has its actions'
 refs checked against ``v<version>``, with a warning. It also checks pinned
 ``owner/repo/.github/actions/<action>@v<version>`` references in Markdown files
-against ``v<version>`` (skipping dev versions), and ``fix_markdown`` updates
+against ``v<version>`` (only for a release, X.Y.Z), and ``fix_markdown`` updates
 outdated ones. It reads only local files.
 """
 
@@ -264,9 +264,11 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     return dict(by_repo)
 
 
-def _is_dev(version: str) -> bool:
+def _is_release(version: str) -> bool:
+    """Whether version is a release, X.Y.Z, the only kind of version whose
+    tag a Markdown reference can name."""
     try:
-        return downstream_pins.is_dev(version)
+        return not downstream_pins.is_dev(version)
     except ValueError:
         return False
 
@@ -308,7 +310,7 @@ def _markdown_check(
             )
         pkg = pkgs[0]
         locked = pkg.distribution.version
-        if _is_dev(locked):
+        if not _is_release(locked):
             continue
         tag = f"v{locked}"
         repo_problems: list[str] = []

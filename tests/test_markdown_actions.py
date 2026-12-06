@@ -37,6 +37,8 @@ def test_references_ignores_non_release_refs_placeholders_and_prefix_matches(tmp
         "rc: example/tool/.github/actions/a@v0.5.6-rc1\n"
         "dev: example/tool/.github/actions/a@v0.5.6.dev1\n"
         "alpha: example/tool/.github/actions/a@v0.5.6a1\n"
+        "local: example/tool/.github/actions/a@v0.5.6+local\n"
+        "branch with a slash: example/tool/.github/actions/a@v0.5/topic\n"
         "prefix: other-example/tool/.github/actions/a@v0.5.5\n"
         "url: https://github.com/example/tool/.github/actions/a@v0.5.5\n"
         "other repo: someone/else/.github/actions/a@v0.5.5\n",
@@ -70,6 +72,16 @@ def test_replace_refuses_if_file_changed_concurrently(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="changed while updating action references"):
         markdown_actions.replace(tmp_path, [(refs[0], "v2.0.0")])
     assert doc.read_text(encoding="utf-8") == "uses: example/tool/.github/actions/a@v1.1.0\n"
+
+
+def test_replace_refuses_if_the_rest_of_the_line_changed(tmp_path: Path) -> None:
+    doc = tmp_path / "README.md"
+    doc.write_text("uses: example/tool/.github/actions/a@v1.0.0\n", encoding="utf-8")
+    refs = markdown_actions.references(tmp_path)
+    doc.write_text("uses: example/tool/.github/actions/a@v1.0.0.dev1\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="changed while updating action references"):
+        markdown_actions.replace(tmp_path, [(refs[0], "v2.0.0")])
+    assert doc.read_text(encoding="utf-8") == "uses: example/tool/.github/actions/a@v1.0.0.dev1\n"
 
 
 def test_replace_refuses_if_line_disappeared(tmp_path: Path) -> None:

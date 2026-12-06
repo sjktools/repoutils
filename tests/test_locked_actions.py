@@ -358,10 +358,12 @@ def test_markdown_refs_are_checked_with_or_without_actions_lock(project: Path) -
     assert result.matched == ["example-tool 1.2.0's Markdown action references are at v1.2.0"]
 
 
-def test_markdown_refs_skipped_for_dev_versions(project: Path) -> None:
+@pytest.mark.parametrize("version", ["1.2.1.dev5", "1.2.1rc1", "1.2.1rc1.dev1"])
+def test_markdown_refs_skipped_for_versions_that_arent_releases(project: Path, version: str) -> None:
+    # A Markdown reference can't name such a version's tag.
     (project / ".github/workflows/actions.lock").unlink()
-    (project / "uv.lock").write_text(UV_LOCK.replace('"1.2.0"', '"1.2.1.dev5"'))
-    install(project.parent / "site", "example-tool", "1.2.1.dev5")
+    (project / "uv.lock").write_text(UV_LOCK.replace('"1.2.0"', f'"{version}"'))
+    install(project.parent / "site", "example-tool", version)
     (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.2.0\n", encoding="utf-8")
     result = check(project, site(project))
     assert result.problems == []
@@ -425,17 +427,6 @@ def test_markdown_refs_to_the_projects_own_repository_are_skipped(project: Path,
     (project / ".github/workflows/actions.lock").unlink()
     assert check(project, site(project)).problems == []
     assert fix_markdown(project, site(project)) == ([], 0)
-
-
-def test_markdown_refs_of_a_version_that_isnt_a_release_are_checked(project: Path) -> None:
-    (project / ".github/workflows/actions.lock").unlink()
-    (project / "uv.lock").write_text(UV_LOCK.replace('"1.2.0"', '"1.2.0rc1"'))
-    install(project.parent / "site", "example-tool", "1.2.0rc1")
-    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
-    assert check(project, site(project)).problems == [
-        "README.md:1 references example/tool/.github/actions/setup@v1.1.0, "
-        "but uv.lock pins example-tool 1.2.0rc1, so it should be v1.2.0rc1"
-    ]
 
 
 def test_fix_markdown_without_uv_lock_does_nothing(project: Path) -> None:

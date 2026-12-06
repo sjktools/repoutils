@@ -16,13 +16,13 @@ from repoutils import checkout
 
 # Matches owner/repo/.github/actions/<action>@v<version> in Markdown prose or code.
 # Leaves placeholders (@v<version>), branches (@main), SHAs and suffixed versions
-# (@v0.5.6-rc1, @v0.5.6.dev1) untouched, while still matching a ref before a
+# (@v0.5.6-rc1, @v0.5.6.dev1, @v0.5.6+local, @v0.5/topic) untouched, while still matching a ref before a
 # sentence-ending period.
 _ACTION_REF_RE = re.compile(
     r"""(?<![A-Za-z0-9._/-])"""
     r"""(?P<action>(?P<repo>[A-Za-z0-9](?:-?[A-Za-z0-9])*/[A-Za-z0-9._-]+)/\.github/actions/[^/@\s"'`<>()\[\]]+)"""
     r"""@(?P<ref>v(?P<version>[0-9]+(?:\.[0-9]+)*))"""
-    r"""(?![0-9A-Za-z_-]|\.[0-9A-Za-z])"""
+    r"""(?![0-9A-Za-z_+/-]|\.[0-9A-Za-z])"""
 )
 
 
@@ -40,6 +40,8 @@ class Reference:
     repo: str
     ref: str
     version: str
+    # The whole line, without its line ending, as it was read.
+    text: str
 
 
 def markdown_files(root: Path) -> list[Path]:
@@ -97,6 +99,7 @@ def references(root: Path, repos: set[str] | None = None) -> list[Reference]:
                         repo=repo,
                         ref=match["ref"],
                         version=match["version"],
+                        text=line,
                     )
                 )
     return found
@@ -120,12 +123,11 @@ def replace(root: Path, updates: list[tuple[Reference, str]]) -> list[str]:
             raw = lines[number - 1]
             body = raw.rstrip("\r\n")
             ending = raw[len(body) :]
+            if any(ref.text != body for ref, _ in line_updates):
+                raise RuntimeError(f"{root / rel}:{number} changed while updating action references")
             # Replace right-to-left so earlier column spans stay valid.
             for ref, new_ref in sorted(line_updates, key=lambda item: item[0].span[0], reverse=True):
                 start, end = ref.span
-                prefix = f"{ref.action}@"
-                if body[start:end] != ref.ref or not body[:start].endswith(prefix):
-                    raise RuntimeError(f"{root / rel}:{number} changed while updating action references")
                 body = body[:start] + new_ref + body[end:]
             lines[number - 1] = body + ending
         prepared[rel] = lines

@@ -13,16 +13,21 @@ from pathlib import Path
 
 from repoutils.docstrings import summary
 
-_NONPRINTABLE = bytes(
-    byte for byte in range(256) if not (0x20 <= byte != 0x7F or byte in (0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B))
-)
+# Git's own test for binary contents (`gather_stats()` in its `convert.c`)
+# counts these control bytes as printable, and CR and LF as neither.
+_NONPRINTABLE = bytes(byte for byte in range(256) if byte == 0x7F or (byte < 0x20 and byte not in b"\b\t\n\x0c\r\x1b"))
 
 
 def _is_binary_ignoring_cr(data: bytes) -> bool:
+    # Git's test, without the rule that any lone CR makes a file binary.
     if b"\x00" in data or b"\r" not in data:
         return True
-    printable = len(data.translate(None, _NONPRINTABLE))
-    return (printable >> 7) < (len(data) - printable)
+    nonprintable = len(data) - len(data.translate(None, _NONPRINTABLE))
+    if data.endswith(b"\x1a"):
+        # Git doesn't count a final Ctrl+Z, an old end-of-file marker.
+        nonprintable -= 1
+    printable = len(data.translate(None, _NONPRINTABLE + b"\r\n"))
+    return (printable >> 7) < nonprintable
 
 
 def _text_files() -> list[str]:

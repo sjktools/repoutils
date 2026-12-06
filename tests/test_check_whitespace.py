@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase, skipIf
 
-from repoutils.commands.check_whitespace import _problems
+from repoutils.commands.check_whitespace import _is_binary_ignoring_cr, _problems
 from repoutils.commands.check_whitespace import main as whitespace_main
 
 
@@ -186,6 +186,32 @@ class CheckWhitespaceTests(TestCase):
         self.assertNotIn("image.png", stdout)
         self.assertNotIn("blob.bin", stdout)
         self.assertNotIn("ctrl.bin", stdout)
+
+    def test_binary_test_matches_git(self) -> None:
+        # Git doesn't count a lone CR, apart from calling the file binary for it,
+        # so a CR added to text Git judges should give Git's verdict.
+        samples = {
+            "text.txt": b"plain text\n",
+            "vertical_tab.txt": b"a" + b"\x0b" * 2 + b"\n" * 300,
+            "many_newlines.txt": b"x\x01" + b"\n" * 200,
+            "ctrl_z.txt": b"a" * 10 + b"\n\x1a",
+            "ratio_text.txt": b"a" * 128 + b"\x01",
+            "ratio_binary.txt": b"a" * 127 + b"\x01",
+            "printable_controls.txt": b"\b\t\x0c\x1b\x7f" * 2 + b"a" * 256,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name, data in samples.items():
+                (path / name).write_bytes(data)
+            subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+            subprocess.run(["git", "add", *samples], cwd=path, check=True)
+            out = subprocess.run(
+                ["git", "ls-files", "--eol"], cwd=path, check=True, capture_output=True, text=True
+            ).stdout
+        git_binary = {line.split("\t")[1]: line.split()[1] == "w/-text" for line in out.splitlines()}
+        for name, data in samples.items():
+            with self.subTest(name):
+                self.assertEqual(_is_binary_ignoring_cr(b"\r" + data), git_binary[name])
 
     def test_symlinks_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

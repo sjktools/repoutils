@@ -445,7 +445,7 @@ def test_run_antigravity_isolate_streams_from_microsandbox_exec(
     name = msb.name
     assert name.startswith("plan-issue-")
     expected_mount = f"{tmp_path.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:ro,{agy_sandbox.GUEST_UID_GID}"
-    assert msb.created == [agy_sandbox.build_create_command(name, ["--mount-dir", expected_mount])]
+    assert msb.created == [agy_sandbox.build_create_command(name, ["--memory=4G", "--mount-dir", expected_mount])]
     cmd, kwargs = msb.execs[0]
     assert kwargs["cwd"] is None
     assert kwargs["stdin"] == subprocess.DEVNULL
@@ -496,6 +496,25 @@ def test_run_antigravity_isolate_removes_vm_when_agy_fails(
     assert msb.events == ["create", "exec", "remove"]
 
 
+def test_run_antigravity_isolate_explains_exit_code_255(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeMicrosandbox(monkeypatch, FakePopen([], returncode=255))
+    with pytest.raises(RuntimeError, match=r"code 255, which microsandbox gives a command that a signal killed"):
+        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "isolated", "expected"),
+    [
+        (255, True, "often because the VM ran out of memory (give it more with --memory)"),
+        (255, False, "Antigravity exited with code 255."),
+        (-9, False, "Antigravity was killed by signal 9."),
+        (1, True, "Antigravity exited with code 1."),
+    ],
+)
+def test_exit_error(returncode: int, isolated: bool, expected: str) -> None:
+    assert expected in issue_agent.exit_error(returncode, isolated=isolated)
+
+
 def test_run_antigravity_isolate_warns_when_remove_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -513,13 +532,20 @@ def test_run_antigravity_isolate_can_mount_the_repository_writable(
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
     result = issue_agent.run_antigravity(
-        tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, name_prefix="implement-issue", read_only=False
+        tmp_path,
+        "p",
+        effort="high",
+        agy_cmd=["agy"],
+        isolate=True,
+        name_prefix="implement-issue",
+        read_only=False,
+        memory="8G",
     )
     assert result == "## Isolated Plan"
     name = msb.name
     assert name.startswith("implement-issue-")
     expected_mount = f"{tmp_path.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{agy_sandbox.GUEST_UID_GID}"
-    assert msb.created == [agy_sandbox.build_create_command(name, ["--mount-dir", expected_mount])]
+    assert msb.created == [agy_sandbox.build_create_command(name, ["--memory=8G", "--mount-dir", expected_mount])]
 
 
 def test_run_antigravity_isolate_runs_setup_commands_first(

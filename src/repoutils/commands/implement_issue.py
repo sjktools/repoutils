@@ -14,7 +14,8 @@ credentials, ``$GITHUB_TOKEN`` included.
 Only text from the repository's owner, members and collaborators goes into the
 prompt: it refuses an issue anyone else opened, and leaves out their comments,
 unless given ``--include-untrusted``. It refuses an issue that an open pull
-request closes or mentions, unless given ``--force``."""
+request closes or mentions, unless given ``--force``. If a step fails once
+``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
 
 import argparse
 import os
@@ -143,6 +144,7 @@ def _run(args: argparse.Namespace) -> int:
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
+    agy_sandbox.validate_memory_args(args)
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value < 1:
             raise ValueError(f"{option} must be at least 1.")
@@ -161,9 +163,12 @@ def _run(args: argparse.Namespace) -> int:
     if args.isolate:
         issue_agent.ensure_sandbox_volume()
 
-    with tempfile.TemporaryDirectory(prefix="issue-implement-") as tmp:
-        checkout_dir = Path(tmp) / "repo"
-        work = Path(tmp) / "work"
+    # Cleaned up by hand, so that it can be kept if a step fails once agy has started on it.
+    tmp_dir = tempfile.TemporaryDirectory(prefix="issue-implement-", delete=False)
+    checkout_dir = Path(tmp_dir.name) / "repo"
+    work = Path(tmp_dir.name) / "work"
+    has_work = False
+    try:
         print(f"Cloning {repo} into {checkout_dir}...", file=sys.stderr)
         issue_agent.run_cmd(
             ["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir), "--", "--depth", "1"],
@@ -173,11 +178,13 @@ def _run(args: argparse.Namespace) -> int:
         agent_changes.export_worktree(checkout_dir, work)
 
         setup = agy_sandbox.setup_steps(args, work)
+        memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
         prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
 
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
+        has_work = True
         change_summary = issue_agent.run_antigravity(
             work,
             prompt,
@@ -191,6 +198,7 @@ def _run(args: argparse.Namespace) -> int:
             name_prefix="implement-issue",
             read_only=False,
             setup=setup,
+            memory=memory,
         )
 
         if removed := agent_changes.remove_git_entries(work):
@@ -198,6 +206,7 @@ def _run(args: argparse.Namespace) -> int:
         git_dir = checkout_dir / ".git"
         changes = agent_changes.stage(git_dir, work)
         if not changes:
+            has_work = False
             raise RuntimeError(f"agy changed nothing, so there's no pull request to open for {repo}#{number}.")
         agent_changes.check(
             changes,
@@ -212,11 +221,25 @@ def _run(args: argparse.Namespace) -> int:
             sys.stdout.buffer.write(agent_changes.diff(git_dir, work))
             sys.stdout.buffer.flush()
             print(f"\n{title}\n\n{body}", end="")
-            return 0
-        message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
-        print(f"Pushing {branch} to {repo}...", file=sys.stderr)
-        agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
+        else:
+            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
+            print(f"Pushing {branch} to {repo}...", file=sys.stderr)
+            agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
+    except BaseException:
+        if has_work:
+            print(
+                f"Kept the copy agy worked on in {work}, and the clone it came from in {checkout_dir}. "
+                f"`{shlex.join(['git', f'--git-dir={checkout_dir / ".git"}', f'--work-tree={work}', 'status'])}` "
+                f"shows the changes. Delete {tmp_dir.name} when you're done with it.",
+                file=sys.stderr,
+            )
+        else:
+            tmp_dir.cleanup()
+        raise
+    tmp_dir.cleanup()
 
+    if args.dry_run:
+        return 0
     url = pull_request.create(repo, token, branch=branch, base=base, title=title, body=body, draft=not args.ready)
     print(f"Opened {url} for {repo}#{number}.")
     return 0
@@ -250,6 +273,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
     )
     agy_sandbox.add_setup_arguments(parser)
+    agy_sandbox.add_memory_argument(parser)
     parser.add_argument(
         "--sandbox",
         action="store_true",

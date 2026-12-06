@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import autofix_runs, github, workflow_summaries
+from repoutils import autofix_merge, autofix_runs, github, workflow_summaries
 from repoutils.commands import autofix
 
 API = github.API_URL
@@ -821,3 +821,34 @@ def test_reports_a_relock_it_could_not_start_pushing(
         f"/autofix [relocked `actions.lock`]({RELOCK_PAGE}), but [couldn't start pushing it]({run}), "
         "as GitHub refused:\n\n```\nHTTP 422: no\n```\n"
     )
+
+
+def test_merge_subcommand_needs_no_github_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def fake_merge(base_ref: str, *, allow_conflict_paths: tuple[str, ...] = ()) -> None:
+        calls.append((base_ref, tuple(allow_conflict_paths)))
+
+    monkeypatch.setattr(autofix_merge, "merge", fake_merge)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    # Must not invoke gh either.
+    monkeypatch.setattr(github, "gh_output", lambda *a, **kw: pytest.fail("gh should not be called"))
+
+    assert autofix.main(["merge", "origin/main"]) == 0
+    assert calls == [("origin/main", autofix_merge.DEFAULT_ALLOW_CONFLICT_PATHS)]
+
+    calls.clear()
+    assert autofix.main(["merge", "origin/main", "--allow-conflict-path", "uv.lock"]) == 0
+    assert calls == [("origin/main", ("uv.lock",))]
+
+
+def test_merge_subcommand_formats_error_as_annotation(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail_merge(base_ref: str, *, allow_conflict_paths: tuple[str, ...] = ()) -> None:
+        raise RuntimeError(f"conflict with {base_ref}")
+
+    monkeypatch.setattr(autofix_merge, "merge", fail_merge)
+    assert autofix.main(["merge", "origin/main"]) == 1
+    assert capsys.readouterr().err == "::error::conflict with origin/main\n"

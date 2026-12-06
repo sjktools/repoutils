@@ -29,7 +29,9 @@ workflow push the relock's commit, then starts PR Fixes on the new head. If
 GitHub refuses again, the report says so, and nothing relocks a second time.
 
 ``autofix resolve`` and ``autofix check-branch`` are the checks the two
-workflows make of the fix run and its PR (see ``repoutils.autofix_runs``).
+workflows make of the fix run and its PR (see ``repoutils.autofix_runs``), and
+``autofix merge`` merges the base branch while resolving lockfile-only conflicts
+(see ``repoutils.autofix_merge``).
 Stdlib-only, like every repoutils module."""
 
 import argparse
@@ -43,7 +45,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
 
-from repoutils import autofix_runs, github, workflow_summaries
+from repoutils import autofix_merge, autofix_runs, github, workflow_summaries
 from repoutils.docstrings import summary
 
 FIX_WORKFLOW = autofix_runs.FIX_WORKFLOW
@@ -53,7 +55,7 @@ push_run_name = autofix_runs.push_run_name
 PUSH_GRACE = 120.0
 # GitHub starts no workflow_run workflow for a run this account started.
 GITHUB_ACTIONS_BOT = "github-actions[bot]"
-SUBCOMMANDS = ("resolve", "check-branch")
+SUBCOMMANDS = ("resolve", "check-branch", "merge")
 # fix-push.yml's job that comments on the PR.
 REPORT_JOB = "report"
 
@@ -457,10 +459,28 @@ def _check_branch_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _merge_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="repoutils autofix merge",
+        description="Merge a base ref into the current branch, resolving conflicts only in allowed lock files.",
+        epilog="By default, resolves conflicts only in uv.lock and .github/workflows/actions.lock. "
+        "Pass --allow-conflict-path (repeatable) to override that list. "
+        "Aborts the merge and fails if any other path conflicts.",
+    )
+    parser.add_argument("base_ref", metavar="base-ref", help="the base ref to merge, e.g. origin/main")
+    parser.add_argument(
+        "--allow-conflict-path",
+        action="append",
+        default=None,
+        help="a lock file path whose conflicts may be resolved (repeatable; overrides the default allowlist)",
+    )
+    return parser
+
+
 def _autofix_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="repoutils autofix",
-        usage="%(prog)s [-h] [options] pr\n       %(prog)s {resolve,check-branch} ...",
+        usage="%(prog)s [-h] [options] pr\n       %(prog)s {resolve,check-branch,merge} ...",
         description=summary(__doc__),
         epilog="Prints the branch's new head commit on standard output if fixes, or with --relocked a relock, "
         "were pushed. "
@@ -474,8 +494,8 @@ def _autofix_parser() -> argparse.ArgumentParser:
         "and a later job's --relocked pushes the relock: "
         "the relock job must be named relock, and upload its commit as fixes.bundle in the artifact "
         "fixes-<the commit it relocked>. "
-        "`repoutils autofix resolve` and `repoutils autofix check-branch` are the checks the two workflows make "
-        "(see their --help).",
+        "`repoutils autofix resolve`, `repoutils autofix check-branch` and `repoutils autofix merge` "
+        "are the subcommands the two workflows run (see their --help).",
     )
     parser.add_argument("pr", type=int, help="the number of the pull request to fix")
     _repo_option(parser)
@@ -534,6 +554,12 @@ def _actions_env(name: str) -> str:
 
 
 def _run_command(command: str, args: argparse.Namespace, progress: Progress) -> int:
+    if command == "merge":
+        allow = (
+            autofix_merge.DEFAULT_ALLOW_CONFLICT_PATHS if args.allow_conflict_path is None else args.allow_conflict_path
+        )
+        autofix_merge.merge(args.base_ref, allow_conflict_paths=allow)
+        return 0
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
     repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
     if command == "resolve":
@@ -604,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
         args = _resolve_parser().parse_args(argv[1:])
     elif command == "check-branch":
         args = _check_branch_parser().parse_args(argv[1:])
+    elif command == "merge":
+        args = _merge_parser().parse_args(argv[1:])
     else:
         args = _autofix_parser().parse_args(argv)
     # The subcommands run in a workflow, where an ::error:: line is shown as an annotation.

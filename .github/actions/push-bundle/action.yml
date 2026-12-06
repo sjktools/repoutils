@@ -47,6 +47,12 @@ inputs:
       most one other commit, to which the path rules then apply.
     required: false
     default: ""
+  allow-conflict-paths:
+    description: >-
+      Exact paths, one per line, that the merge of clean-merge-of may conflict
+      in and resolve (requires clean-merge-of).
+    required: false
+    default: ""
   allow-paths:
     description: Paths the change may touch, one per line.
     required: false
@@ -92,6 +98,7 @@ runs:
         EXPECTED_HEAD: ${{ inputs.expected-head }}
         SINGLE_COMMIT: ${{ inputs.single-commit }}
         CLEAN_MERGE_OF: ${{ inputs.clean-merge-of }}
+        ALLOW_CONFLICT_PATHS: ${{ inputs.allow-conflict-paths }}
         ALLOW_PATHS: ${{ inputs.allow-paths }}
         DENY_PATHS: ${{ inputs.deny-paths }}
         PYTHONPATH: ${{ github.action_path }}/../../../src
@@ -105,6 +112,9 @@ runs:
           *) echo "::error::single-commit must be true or false, not $SINGLE_COMMIT."; exit 1 ;;
         esac
         [ -n "$CLEAN_MERGE_OF" ] && args+=(--clean-merge-of "$CLEAN_MERGE_OF")
+        while IFS= read -r path; do
+          [ -n "$path" ] && args+=(--allow-conflict-path "$path")
+        done <<< "$ALLOW_CONFLICT_PATHS"
         while IFS= read -r path; do
           [ -n "$path" ] && args+=(--allow-path "$path")
         done <<< "$ALLOW_PATHS"

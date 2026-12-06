@@ -25,7 +25,7 @@ from repoutils.docstrings import summary
 LOCK_PATH = Path("uv.lock")
 
 
-def _locked_versions(lock_text: str) -> dict[str, tuple[str, ...]]:
+def locked_versions(lock_text: str) -> dict[str, tuple[str, ...]]:
     lock = tomllib.loads(lock_text)
     versions: dict[str, set[str]] = {}
     for package in lock.get("package", []):
@@ -36,7 +36,7 @@ def _locked_versions(lock_text: str) -> dict[str, tuple[str, ...]]:
     return {name: tuple(sorted(v)) for name, v in versions.items()}
 
 
-def _upgrade_args(base: dict[str, tuple[str, ...]], target: dict[str, tuple[str, ...]]) -> list[str]:
+def upgrade_args(base: dict[str, tuple[str, ...]], target: dict[str, tuple[str, ...]]) -> list[str]:
     # Packages Dependabot dropped need no argument: re-locking drops them if
     # nothing needs them any more, and the check after it catches it if not.
     args = []
@@ -61,17 +61,17 @@ def main(base_ref: str) -> int:
     branch_lock = LOCK_PATH.read_text(encoding="utf-8")
     merge_base = _git("merge-base", "HEAD", base_ref).strip()
     base_lock = _git("show", f"{merge_base}:{LOCK_PATH}")
-    target = _locked_versions(branch_lock)
-    upgrade_args = _upgrade_args(_locked_versions(base_lock), target)
+    target = locked_versions(branch_lock)
+    uv_args = upgrade_args(locked_versions(base_lock), target)
 
     LOCK_PATH.write_text(base_lock, encoding="utf-8")
     try:
-        subprocess.run(["uv", "lock", *upgrade_args], check=True)
+        subprocess.run(["uv", "lock", *uv_args], check=True)
     except BaseException:
         LOCK_PATH.write_text(branch_lock, encoding="utf-8")
         raise
 
-    relocked = _locked_versions(LOCK_PATH.read_text(encoding="utf-8"))
+    relocked = locked_versions(LOCK_PATH.read_text(encoding="utf-8"))
     if relocked != target:
         for name in sorted(relocked.keys() | target.keys()):
             if relocked.get(name) != target.get(name):

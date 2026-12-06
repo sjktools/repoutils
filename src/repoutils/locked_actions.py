@@ -63,6 +63,9 @@ class LockedPackage:
     versions: list[str]
     distribution: Distribution
     repo: str
+    # Whether uv.lock has it from an editable or virtual source: the project
+    # itself, or a member of its workspace.
+    own: bool = False
 
 
 @dataclass
@@ -141,6 +144,19 @@ def read_uv_lock(text: str, path: Path = UV_LOCK) -> dict[str, list[str]]:
             raise LockError(f"{path}: {package['name']}'s version isn't a string")
         versions.setdefault(package["name"], []).append(version)
     return versions
+
+
+def own_packages(text: str) -> set[str]:
+    """The packages in uv.lock that come from an editable or virtual source,
+    which are the project itself and the members of its workspace. Call it
+    only on text that read_uv_lock has read, as it doesn't check it."""
+    return {
+        package["name"]
+        for package in tomllib.loads(text).get("package", [])
+        if isinstance(package, dict)
+        and isinstance(source := package.get("source"), dict)
+        and ("editable" in source or "virtual" in source)
+    }
 
 
 def repository(distribution: Distribution) -> str | None:
@@ -237,12 +253,14 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     except (OSError, UnicodeDecodeError) as e:
         raise LockError(str(e)) from e
     by_repo: dict[str, list[LockedPackage]] = defaultdict(list)
-    for name, versions in sorted(read_uv_lock(uv_text, UV_LOCK).items()):
+    locked = read_uv_lock(uv_text, UV_LOCK)
+    own = own_packages(uv_text)
+    for name, versions in sorted(locked.items()):
         distribution = _find(name, path)
         repo = repository(distribution) if distribution is not None else None
         if distribution is None or repo is None:
             continue
-        by_repo[repo].append(LockedPackage(name, versions, distribution, repo))
+        by_repo[repo].append(LockedPackage(name, versions, distribution, repo, name in own))
     return dict(by_repo)
 
 
@@ -256,8 +274,10 @@ def _is_dev(version: str) -> bool:
 def _markdown_check(
     root: Path, by_repo: dict[str, list[LockedPackage]]
 ) -> tuple[list[tuple[markdown_actions.Reference, str]], list[str], list[str]]:
-    """Inspect Markdown action references for repositories in by_repo.
-    Returns (updates, problems, matched)."""
+    """Inspect Markdown action references for repositories in by_repo,
+    leaving out the project's own repository, whose documents can name a
+    version it hasn't released yet. Returns (updates, problems, matched)."""
+    by_repo = {repo: pkgs for repo, pkgs in by_repo.items() if not any(pkg.own for pkg in pkgs)}
     if not by_repo:
         return [], [], []
     try:
@@ -296,7 +316,7 @@ def _markdown_check(
             if ref.ref != tag:
                 updates.append((ref, tag))
                 repo_problems.append(
-                    f"{ref.file}:{ref.line}: {ref.action}@{ref.ref}, "
+                    f"{ref.file}:{ref.line} references {ref.action}@{ref.ref}, "
                     f"but uv.lock pins {pkg.name} {locked}, so it should be {tag}"
                 )
         if repo_problems:

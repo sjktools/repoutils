@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from repoutils import markdown_actions
 from repoutils.commands.check_pins import main
 from repoutils.locked_actions import LockError, check, fix_markdown, read_actions_lock, read_uv_lock
 
@@ -346,7 +347,7 @@ def test_markdown_refs_are_checked_with_or_without_actions_lock(project: Path) -
     doc.write_text("Use Example/Tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
     result = check(project, site(project))
     assert result.problems == [
-        "README.md:1: Example/Tool/.github/actions/setup@v1.1.0, "
+        "README.md:1 references Example/Tool/.github/actions/setup@v1.1.0, "
         "but uv.lock pins example-tool 1.2.0, so it should be v1.2.0"
     ]
     assert result.matched == []
@@ -411,3 +412,51 @@ def test_check_pins_fix_updates_markdown_and_reports_errors(project: Path, capsy
     (project / "BAD.md").write_bytes(b"\xff")
     assert main(project, site(project), fix=True) == 1
     assert "not valid UTF-8" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("source", ['{ editable = "." }', '{ virtual = "." }'])
+def test_markdown_refs_to_the_projects_own_repository_are_skipped(project: Path, source: str) -> None:
+    # The project's documents can name a version it hasn't released yet.
+    (project / "uv.lock").write_text(
+        UV_LOCK.replace('source = { registry = "https://pypi.org/simple" }', f"source = {source}", 1)
+    )
+    install(project.parent / "site", "example-tool", "1.2.0")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.3.0\n", encoding="utf-8")
+    (project / ".github/workflows/actions.lock").unlink()
+    assert check(project, site(project)).problems == []
+    assert fix_markdown(project, site(project)) == ([], 0)
+
+
+def test_markdown_refs_of_a_version_that_isnt_a_release_are_checked(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").unlink()
+    (project / "uv.lock").write_text(UV_LOCK.replace('"1.2.0"', '"1.2.0rc1"'))
+    install(project.parent / "site", "example-tool", "1.2.0rc1")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
+    assert check(project, site(project)).problems == [
+        "README.md:1 references example/tool/.github/actions/setup@v1.1.0, "
+        "but uv.lock pins example-tool 1.2.0rc1, so it should be v1.2.0rc1"
+    ]
+
+
+def test_fix_markdown_without_uv_lock_does_nothing(project: Path) -> None:
+    (project / "uv.lock").unlink()
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
+    assert fix_markdown(project, site(project)) == ([], 0)
+
+
+def test_fix_markdown_fails_if_a_file_changes_while_it_writes(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    install(project.parent / "site", "example-tool", "1.2.0")
+    (project / "README.md").write_text("Use example/tool/.github/actions/setup@v1.1.0\n", encoding="utf-8")
+
+    def changed(*_args: object) -> list[str]:
+        raise RuntimeError("README.md:1 changed while updating action references")
+
+    monkeypatch.setattr(markdown_actions, "replace", changed)
+    with pytest.raises(LockError, match="changed while updating"):
+        fix_markdown(project, site(project))
+
+
+def test_unreadable_actions_lock_is_an_error(project: Path) -> None:
+    (project / ".github/workflows/actions.lock").write_bytes(b"\xff")
+    with pytest.raises(LockError, match="can't decode"):
+        check(project, site(project))

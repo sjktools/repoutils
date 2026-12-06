@@ -1681,7 +1681,8 @@ def test_bump_pr_updates_markdown_action_references(
     with_actions(down)
     (down / "README.md").write_text(
         "Use `u/up/.github/actions/a@v0.3.0` and `u/up/.github/actions/a@v0.3.0`.\n"
-        "Also `u/up/.github/actions/b@v0.3.0`.\n",
+        "Also `u/up/.github/actions/b@v0.3.0`.\n"
+        "Already `u/up/.github/actions/c@v0.4.0`.\n",
         encoding="utf-8",
     )
     git(down, "add", "README.md")
@@ -1692,11 +1693,13 @@ def test_bump_pr_updates_markdown_action_references(
     assert "README.md" in out
     assert git(down, "show", f"{BRANCH}:README.md") == (
         "Use `u/up/.github/actions/a@v0.4.0` and `u/up/.github/actions/a@v0.4.0`.\n"
-        "Also `u/up/.github/actions/b@v0.4.0`."
+        "Also `u/up/.github/actions/b@v0.4.0`.\n"
+        "Already `u/up/.github/actions/c@v0.4.0`."
     )
     body = str(fakes.created[0]["body"])
     assert body.count("- `README.md`: `u/up/.github/actions/a@v0.3.0` to `@v0.4.0`") == 1
     assert "- `README.md`: `u/up/.github/actions/b@v0.3.0` to `@v0.4.0`" in body
+    assert "actions/c@" not in body
 
 
 def test_bump_pr_when_only_markdown_action_references_are_stale(

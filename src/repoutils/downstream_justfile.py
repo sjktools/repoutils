@@ -287,11 +287,17 @@ def _split_deps(after_colon: str) -> tuple[list[str], str, str]:
             i = _skip_quoted(prior_str, i)
             continue
         if char == "(":
-            if start is None:
+            # just reads `a(b c)` as two dependencies, `a` and `(b c)`.
+            if depth == 0:
+                if start is not None:
+                    tokens.append(prior_str[start:i])
                 start = i
             depth += 1
         elif char == ")" and depth > 0:
             depth -= 1
+            if depth == 0 and start is not None:
+                tokens.append(prior_str[start : i + 1])
+                start = None
         elif char.isspace() and depth == 0:
             if start is not None:
                 tokens.append(prior_str[start:i])

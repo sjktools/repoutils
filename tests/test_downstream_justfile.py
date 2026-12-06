@@ -442,6 +442,8 @@ def test_header_colon_ignores_comments_and_quoted_colons() -> None:
 def test_split_deps_needs_spaces_around_subsequent_marker() -> None:
     tokens, subsequent, comment = downstream_justfile._split_deps(' a&&b "c d" (e "f)") && g # h')
     assert (tokens, subsequent, comment) == (["a&&b", '"c d"', '(e "f)")'], "&& g", "# h")
+    # just reads a call glued to a name on either side as separate dependencies.
+    assert downstream_justfile._split_deps(' b(a ("1"))c') == (["b", '(a ("1"))', "c"], "", "")
 
 
 def test_can_replace_only_an_unmodified_plain_recipe() -> None:

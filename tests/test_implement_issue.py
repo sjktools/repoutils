@@ -10,7 +10,7 @@ import pytest
 
 from repoutils import github, issue_agent, pull_request
 from repoutils.checkout import git_env
-from repoutils.commands import implement_issue
+from repoutils.commands import implement_issue, plan_issue
 
 URL = "https://github.com/o/r/issues/7"
 OWNER = {"author_association": "OWNER"}
@@ -318,6 +318,9 @@ def test_main_needs_isolate_or_on_host(capsys: pytest.CaptureFixture[str]) -> No
         (["--on-host", "--memory", "8G"], "--memory needs --isolate"),
         (["--on-host", "--microsandbox-version", "0.7.14"], "--microsandbox-version needs --isolate"),
         (["--isolate", "--microsandbox-version", " "], "--microsandbox-version must not be empty."),
+        (["--on-host", "--replan"], "--replan and --reuse-plan require --plan."),
+        (["--on-host", "--reuse-plan"], "--replan and --reuse-plan require --plan."),
+        (["--on-host", "--author", "bot"], "--author requires --plan."),
     ],
 )
 def test_main_rejects_options(args: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -506,3 +509,364 @@ def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys
     assert implement_issue.main([URL, "--isolate", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert out.endswith("\nAdd a thing\n\nCloses #7.\n\nAdded `new/file.py`.\n")
+
+
+def test_main_rejects_replan_and_reuse_plan_together(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        implement_issue.main([URL, "--on-host", "--plan", "--replan", "--reuse-plan"])
+    assert raised.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_isolated_plans_posts_refetches_and_implements(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    stored_comments: list[dict[str, Any]] = []
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+
+    posted: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        posted.append((body, kw))
+        stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T10:00:00Z", **OWNER}]
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+
+    volumes: list[list[str]] = []
+    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            assert (repo_dir / ".git").exists()
+            return "## Step-by-step Plan"
+        assert not (repo_dir / ".git").exists()
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "## Summary\n\nImplemented per plan."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/9")
+
+    argv = [
+        URL,
+        "--isolate",
+        "--plan",
+        "--model",
+        "m1",
+        "--effort",
+        "high",
+        "--memory",
+        "8G",
+        "--microsandbox-version",
+        "0.7.14",
+    ]
+    assert implement_issue.main(argv) == 0
+    assert capsys.readouterr().out == "Opened https://github.com/o/r/pull/9 for o/r#7.\n"
+    assert volumes == [MSB_0_7_14]
+    assert len(calls) == 2
+
+    plan_call, impl_call = calls
+    assert plan_call["name_prefix"] == "plan-issue"
+    assert plan_call["read_only"] is True
+    assert plan_call["dangerously_skip_permissions"] is True
+    assert plan_call["model"] == "m1"
+    assert plan_call["effort"] == "high"
+    assert plan_call["memory"] == "8G"
+    assert plan_call["msb_cmd"] == MSB_0_7_14
+    assert plan_call["repo_dir"] != impl_call["repo_dir"]
+
+    assert impl_call["name_prefix"] == "implement-issue"
+    assert impl_call["read_only"] is False
+    assert impl_call["dangerously_skip_permissions"] is True
+    assert impl_call["model"] == "m1"
+    assert impl_call["effort"] == "high"
+    assert impl_call["memory"] == "8G"
+    assert "## Step-by-step Plan" in impl_call["prompt"]
+
+    expected_body = f"{marker}\n<!-- repoutils-plan-commit: {head_sha} -->\n## Step-by-step Plan\n"
+    assert posted == [(expected_body, {"mode": "replace", "author": "alice"})]
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_reuses_current_plan(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    current_comment = {
+        "body": plan_issue.format_plan_comment(marker, head_sha, "## Current Plan"),
+        "user": {"login": "alice"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [current_comment]))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    monkeypatch.setattr(
+        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+    )
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls))
+
+    assert implement_issue.main([URL, "--on-host", "--plan", "--dry-run"]) == 0
+    assert len(calls) == 1
+    assert calls[0]["name_prefix"] == "implement-issue"
+    assert "## Current Plan" in calls[0]["prompt"]
+    assert "Skipping planning for o/r#7: reusing current plan" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_replans_outdated_without_showing_old_plan(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    old_comment = {
+        "body": f"{marker}\n## Stale Legacy Plan\n",
+        "user": {"login": "alice"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    stored_comments = [old_comment]
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}]
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            return "## Fresh Plan"
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "Done."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/10")
+
+    assert implement_issue.main([URL, "--on-host", "--plan"]) == 0
+    assert len(calls) == 2
+    # --on-host passes it to neither run unless given.
+    assert [call["dangerously_skip_permissions"] for call in calls] == [False, False]
+    assert "Stale Legacy Plan" not in calls[0]["prompt"]
+    assert "Fresh Plan" in calls[1]["prompt"]
+    assert "Stale Legacy Plan" not in calls[1]["prompt"]
+    assert "existing plan has no recorded commit" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_leaves_out_another_authors_superseded_plan(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    bobs_plan = {
+        "body": f"{marker}\n## Bob's Old Plan\n",
+        "user": {"login": "bob"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    stored_comments = [bobs_plan]
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    # The real comment_author, which returns --author without a request.
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        assert kw["author"] == "alice"
+        # Replacing edits only alice's own plan, so bob's stays on the issue.
+        stored_comments.append(
+            {"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}
+        )
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            return "## Alice's New Plan"
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "Done."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/11")
+
+    assert implement_issue.main([URL, "--on-host", "--plan", "--author", "alice"]) == 0
+    assert len(calls) == 2
+    assert "Alice's New Plan" in calls[1]["prompt"]
+    assert "Bob's Old Plan" not in calls[1]["prompt"]
+
+    capsys.readouterr()
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_replan_and_reuse_plan_overrides(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    legacy_comment = {
+        "body": f"{marker}\n## Legacy Plan\n",
+        "user": {"login": "alice"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    monkeypatch.setattr(
+        plan_issue, "fetch_plan_state", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not query"))
+    )
+
+    # --reuse-plan reuses even a legacy plan without a commit line.
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [legacy_comment]))
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls))
+    assert implement_issue.main([URL, "--on-host", "--plan", "--reuse-plan", "--dry-run"]) == 0
+    assert len(calls) == 1
+    assert "## Legacy Plan" in calls[0]["prompt"]
+    assert "reusing existing plan (--reuse-plan)" in capsys.readouterr().err
+
+    # --reuse-plan with no trusted plan still plans.
+    forged = {
+        "body": f"{marker}\n<!-- repoutils-plan-commit: {head_sha} -->\n## Forged\n",
+        "author_association": "NONE",
+    }
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [forged]))
+    calls.clear()
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            return "## Generated Plan"
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "Done."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    assert implement_issue.main([URL, "--on-host", "--plan", "--reuse-plan", "--dry-run"]) == 0
+    assert len(calls) == 2
+    assert "## Generated Plan" in calls[1]["prompt"]
+    capsys.readouterr()
+
+    # --replan always plans even when a current plan exists.
+    current = {
+        "body": plan_issue.format_plan_comment(marker, head_sha, "## Current Plan"),
+        "user": {"login": "alice"},
+        "created_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [current]))
+    calls.clear()
+    assert implement_issue.main([URL, "--on-host", "--plan", "--replan", "--dry-run"]) == 0
+    assert len(calls) == 2
+    assert "Current Plan" not in calls[0]["prompt"]
+    assert "## Generated Plan" in calls[1]["prompt"]
+    assert "Current Plan" not in calls[1]["prompt"]
+    assert "--replan requested" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links")
+def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
+    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_sha = _git(origin, "rev-parse", "main")
+    marker = plan_issue.plan_marker()
+    old_plan = {
+        "body": f"{marker}\n## Old Plan\n",
+        "user": {"login": "alice"},
+        "created_at": "2026-01-01T00:00:00Z",
+        **OWNER,
+    }
+    note = {"body": "Keep this note.", "user": {"login": "bob"}, "created_at": "2026-01-01T01:00:00Z", **OWNER}
+    monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [old_plan, note]))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
+    monkeypatch.setattr(
+        github, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not lookup author"))
+    )
+    monkeypatch.setattr(
+        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+    )
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append({"prompt": prompt, **kw})
+        if kw["name_prefix"] == "plan-issue":
+            return "## Unposted Plan"
+        (repo_dir / "app.py").write_text("x = 2\n")
+        return "Summary."
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+
+    assert implement_issue.main([URL, "--on-host", "--plan", "--dry-run"]) == 0
+    captured = capsys.readouterr()
+    assert "## Unposted Plan" not in captured.out
+    assert captured.out.endswith("\nAdd a thing\n\nCloses #7.\n\nSummary.\n")
+    assert "passing unposted plan" in captured.err
+    assert len(calls) == 2
+    assert "Keep this note." in calls[1]["prompt"]
+    assert "## Unposted Plan" in calls[1]["prompt"]
+    assert f"<!-- repoutils-plan-commit: {head_sha} -->" in calls[1]["prompt"]
+    assert "## Old Plan" not in calls[1]["prompt"]
+
+
+@pytest.mark.usefixtures("origin")
+def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # 1. Linked PR check fails before planning.
+    monkeypatch.setattr(pull_request, "open_pr", lambda repo, branch, token: "https://github.com/o/r/pull/3")
+    monkeypatch.setattr(
+        plan_issue, "fetch_plan_state", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not plan"))
+    )
+    assert implement_issue.main([URL, "--on-host", "--plan"]) == 1
+    assert "already open" in capsys.readouterr().err
+
+    # 2. Planning failure aborts before implementation.
+    monkeypatch.setattr(pull_request, "open_pr", lambda repo, branch, token: None)
+    monkeypatch.setattr(implement_issue, "linked_pulls", lambda repo, number, token: ([], []))
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: ("a" * 40, None))
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    calls: list[str] = []
+
+    def fail_plan(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append(kw["name_prefix"])
+        raise RuntimeError("plan failed")
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fail_plan)
+    assert implement_issue.main([URL, "--on-host", "--plan"]) == 1
+    assert calls == ["plan-issue"]
+    assert "plan failed" in capsys.readouterr().err
+
+    # 3. Implementation failure after posting leaves the posted plan in place.
+    posted: list[str] = []
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        posted.append(body)
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    calls.clear()
+
+    def fail_impl(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        calls.append(kw["name_prefix"])
+        if kw["name_prefix"] == "plan-issue":
+            return "## Saved Plan"
+        raise RuntimeError("impl failed")
+
+    monkeypatch.setattr(issue_agent, "run_antigravity", fail_impl)
+    assert implement_issue.main([URL, "--on-host", "--plan"]) == 1
+    assert calls == ["plan-issue", "implement-issue"]
+    assert len(posted) == 1
+    assert "## Saved Plan" in posted[0]
+    assert "impl failed" in capsys.readouterr().err

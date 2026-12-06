@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from repoutils import agent_changes, checkout, github, issue_agent, markdown, pull_request
-from repoutils.commands import agy_sandbox
+from repoutils.commands import agy_sandbox, plan_issue
 from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
@@ -239,6 +239,10 @@ def _check_linked(repo: str, number: int, branch: str, token: str, *, force: boo
 
 def _run(args: argparse.Namespace) -> int:
     repo, number = issue_agent.parse_issue_url(args.issue_url)
+    if (args.replan or args.reuse_plan) and not args.plan:
+        raise ValueError("--replan and --reuse-plan require --plan.")
+    if args.author is not None and not args.plan:
+        raise ValueError("--author requires --plan.")
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
@@ -260,11 +264,17 @@ def _run(args: argparse.Namespace) -> int:
         repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="implement"
     )
     _check_linked(repo, number, branch, token, force=args.force)
-    # Unlike plan-issue, it keeps a plan-issue plan in the prompt.
-    issue_context = issue_agent.format_issue_context(issue, prompt_comments)
 
     if args.isolate:
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+
+    if args.plan:
+        issue, issue_context = plan_issue.ensure_plan(
+            repo, number, issue, comments, prompt_comments, args=args, agy_cmd=agy_cmd, msb_cmd=msb_cmd, token=token
+        )
+    else:
+        # Unlike plan-issue, it keeps a plan-issue plan in the prompt.
+        issue_context = issue_agent.format_issue_context(issue, prompt_comments)
 
     # Cleaned up by hand, so that it can be kept if a step fails once agy has started on it.
     tmp_dir = tempfile.TemporaryDirectory(prefix="issue-implement-", delete=False)
@@ -381,9 +391,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     agy_sandbox.add_memory_argument(parser)
     agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="Plan the issue first (as plan-issue does) unless a current plan comment already exists",
+    )
+    parser.add_argument(
+        "--author",
+        help="With --plan, the login the token comments as, e.g. github-actions[bot], to find its earlier plan "
+        "to replace (default: looked up, which only works for a user token)",
+    )
+    plan_mode = parser.add_mutually_exclusive_group()
+    plan_mode.add_argument(
+        "--replan",
+        action="store_true",
+        help="With --plan, always generate a new plan even if a current one exists",
+    )
+    plan_mode.add_argument(
+        "--reuse-plan",
+        action="store_true",
+        help="With --plan, reuse any existing trusted plan comment regardless of its age, and plan only if none exists",
+    )
+    parser.add_argument(
         "--sandbox",
         action="store_true",
-        help="Pass --sandbox to agy to enable terminal sandboxing (default: off)",
+        help="Pass agy's own --sandbox for host terminal sandboxing (default: off; use --isolate for a microVM)",
     )
     parser.add_argument(
         "--dangerously-skip-permissions",

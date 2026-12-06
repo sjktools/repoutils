@@ -10,6 +10,8 @@ from repoutils import github, issue_agent
 from repoutils.commands import agy_sandbox, plan_issue
 
 OWNER = {"author_association": "OWNER"}
+SHA_A = "a" * 40
+SHA_B = "b" * 40
 
 
 def test_main_update_only_skips_clone_and_agy_when_no_earlier_comment(
@@ -79,7 +81,8 @@ def test_main_dry_run_and_post(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         clone_cmds.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        stdout = f"{SHA_A}\n" if cmd[:2] == ["git", "rev-parse"] else ""
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)
     agy_calls: list[dict[str, Any]] = []
@@ -105,7 +108,8 @@ def test_main_dry_run_and_post(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         == 0
     )
     assert capsys.readouterr().out.strip() == "## My Plan"
-    assert clone_cmds[-1][:4] == ["gh", "repo", "clone", "github.com/o/r"]
+    assert clone_cmds[0][:4] == ["gh", "repo", "clone", "github.com/o/r"]
+    assert clone_cmds[1] == ["git", "rev-parse", "HEAD"]
     assert agy_calls[-1]["agy_cmd"] == ["msb", "run", "img", "--", "agy"]
     assert agy_calls[-1]["sandbox"] is True
     assert agy_calls[-1]["dangerously_skip_permissions"] is True
@@ -120,7 +124,8 @@ def test_main_dry_run_and_post(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert plan_issue.main(["https://github.com/o/r/issues/8"]) == 0
     assert capsys.readouterr().out.strip() == "Posted plan to o/r#8."
     marker = "<!-- repoutils-implementation-plan -->"
-    assert posted[0][0] == ("o/r", 8, marker, f"{marker}\n## My Plan\n", "tok")
+    expected_body = f"{marker}\n<!-- repoutils-plan-commit: {SHA_A} -->\n## My Plan\n"
+    assert posted[0][0] == ("o/r", 8, marker, expected_body, "tok")
     assert posted[0][1] == {"mode": "replace", "author": "alice"}
 
 
@@ -255,13 +260,15 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **_: events.append("ensure_volume"))
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        events.append("clone")
-        repo_dir = Path(cmd[4])
-        repo_dir.mkdir(parents=True, exist_ok=True)
-        (repo_dir / "justfile").write_text("set minimum-version := '1.58.0'\n")
-        (repo_dir / "uv.lock").write_text("")
-        (repo_dir / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["gh", "repo", "clone"]:
+            events.append("clone")
+            repo_dir = Path(cmd[4])
+            repo_dir.mkdir(parents=True, exist_ok=True)
+            (repo_dir / "justfile").write_text("set minimum-version := '1.58.0'\n")
+            (repo_dir / "uv.lock").write_text("")
+            (repo_dir / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{SHA_A}\n", stderr="")
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)
     agy_calls: list[dict[str, Any]] = []
@@ -414,3 +421,251 @@ def test_main_isolate_ensure_volume_errors(
     err = capsys.readouterr().err
     assert expected in err
     assert "None" not in err
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (f"<!-- repoutils-implementation-plan -->\n<!-- repoutils-plan-commit: {SHA_A} -->\n## Plan\n", SHA_A),
+        (
+            f"<!-- repoutils-implementation-plan -->\r\n<!-- repoutils-plan-commit: {'c' * 64} -->\r\n## Plan\r\n",
+            "c" * 64,
+        ),
+        ("<!-- repoutils-implementation-plan -->\n## Legacy plan\n", None),
+        (
+            f"<!-- repoutils-implementation-plan -->\n## Plan\n<!-- repoutils-plan-commit: {SHA_A} -->\n",
+            None,
+        ),
+        (f"<!-- other-marker -->\n<!-- repoutils-plan-commit: {SHA_A} -->\n## Plan\n", None),
+        ("<!-- repoutils-implementation-plan -->\n<!-- repoutils-plan-commit: not-a-sha -->\n", None),
+        ("<!-- repoutils-implementation-plan -->", None),
+    ],
+)
+def test_extract_plan_commit(body: str, expected: str | None) -> None:
+    marker = plan_issue.plan_marker()
+    assert plan_issue.extract_plan_commit(body, marker) == expected
+
+
+def test_format_plan_comment_round_trips() -> None:
+    marker = plan_issue.plan_marker()
+    body = plan_issue.format_plan_comment(marker, SHA_A, "## Plan")
+    assert body == f"{marker}\n<!-- repoutils-plan-commit: {SHA_A} -->\n## Plan\n"
+    assert plan_issue.extract_plan_commit(body, marker) == SHA_A
+
+
+def test_fetch_plan_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    cases: list[tuple[dict[str, Any], tuple[str | None, str | None]]] = [
+        (
+            {
+                "repository": {
+                    "defaultBranchRef": {"target": {"oid": SHA_A}},
+                    "issue": {"lastEditedAt": "2026-01-02T03:04:05Z"},
+                }
+            },
+            (SHA_A, "2026-01-02T03:04:05Z"),
+        ),
+        (
+            {"repository": {"defaultBranchRef": {"target": {"oid": SHA_A}}, "issue": {"lastEditedAt": None}}},
+            (SHA_A, None),
+        ),
+        ({"repository": {"defaultBranchRef": None, "issue": None}}, (None, None)),
+    ]
+    for payload, expected in cases:
+        seen: list[tuple[dict[str, Any], str]] = []
+
+        def fake_graphql(
+            query: str, variables: dict[str, Any], token: str, *, _payload: dict[str, Any] = payload
+        ) -> dict[str, Any]:
+            seen.append((variables, token))
+            return _payload
+
+        monkeypatch.setattr(github, "graphql", fake_graphql)
+        assert plan_issue.fetch_plan_state("o/r", 9, "tok") == expected
+        assert seen == [({"owner": "o", "name": "r", "number": 9}, "tok")]
+
+
+def _plan_comment(
+    sha: str | None,
+    *,
+    created_at: str = "2026-01-02T10:00:00Z",
+    updated_at: str | None = None,
+    association: str = "OWNER",
+) -> dict[str, Any]:
+    marker = plan_issue.plan_marker()
+    body = plan_issue.format_plan_comment(marker, sha, "## Plan") if sha else f"{marker}\n## Legacy\n"
+    comment: dict[str, Any] = {"body": body, "created_at": created_at, "author_association": association}
+    if updated_at is not None:
+        comment["updated_at"] = updated_at
+    return comment
+
+
+def test_check_plan_current_reuses_and_invalidates() -> None:
+    marker = plan_issue.plan_marker()
+    plan = _plan_comment(SHA_A, created_at="2026-01-02T10:00:00Z")
+    earlier = {"body": "earlier", "created_at": "2026-01-02T09:00:00Z", **OWNER}
+    later_trusted = {"body": "later", "created_at": "2026-01-02T11:00:00Z", **OWNER}
+    later_untrusted = {"body": "noise", "created_at": "2026-01-02T11:00:00Z", "author_association": "NONE"}
+    edited_earlier = {
+        "body": "earlier",
+        "created_at": "2026-01-02T09:00:00Z",
+        "updated_at": "2026-01-02T11:00:00Z",
+        **OWNER,
+    }
+
+    # Current plan with earlier trusted comment and later untrusted comment (excluded from prompt_comments).
+    found, reason = plan_issue.check_plan_current(
+        [earlier, plan, later_untrusted],
+        [earlier, plan],
+        marker=marker,
+        default_branch_sha=SHA_A,
+        issue_last_edited_at="2026-01-02T09:30:00Z",
+    )
+    assert found is plan
+    assert SHA_A[:12] in reason
+
+    # Same comments when --include-untrusted includes later_untrusted -> outdated.
+    found, reason = plan_issue.check_plan_current(
+        [earlier, plan, later_untrusted],
+        [earlier, plan, later_untrusted],
+        marker=marker,
+        default_branch_sha=SHA_A,
+        issue_last_edited_at=None,
+    )
+    assert found is None
+    assert "newer comment" in reason
+
+    # Replaced plan (updated_at > created_at) sitting earlier in the list than an older comment -> current.
+    replaced = _plan_comment(SHA_A, created_at="2026-01-02T08:00:00Z", updated_at="2026-01-02T12:00:00Z")
+    found, _ = plan_issue.check_plan_current(
+        [replaced, later_trusted],
+        [replaced, later_trusted],
+        marker=marker,
+        default_branch_sha=SHA_A,
+        issue_last_edited_at=None,
+    )
+    assert found is replaced
+
+    # Multiple plan comments: selects newest trusted one regardless of list order.
+    old_plan = _plan_comment(SHA_B, created_at="2026-01-02T08:00:00Z")
+    for ordered in ([old_plan, plan], [plan, old_plan]):
+        found, _ = plan_issue.check_plan_current(
+            ordered,
+            ordered,
+            marker=marker,
+            default_branch_sha=SHA_A,
+            issue_last_edited_at=None,
+        )
+        assert found is plan
+
+    # Missing timestamp is treated as invalid.
+    missing_ts = _plan_comment(SHA_A, created_at="")
+    found, reason = plan_issue.check_plan_current(
+        [missing_ts], [missing_ts], marker=marker, default_branch_sha=SHA_A, issue_last_edited_at=None
+    )
+    assert found is None
+    assert "no valid timestamp" in reason
+
+    # Untrusted forged plan comment is ignored.
+    forged = _plan_comment(SHA_A, association="NONE")
+    found, reason = plan_issue.check_plan_current(
+        [forged], [forged], marker=marker, default_branch_sha=SHA_A, issue_last_edited_at=None
+    )
+    assert found is None
+    assert reason == "no existing plan"
+
+    # Legacy plan without commit line counts as outdated.
+    legacy = _plan_comment(None)
+    found, reason = plan_issue.check_plan_current(
+        [legacy], [legacy], marker=marker, default_branch_sha=SHA_A, issue_last_edited_at=None
+    )
+    assert found is None
+    assert "no recorded commit" in reason
+
+    # Default branch has no commit.
+    found, reason = plan_issue.check_plan_current(
+        [plan], [plan], marker=marker, default_branch_sha=None, issue_last_edited_at=None
+    )
+    assert found is None
+    assert "no commit" in reason
+
+    # Default branch moved.
+    found, reason = plan_issue.check_plan_current(
+        [plan], [plan], marker=marker, default_branch_sha=SHA_B, issue_last_edited_at=None
+    )
+    assert found is None
+    assert "default branch moved" in reason
+
+    # Plan has no valid timestamp.
+    bad_ts = _plan_comment(SHA_A, created_at="not-a-date")
+    found, reason = plan_issue.check_plan_current(
+        [bad_ts], [bad_ts], marker=marker, default_branch_sha=SHA_A, issue_last_edited_at=None
+    )
+    assert found is None
+    assert "no valid timestamp" in reason
+
+    # Issue description edited after the plan.
+    found, reason = plan_issue.check_plan_current(
+        [plan], [plan], marker=marker, default_branch_sha=SHA_A, issue_last_edited_at="2026-01-02T10:00:01Z"
+    )
+    assert found is None
+    assert "issue description was edited" in reason
+
+    # Earlier trusted comment edited after the plan.
+    found, reason = plan_issue.check_plan_current(
+        [edited_earlier, plan],
+        [edited_earlier, plan],
+        marker=marker,
+        default_branch_sha=SHA_A,
+        issue_last_edited_at=None,
+    )
+    assert found is None
+    assert "newer comment" in reason
+
+
+def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    current_plan = _plan_comment(SHA_A, created_at="2026-01-02T10:00:00Z")
+    monkeypatch.setattr(
+        issue_agent,
+        "fetch_open_issue",
+        lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, [current_plan]),
+    )
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (SHA_A, None))
+    monkeypatch.setattr(
+        github, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+    monkeypatch.setattr(
+        agy_sandbox, "ensure_volume", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+    monkeypatch.setattr(
+        issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+    monkeypatch.setattr(
+        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+    )
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--skip-if-current"]) == 0
+    assert f"Skipping: o/r#8 already has a current plan for {SHA_A[:12]}." in capsys.readouterr().out
+
+    # When the default branch moved, --skip-if-current plans and posts as normal.
+    monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (SHA_B, None))
+    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(
+        issue_agent,
+        "run_cmd",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, stdout=f"{SHA_B}\n" if cmd[:2] == ["git", "rev-parse"] else "", stderr=""
+        ),
+    )
+    monkeypatch.setattr(issue_agent, "run_antigravity", lambda *a, **kw: "## Fresh Plan")
+    posted: list[str] = []
+
+    def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
+        posted.append(body)
+        return 0
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--skip-if-current"]) == 0
+    assert "Posted plan to o/r#8." in capsys.readouterr().out
+    assert f"<!-- repoutils-plan-commit: {SHA_B} -->" in posted[0]

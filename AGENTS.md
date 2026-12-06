@@ -70,6 +70,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/issue_agent.py` is the code that `plan-issue` and `implement-issue` share, kept apart from the commands for length.
   It reads the issue and its comments, tells trusted authors from the rest, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
   In the VM, it sets `UV_PROJECT_ENVIRONMENT` to `/home/agent/.venv` with its `bin` on `PATH`, and first runs the setup commands that `agy_sandbox.setup_steps` gives.
+  `src/repoutils/commands/plan_issue.py` also holds the plan-freshness check and planning runner (`ensure_plan`) that `implement-issue --plan` calls.
 - `src/repoutils/commands/agy_sandbox.py` holds those setup commands, which `agy-sandbox --project` also runs before the command it's given, such as `bash`.
   They come from `--setup` or `[tool.repoutils.agy] setup`.
   It also gives the VM's memory, from `--memory` or `[tool.repoutils.agy] memory` (default 4G), as microsandbox's default of 512M lets the out-of-memory killer stop agy.

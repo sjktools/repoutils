@@ -95,6 +95,7 @@ def test_python_dash_m(tmp_path: Path) -> None:
         (["check-prose", "--exit-zero"], "sentences"),
         (["check-sentence-per-line"], "one-sentence-per-line"),
         (["check-sentence-per-line", "README.md"], "one-sentence-per-line"),
+        (["check-links"], "no broken relative links"),
         (["check-doubled-spaces"], "no doubled spaces"),
         (["check-whitespace"], "clean whitespace"),
         (["long-files", "--base", ""], "500 lines"),
@@ -199,6 +200,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-links"],
+            "[tool.repoutils.links]\nfiles = 3\n",
+            "[tool.repoutils.links] files must be a list of strings",
+            False,
+        ),
+        (
             ["check-doubled-spaces"],
             "[tool.repoutils.doubled-spaces]\nfiles = 3\n",
             "[tool.repoutils.doubled-spaces] files must be a list of strings",
@@ -284,6 +291,7 @@ def test_bad_pyproject_setting_prints_one_line_error(
         (["check-prose", "--exit-zero"], False),
         (["check-justfile", "--exit-zero"], False),
         (["check-sentence-per-line"], False),
+        (["check-links"], False),
         (["check-doubled-spaces"], False),
         (["check-screenshots-dir"], False),
         (["check-lock-platforms"], True),

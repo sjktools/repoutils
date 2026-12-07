@@ -287,6 +287,14 @@ sentence-per-line-check:
 """,
     ),
     _recipe(
+        "links-check",
+        """
+# Check relative links in AGENTS.md, README.md and docs/**/*.md point at files and headings that exist
+links-check:
+    uv run repoutils check-links
+""",
+    ),
+    _recipe(
         "doubled-spaces-check",
         """
 # Check AGENTS.md, README.md and docs/**/*.md prose for doubled spaces between words
@@ -410,7 +418,7 @@ dependabot-relock base:
         "check",
         "# Run all checks, without fixing anything or running tests",
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
-        " sentence-per-line-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
+        " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile lock-platforms-check requirements-check",
     ),
     _recipe(

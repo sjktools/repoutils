@@ -35,6 +35,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | `check-whitespace` | Fails on trailing whitespace, a leading blank line, a missing or extra final newline, CRLF line endings, or any other carriage return in any Git-tracked text file. Text files must use LF line endings only. |
 | `check-sentence-per-line` | Fails if a Markdown file has two sentences on one line. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
 | `check-doubled-spaces` | Fails if the prose in a Markdown file has two or more spaces between words, and with `--fix`, makes each of them one space. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`). |
+| `check-links` | Fails if a relative link in a Markdown file points at a file that does not exist, or at a heading that does not exist. It reads the files named on the command line, or else the configured files (by default `AGENTS.md`, `README.md` and every Markdown file under `docs/`) (see [Links](#links)). |
 | `check-prose` | Fails if the prose in a configured Markdown file has long sentences, many joined clauses, or too many short sentences. |
 | `check-blame-ignore-revs` | Fails unless `.git-blame-ignore-revs` lists only full commit hashes that are ancestors of a target commit. |
 | `check-screenshots-dir` | Fails unless `.gitignore` is the only tracked file in the screenshots directory and ignores all other files in that directory. |
@@ -771,6 +772,10 @@ warn-patch-below = 1
 [tool.repoutils.sentence-per-line]
 files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 
+# The files `repoutils check-links` checks; see below.
+[tool.repoutils.links]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
+
 # The files `repoutils check-doubled-spaces` checks; see below.
 [tool.repoutils.doubled-spaces]
 files = ["AGENTS.md", "README.md", "docs/**/*.md"]
@@ -952,9 +957,9 @@ Pass `--stats` to print all rates for every file.
 
 When the command cannot read a file (for example, when the file is not valid UTF-8), it prints `<file>: cannot read (<reason>)`.
 The command still reads the remaining files, and exits with code `1` even when you pass `--exit-zero`.
-`repoutils check-sentence-per-line` and `repoutils check-doubled-spaces` handle unreadable files in the same way.
+`repoutils check-sentence-per-line`, `repoutils check-doubled-spaces` and `repoutils check-links` handle unreadable files in the same way.
 
-The `files` settings of `[tool.repoutils.sentence-per-line]`, `[tool.repoutils.doubled-spaces]` and `[tool.repoutils.prose]` can hold glob patterns, such as `docs/**/*.md`, in which `**` matches any number of directories.
+The `files` settings of `[tool.repoutils.sentence-per-line]`, `[tool.repoutils.doubled-spaces]`, `[tool.repoutils.links]` and `[tool.repoutils.prose]` can hold glob patterns, such as `docs/**/*.md`, in which `**` matches any number of directories.
 A pattern that matches no file, such as one for a directory that does not exist, adds no file.
 
 The default limits for long sentences come from a sample of 17 documents, both pre-LLM README files and recent machine-generated documents.
@@ -976,6 +981,36 @@ The command skips the parts of a file where extra spaces are often deliberate, o
 The command ignores the indent and the list marker at the start of a line.
 By default, it also reports two spaces after the end of a sentence.
 To allow them, set `allow-after-sentence` to `true`, or pass `--allow-after-sentence`.
+
+### Links
+
+`repoutils check-links` fails when a relative link in a configured Markdown file is broken.
+The command lists each broken link with its line number.
+It reads inline links, images and link reference definitions.
+It does not read links in fenced code blocks, inline code spans or HTML comments.
+
+The command resolves a link from the directory of the file that has the link.
+It resolves a link that starts with `/` from the current directory, as GitHub resolves it from the root of the repository.
+The file or directory that the link names must exist.
+
+A link with a `#heading` part must name a heading of the Markdown file that it points at.
+A link that is only `#heading` must name a heading of its own file.
+The command makes the anchor of a heading as GitHub does:
+
+- It makes the text of the heading lower case.
+- It removes punctuation, except `-` and `_`.
+- It changes each space to `-`.
+- It adds `-1`, `-2` and so on to a repeated anchor.
+
+An `id` or `name` attribute of an HTML tag is also an anchor.
+The command reads only headings that start with `#`, not headings underlined with `=` or `-`.
+It reads a link reference definition only when its label is on one line.
+
+The command does not check these links:
+
+- a link with a scheme, such as `https:` or `mailto:`, or with a host, such as `//example.com`
+- the `#` part of a link to a file that is not Markdown, such as `src/cli.py#L10`
+- the `#` part of a link with a query, such as `README.md?plain=1#L10`
 
 ### Justfile
 

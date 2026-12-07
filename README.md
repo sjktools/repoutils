@@ -51,7 +51,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | Command | What it does |
 | --- | --- |
 | [`actions-lock`](docs/commands.md#actions-lock) | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, and relocks if verification fails. |
-| [`check-pins`](docs/commands.md#check-pins) | Fails unless the workflows pin the versions of uv and just that the project requires, and use the actions of a locked package from its commit. |
+| [`check-pins`](docs/commands.md#check-pins) | Fails unless the workflows pin the versions of uv and just that the project requires, and use the actions of a locked package from its commit (or from its version tag if the package records no commit). |
 | [`check-checkout-credentials`](docs/commands.md#check-checkout-credentials) | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
 | [`autofix`](docs/commands.md#autofix) | Starts the PR Fixes workflow on a pull request, and waits for the workflow that pushes its fixes. |
 | [`testpypi`](docs/commands.md#testpypi) | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI. |
@@ -69,7 +69,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-lock-platforms`](docs/commands.md#check-lock-platforms) | Fails if `uv.lock` contains wheels for platforms that the project does not allow. |
 | [`dependabot-uv`](docs/commands.md#dependabot-uv) | Prints the `uv` version of Dependabot, checks the project against it, or bumps the project to it. |
 | [`dependabot-merge`](docs/commands.md#dependabot-merge) | Syncs the open Dependabot pull requests with the default branch and squash-merges the ready ones, one at a time. |
-| [`downstream`](docs/commands.md#downstream) | Opens a pull request in each downstream project that bumps it to a release of this package. |
+| [`downstream`](docs/commands.md#downstream) | Lists the downstream repositories of this package, or bumps one downstream project to a release of this package (with `--pr`, in a pull request). |
 
 ### Pinned GitHub releases
 

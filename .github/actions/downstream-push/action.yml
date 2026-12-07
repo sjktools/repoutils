@@ -4,7 +4,7 @@ description: >-
   actions.lock from the bump job's artifact as data, and opens the pull
   request, with `repoutils downstream bump --pr`.
 
-# The push job of a Bump downstream workflow (see the README), once for each
+# The push job of a Bump downstream workflow (see docs/downstream.md), once for each
 # downstream, in an environment that only main can deploy to, which holds the
 # token. It runs only repoutils, from this action's own commit, with the
 # runner's python3, installing only just and gh-actions-lock, which verifies

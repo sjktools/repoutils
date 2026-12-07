@@ -24,7 +24,7 @@ name: Bump uv
 #   (`--lock-file`).
 #
 # Each job runs one action, uv-bump or uv-bump-push, which downstreams use too
-# (see the README), so the default branch check stays in the bump job's `if`.
+# (see docs/dependabot.md), so the default branch check stays in the bump job's `if`.
 #
 # The PR changes workflows, so UV_BUMP_TOKEN needs the Workflows write
 # permission, as well as Contents and Pull requests write. It's a token rather

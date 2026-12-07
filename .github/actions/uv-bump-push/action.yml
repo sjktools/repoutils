@@ -6,7 +6,7 @@ description: >-
   with `repoutils dependabot-uv bump --pr --version <version> --lock-file
   <file>`.
 
-# The push job of a Bump uv workflow (see the README), in an environment that
+# The push job of a Bump uv workflow (see docs/dependabot.md), in an environment that
 # only the default branch can deploy to, which holds the token. It runs only
 # repoutils, from this action's own commit, with the runner's python3,
 # installing nothing, and runs no uv. It checks out the default branch into

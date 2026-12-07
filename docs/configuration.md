@@ -1,0 +1,161 @@
+# Configuration
+
+Put all configuration settings in `pyproject.toml`.
+Every setting is optional:
+
+```toml
+[tool.repoutils]
+# Prefix of the hidden markers used to find this project's PR comments,
+# e.g. <!-- repoutils-patch-coverage -->.
+comment-prefix = "repoutils"
+# The branch to compare with when there's no PR base.
+default-branch = "main"
+# The optional repoutils features this project uses: "pypi-publication" is the
+# only one. `repoutils check-justfile` uses them; see docs/checks.md.
+features = []
+
+# The names of the commit statuses `repoutils post-coverage-status` posts, and
+# when `repoutils post-patch-coverage` warns (false for never); see docs/pr-comments.md.
+[tool.repoutils.coverage]
+project-status = "coverage/project"
+patch-status = "coverage/patch"
+warn-project-drop = 2
+warn-patch-below = 1
+
+[tool.repoutils.sentence-per-line]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
+
+# The files `repoutils check-links` checks; see docs/checks.md.
+[tool.repoutils.links]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
+
+# The files `repoutils check-doubled-spaces` checks; see docs/checks.md.
+[tool.repoutils.doubled-spaces]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
+allow-after-sentence = false
+
+# The limits `repoutils check-prose` holds these files to; see docs/checks.md.
+[tool.repoutils.prose]
+files = ["AGENTS.md", "README.md", "docs/**/*.md"]
+max-words-per-sentence = 18
+
+[tool.repoutils.screenshots]
+dir = "screenshots"
+
+# The shell commands `plan-issue` and `implement-issue` run in the microVM
+# before agy, with --isolate; they replace the default setup (pinned rust-just
+# and uv, and `uv sync --locked`), and --setup and --no-setup override them.
+# memory is the microVM's memory (default "4G"), which --memory overrides.
+[tool.repoutils.agy]
+setup = ["uv tool install rust-just"]
+memory = "8G"
+
+# The standard recipes and dependencies the justfile leaves out on purpose; see docs/checks.md.
+[tool.repoutils.justfile]
+omit = ["prose-check"]
+omit-dependencies = { check = ["pyright"] }
+
+[tool.repoutils.lock-platforms]
+# "os" allows any arch, and "os:arch" allows one arch ("*" for any).
+# "linux" matches manylinux and musllinux.
+supported = ["any", "linux:x86_64", "linux:aarch64", "macosx"]
+tolerated = ["ios", "pyemscripten"]
+
+[tool.repoutils.long-files]
+include = ["*.py"]
+exclude = ["*/migrations/*"]
+limit = 500
+limits = { "tests/*" = 700 }
+policy = "Split a long file only where that makes the code better."
+
+# The strings `repoutils added-strings` points out in the lines a PR adds; see docs/pr-comments.md.
+[tool.repoutils.added-strings]
+exclude = ["pyproject.toml", "*.md"]
+
+[[tool.repoutils.added-strings.strings]]
+string = "TODO"
+
+[[tool.repoutils.added-strings.strings]]
+regex = '^\s*if TYPE_CHECKING\b'
+name = "if TYPE_CHECKING:"
+
+[[tool.repoutils.added-strings.strings]]
+regex = "# type: ?ignore"
+message = "please fix the type error instead, if you can"
+include = ["*.py"]
+
+# The labels that `repoutils labels` checks or creates; color and description are optional.
+[[tool.repoutils.labels]]
+name = "bug"
+color = "d73a4a"
+description = "Something isn't working"
+
+[[tool.repoutils.labels]]
+name = "dependencies"
+
+# The repository settings that `repoutils repo-settings` checks or changes (see docs/github-settings.md).
+[tool.repoutils.repo-settings]
+description = "Repository tooling for Python projects"
+homepage = "https://pypi.org/project/repoutils/"
+issues = true
+wiki = false
+pull-request-creation = "collaborators"
+squash-merge = { allow = true, title = "pr-title", message = "pr-body" }
+merge-commit.allow = false
+rebase-merge.allow = false
+delete-branch-on-merge = true
+
+# The Actions settings that `repoutils actions-settings` checks or changes (see docs/github-settings.md).
+[tool.repoutils.actions-settings]
+allowed-actions = "all"
+require-sha-pinning = true
+default-token-permissions = "read"
+oidc.immutable-subject = true
+
+# A ruleset `repoutils rulesets` checks or creates, giving only what isn't a default; see docs/github-settings.md.
+[tool.repoutils.rulesets.main]
+include = ["~DEFAULT_BRANCH"]
+bypass = [{ role = "admin", mode = "pull-request" }]
+
+[tool.repoutils.rulesets.main.rules]
+deletion = true
+non-fast-forward = true
+pull-request = { allowed-merge-methods = ["squash"] }
+required-status-checks = { required-status-checks = [{ context = "test", app = "github-actions" }] }
+
+# The names of the secrets `repoutils secrets` checks the repository has; see docs/secrets.md.
+[tool.repoutils.secrets]
+actions = []
+dependabot = ["DEPENDABOT_FIX_TOKEN"]
+environments.release = ["RELEASE_TOKEN"]
+other = ["ORG_DEPLOY_KEY"]
+
+# The names (never the values) of the variables `repoutils variables` checks the repository has; see docs/secrets.md.
+[tool.repoutils.variables]
+actions = ["DEPLOY_URL", "NEXT_RELEASE_URL"]
+unused = ["NEXT_RELEASE_URL"]
+
+# The security settings that `repoutils security-settings` checks or changes; see docs/github-settings.md.
+[tool.repoutils.security-settings]
+dependabot-alerts = true
+secret-protection = true
+push-protection = true
+immutable-releases = true
+
+# The deployment environments `repoutils environments` checks or creates; see docs/github-settings.md.
+[tool.repoutils.environments.pypi]
+allowed-tags = ["v*"]
+
+[tool.repoutils.environments.testpypi]
+
+# A deploy key `repoutils deploy-keys` checks or creates, and the secret that holds its private half; see docs/github-settings.md.
+[tool.repoutils.deploy-keys.release]
+write = true
+secret = { environment = "release", name = "RELEASE_DEPLOY_KEY" }
+
+# A project whose release assets `repoutils github-releases` pins; see docs/github-releases.md.
+[tool.repoutils.github-releases.sonarlint]
+repo = "SonarSource/sonarlint-vscode"
+file = "sonarlint-pins.toml"
+assets = ["sonarlint-vscode-*.vsix"]
+```

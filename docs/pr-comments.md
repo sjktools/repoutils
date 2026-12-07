@@ -1,0 +1,96 @@
+# Pull request comments
+
+## Posting from a trusted checkout
+
+A workflow job that posts to a pull request holds a token that can write.
+Do not run code from the pull request in that job, because that code can use the token.
+That code includes the `justfile`, the scripts and any `repoutils` source that the pull request changes.
+Instead, check out the base commit of the pull request (`github.event.pull_request.base.sha`), and run `repoutils` from that checkout.
+
+- `post-patch-coverage` and `post-coverage-status` read the coverage reports, and the `pyproject.toml` settings of the base checkout.
+  A change to `[tool.repoutils.coverage]` in a pull request therefore reaches what these commands post only after the pull request merges.
+  Make the reports in a job without write permission, and pass them to the posting job as artifacts.
+- `long-files` and `added-strings` read the files of the pull request.
+  Check out the head of the pull request into a subdirectory, and pass that subdirectory with `--directory`.
+  The command then reads that checkout only as data, and runs no code from it.
+
+On a `pull_request` run, the workflow file itself still comes from the pull request.
+These steps therefore do not protect against a pull request that changes the workflow.
+The `ci.yml` workflow in this repository shows these jobs.
+
+## Added strings
+
+`repoutils added-strings` searches the lines added in the working tree since the merge base of `--base` and `HEAD`.
+It lists every added line that matches any configured pattern in `strings`.
+Each entry in `strings` specifies either `string` (a literal substring) or `regex` (a Python regular expression).
+The default `message` asks the author to verify that the matched text is necessary.
+Unlike a literal substring, a regular expression can match code syntax without matching documentation or test strings that mention that syntax.
+For example, `^\s*if TYPE_CHECKING\b` matches only the `if TYPE_CHECKING` statement, and `repoutils` uses a regular expression in its own `pyproject.toml` for `# noqa` comments.
+For a `regex` entry, `name` sets the label shown in the report instead of the raw regular expression.
+
+The `include` and `exclude` settings take glob patterns for file paths, where `*` matches across `/`.
+The patterns in `[tool.repoutils.added-strings]` apply to all entries, and the patterns on a single entry narrow the search for that entry.
+Exclude `pyproject.toml` and documentation files because those files often mention the configured strings.
+
+The report is for information only, so the command exits with code `0` even when it finds matches.
+The command exits non-zero when it cannot run the check, such as on an invalid setting, failed `git` command or failed GitHub request.
+When you pass `--post <PR>`, the command posts a pull request comment only when the pull request adds a matching string.
+If a later push removes all matches, the command updates the previous comment to state that none remain.
+
+## Coverage status
+
+`repoutils post-coverage-status <sha>` posts two commit statuses (`coverage/project` and `coverage/patch`) on the specified commit.
+The command reads the project coverage from `coverage.xml` for the whole project.
+It reads the patch coverage from the `diff-cover` JSON report (`--patch-report`) for the lines changed in the pull request or commit.
+
+Run this command in CI on every default-branch commit and on the head commit of every pull request.
+The default branch statuses then record the coverage history of the project.
+Skip this step on pull requests from forks and Dependabot, because their tokens lack write permission.
+Pass `--base` with the pull request base or parent commit to include the coverage change in the project status.
+If the base commit has no `coverage/project` status, the status omits the coverage change.
+
+Both statuses always use the `success` state because they record coverage without failing the commit.
+Their description strings use a fixed format so that other tools can parse them:
+
+```text
+96.52% (2114/2172 lines, 610/650 branches), +0.12 points from 1a2b3c4
+92.30% (12/13 lines)
+```
+
+The project coverage number is the total from `coverage.py`, which combines covered lines and covered branches.
+The command truncates this number to two decimal places instead of rounding it, so `100.00%` appears only when coverage is complete.
+The branch count appears only when `coverage.xml` includes branch coverage.
+The change is the difference between the two displayed percentages.
+The patch coverage number counts lines in the same way as `diff-cover`, and shows `no changed lines to cover` when the diff has no executable lines.
+
+A token with permission to post commit statuses can post a status with any context name, including the name of a required check.
+Therefore, run this command in a separate job that installs no other packages and receives the coverage reports as artifacts.
+That job requires the `statuses: write` permission, which GitHub does not grant to pull requests from forks or from Dependabot.
+Pass `--dry-run` to print the statuses without posting them to GitHub.
+
+## Patch coverage comment
+
+`repoutils post-patch-coverage <PR>` posts the Markdown report from `diff-cover` to the pull request, and updates that existing comment on subsequent runs.
+When you pass `--coverage-report coverage.xml`, the comment also shows the project coverage.
+When you also pass `--base <sha>`, the comment shows the `coverage/project` status of that base commit and the change from it.
+The command never compares against an older commit, because an older commit would include changes from other merged pull requests.
+When the base commit has no coverage status, the comment notes that fact and shows only the coverage of the pull request.
+
+The comment includes a warning and prints a `::warning::` workflow command in two cases:
+
+- Project coverage dropped from the base commit by more than `warn-project-drop` percentage points (default 2).
+- Patch coverage is more than `warn-patch-below` points (default 1) below the base project coverage, or the pull request project coverage when the base has no status.
+
+These conditions only produce warnings, so low coverage never causes the command to fail.
+The command exits non-zero only when it cannot produce or post the report, such as on a bad file, bad setting or failed request.
+Pass `--output <file>` to append the comment text to a file (such as `$GITHUB_STEP_SUMMARY`) instead of posting it.
+Use `--output` on pull requests from forks and Dependabot, where the workflow token cannot post pull request comments.
+
+The CI workflow on the base commit can still be in progress when the pull request finishes its coverage run.
+Run `repoutils wait-for-base-coverage <owner/repo> <base>` before `post-patch-coverage`.
+This command polls the `coverage/project` commit status on the base commit and exits as soon as that status exists.
+While the status is absent, the command checks the `post-coverage-status` check run (`--check-name`) on that commit, exiting when that check run finishes.
+The command also stops after 10 minutes (`--timeout`).
+If the check run finishes or the wait times out without a status, the command prints a warning and exits with code `0`.
+A broken base commit therefore does not fail the checks on the pull request.
+This command requires the `checks: read` and `statuses: read` permissions.

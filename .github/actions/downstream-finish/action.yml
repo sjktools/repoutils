@@ -6,7 +6,7 @@ description: >-
   it closes a dev version's test pull request without merging it, deleting
   its branch, but leaves a release's pull request open for review.
 
-# The finish job of a Bump downstream workflow (see the README),
+# The finish job of a Bump downstream workflow (see docs/downstream.md),
 # once for each downstream, in an environment that only main can deploy to,
 # which holds the token. It runs only repoutils, from this action's own
 # commit, with the runner's python3, installing nothing, and runs no code from

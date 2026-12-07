@@ -1,0 +1,107 @@
+# Releasing
+
+## Starting a TestPyPI release with a command
+
+In this repository, a `/testpypi` comment on a pull request, from a commenter whose author association is `OWNER` or `MEMBER`, starts the Publish workflow (`publish-pypi.yml`) on the branch of the pull request.
+A run that is started that way publishes a dev version of the branch to TestPyPI, checks that it installs from there, and never publishes to PyPI.
+
+`repoutils testpypi <pull request>` does the same as the comment, for a client that cannot post the exact comment, such as Claude Code on the web.
+
+- The command refuses a closed pull request.
+  It also refuses a pull request from a fork, because the branch of a fork is not in the repository.
+- It starts the workflow on the branch, and prints the link to the run on standard output.
+  It does not wait for the run.
+- `--workflow` names another workflow file.
+- It appends a note with the link to the file that `--step-summary` names, by default `$GITHUB_STEP_SUMMARY`.
+- `--comment-id <ID>` reacts to the comment with a rocket once the run starts, and replies on the pull request with the link.
+  If either fails, the command only warns.
+
+The token needs the Actions `write` permission, and the Pull requests `read` permission, or `write` with `--comment-id`.
+In GitHub Actions, the command prints its errors and warnings as annotations.
+
+The `testpypi-dispatch` composite action is the job of `testpypi-comment.yml`.
+It does nothing unless the comment is `/testpypi`, ignoring whitespace, and then runs `repoutils testpypi` with `--comment-id`, from its own commit with the `python3` of the runner.
+
+## Bumping the version
+
+A Bump Version workflow, run by hand from the default branch, can open a pull request that bumps the version of the project.
+The `bump-version` composite action does the work of its one job:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        required: true
+        default: patch
+        type: choice
+        options: [patch, minor, major]
+
+jobs:
+  bump-version:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: sjktools/repoutils/.github/actions/bump-version@v<version>
+        with:
+          bump: ${{ inputs.bump }}
+          token: ${{ secrets.GH_ACTIONS_TOKEN }}
+          auto-merge: squash
+```
+
+The action checks out the default branch with the token, and runs `repoutils bump-version --pr` from its own commit with the `python3` of the runner.
+It installs nothing, so no cache runs alongside the token.
+
+- The command reads `[project] version` from `pyproject.toml`, which must be of the form X.Y.Z, and bumps the level that you give.
+- It changes the version in `pyproject.toml`, and the version in the entry of the project itself in `uv.lock`, if the project has a `uv.lock`.
+  It edits both files as text and does not run `uv`, so no build backend runs alongside the token.
+- With `--pr`, it fails without changing anything unless the checkout is on the default branch of the repository.
+- It commits the change to a new branch, `release-version-<version>`, pushes the branch, and opens a pull request into the default branch.
+  If a pull request from that branch is already open, it changes nothing.
+- When it opens a pull request, `--auto-merge <method>`, or the `auto-merge` input of the action, turns on auto-merge with that merge method.
+
+A pull request that a `GITHUB_TOKEN` opens starts no workflow run, so the token is another token, with the Contents `write` and Pull requests `write` permissions.
+Keep it in an environment that only the default branch can deploy to.
+Once the pull request merges, the release job can tag the version (see [Tagging a release](#tagging-a-release)).
+
+## Tagging a release
+
+A release job can tag the version of the project and create its GitHub release once a version bump merges to the default branch.
+The `release-tag` composite action does this job's work:
+
+```yaml
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: sjktools/repoutils/.github/actions/release-tag@v<version>
+        with:
+          deploy-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+```
+
+The action runs `repoutils release-tag push` and then `repoutils release-tag release`, in separate steps, from its own commit with the `python3` of the runner.
+It installs nothing, so no cache runs alongside the deploy key.
+Each subcommand does nothing if its work is already done, so a rerun of a failed job finishes it.
+
+- `push` reads the version from `[project] version` in `pyproject.toml`, and does nothing if the checkout has the tag `v<version>`.
+  So check out with the tags fetched.
+  Otherwise, it creates an annotated tag on the checked-out commit as `github-actions[bot]`, and pushes the tag to `github.com` over SSH.
+- `push` reads the private key from `$RELEASE_DEPLOY_KEY`, and gives it to an `ssh-agent` on standard input, so the key is never written to a file.
+  It trusts only the published Ed25519 host key of GitHub, and runs no Git hooks.
+- `release` does nothing if the release exists, and fails if the tag is not on GitHub.
+  Otherwise, it creates the release, with notes that GitHub generates.
+  The token needs the Contents `write` permission.
+
+A push with a deploy key starts workflow runs, so the tag can trigger a workflow that publishes the release.
+Keep the deploy key in an environment that only the default branch can deploy to.
+A tag ruleset that lets only a deploy key create `v*` tags, and lets nobody update or delete them, then stops any other branch or token from tagging a release (see [Rulesets](github-settings.md#rulesets) and [Deploy keys](github-settings.md#deploy-keys)).

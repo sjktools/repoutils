@@ -32,10 +32,12 @@ That run publishes a dev version of `main` to TestPyPI.
 
 - The test run bumps each downstream project to that dev version, with the same `plan`, `bump` and `push` jobs, and opens a draft test pull request.
   It moves the `uses:` of the actions of this repository to the commit that Publish ran on.
-- The `finish` job then runs `downstream finish`, which closes the test pull request if all its checks pass, and leaves it open if any check still fails after a re-run.
+- The `finish` job then runs `downstream finish`, which closes the test pull request if all its checks pass.
+  It leaves the test pull request open if any check still fails after a re-run.
 - The test run succeeds only if it closes every test pull request.
 - The workflow makes no test run for a Publish run on another branch.
-  The test pull request comes from a branch of the downstream repository, so the CI of the downstream project would run the unreviewed code of that branch with the secrets of the downstream project.
+  The test pull request comes from a branch of the downstream repository.
+  The CI of the downstream project would therefore run the unreviewed code of that branch with the secrets of the downstream project.
 - To make a test run again, run the workflow by hand with the dev version and the commit that its build came from.
   The workflow fails if that commit is not on `main`.
 
@@ -44,7 +46,8 @@ That run publishes a dev version of `main` to TestPyPI.
 - It finds the open pull request for the version by its marker and its branch.
   For a dev version, it finds the test pull request, and fails if there is none.
   For a release, it exits with code `0` if there is none, because a downstream project that already has the release gets no pull request.
-- It waits for the checks that the rulesets of the downstream repository require on the base branch to appear, because GitHub adds a check some time after a pull request opens.
+- It waits for the checks that the rulesets of the downstream repository require on the base branch to appear.
+  GitHub adds a check some time after a pull request opens.
   It also waits for at least one check to appear.
 - It then waits for every check run and commit status on the head commit of the pull request to finish.
   A check run passes if its conclusion is `success`, `neutral` or `skipped`, and a commit status passes if its state is `success`.
@@ -53,7 +56,8 @@ That run publishes a dev version of `main` to TestPyPI.
 - If all the checks pass on a test pull request, it comments on the pull request, closes it without merging it, and deletes its branch.
   It never closes the pull request of a release, which it leaves open for review.
 - If only GitHub Actions jobs fail, it re-runs the failed jobs of their workflow runs, and waits for the checks again.
-  It does this once, or `--retries` times (from `0` to `9`), because a check can fail for a short-lived reason, such as a package index server that does not yet list the new version.
+  It does this once, or `--retries` times (from `0` to `9`).
+  A check can fail for a short-lived reason, such as a package index server that does not yet list the new version.
   It re-runs nothing if a commit status or a check run of another app fails, because the pull request cannot pass then.
   The re-runs count toward the same `--timeout`, so a re-run gets only the time that is left, and it re-runs nothing once no time is left.
 - If any check still fails, it leaves the pull request open, lists the checks that failed, and exits with code `1`.
@@ -63,7 +67,8 @@ That run publishes a dev version of `main` to TestPyPI.
   It reads the checks every `--interval` seconds (default `30`).
 - To close a test pull request, its token needs the Contents `write` and Pull requests `write` permissions on the downstream repository.
   To re-run failed jobs, it also needs the Actions `write` permission, and without it the command prints a warning and does not re-run them.
-  It reads the checks and the rules with the same token, so the downstream repository must be public, or the token must also be able to read them.
+  It reads the checks and the rules with the same token.
+  So the downstream repository must be public, or the token must also be able to read them.
 
 `downstream bump` runs in a checkout of the upstream project, and changes the downstream checkout that `--directory` names:
 
@@ -82,16 +87,19 @@ That run publishes a dev version of `main` to TestPyPI.
   It fails if a `uses:` of the upstream repository has a ref that is not a tag of the form `vX.Y.Z`, or has a newer tag.
 - If it moved a `uses:`, it then regenerates `.github/workflows/actions.lock` with `gh actions-lock`, which also locks the actions that the actions of the upstream use.
   It then checks the file with `gh actions-lock --verify`.
-  If that check fails, it regenerates the file with `gh actions-lock --relock` and checks it again, as a plain `gh actions-lock` cannot repair a lock entry that leaves out an action that an action of the upstream uses.
+  If that check fails, it regenerates the file with `gh actions-lock --relock` and checks it again.
+  A plain `gh actions-lock` cannot repair a lock entry that leaves out an action that an action of the upstream uses.
   It fails if the relocked file locks an action at another commit than `actions.lock` did before the regeneration, for an action whose ref the bump does not change.
   With `--actions-lock-file <file>`, it copies the file over `actions.lock` instead, and checks it with `gh actions-lock --verify`.
   It fails if the file locks an action at another commit than `actions.lock` does, for an action whose ref the bump does not change.
   Both need `gh` with the `gh-actions-lock` extension, and a token that can read the repositories of the actions.
-- When bumping `repoutils` itself, it reads the justfile of the downstream project with `just --dump --dump-format json`, which evaluates no assignments or recipes, and applies safe text-only edits to bring it up to the new standard.
+- When bumping `repoutils` itself, it reads the justfile of the downstream project with `just --dump --dump-format json`, which evaluates no assignments or recipes.
+  It then applies safe text-only edits to bring the justfile up to the new standard.
   It does this only when the justfile has a `check-justfile` recipe that `[tool.repoutils.justfile]` `omit` doesn't list, and leaves a justfile that is a symbolic link as it is.
   It needs `just` on the `PATH`, or the one that `--just` names, and prints each problem that it leaves in the justfile.
   It adds missing standard recipes, adds missing standard dependencies to `check`, `fix`, `ci` and `patch-coverage`, and replaces an unmodified outdated standard recipe, while respecting `[tool.repoutils.justfile]` settings.
-  It leaves a hand-edited recipe or other unsafe change as it is, and lists both the applied changes and any remaining `check-justfile` problems in the body of the pull request.
+  It leaves a hand-edited recipe or other unsafe change as it is.
+  It lists both the applied changes and any remaining `check-justfile` problems in the body of the pull request.
 - It does nothing if every pin and every `uses:` of the upstream repository is already at the version, and fails if any pin is newer.
 - A dev version, such as `0.4.1.dev123`, is a test build on TestPyPI, and the command handles it as a release, with these differences:
   - It checks the provenance that TestPyPI has, not the provenance that PyPI has.
@@ -112,13 +120,16 @@ That run publishes a dev version of `main` to TestPyPI.
 
 With `--pr`, `downstream bump` finds the open pull requests that earlier runs opened, by that marker and by their branch.
 The bump of a release finds only the pull requests for releases, and the bump of a dev version finds only the pull requests for dev versions.
-Neither finds a pull request for a dev version from a branch `downstream/<package>-<version>`, which an earlier, unreleased build of repoutils opened, so close any such pull request by hand.
+Neither finds a pull request for a dev version from a branch `downstream/<package>-<version>`, which an earlier, unreleased build of repoutils opened.
+Close any such pull request by hand.
 It handles the pull requests that it finds as follows:
 
 - If one of them is for a newer version, the command changes nothing.
-- If one of them is for the same version and is behind its base branch, the command rebuilds it from the current base if it is untouched, force-pushing its branch with a lease and updating its body.
+- If one of them is for the same version and is behind its base branch, the command rebuilds it from the current base if it is untouched.
+  It force-pushes the branch of that pull request with a lease, and updates its body.
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
-  In every case for the same version, the command opens no new pull request, handles each earlier pull request, and adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
+  In every case for the same version, the command opens no new pull request, and handles each earlier pull request.
+  It also adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
 - A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
   The command finds its own commits by their `Bumped-By: repoutils downstream bump` trailer.
@@ -136,7 +147,8 @@ To set up the same workflow for another package:
 
 1. Publish the package to PyPI with trusted publishing and attestations.
 2. Copy `bump-downstream.yml`, and change `Publish` to the name of the workflow that publishes the package.
-   The test run expects a run of that workflow that someone starts by hand to publish the next patch release as a dev version numbered by the run ID, such as `0.4.1.dev123`, to TestPyPI, as the Publish workflow of this repository does.
+   The test run expects a run of that workflow that someone starts by hand to publish the next patch release to TestPyPI, as the Publish workflow of this repository does.
+   That release is a dev version numbered by the run ID, such as `0.4.1.dev123`.
    The Publish workflow of this repository sets that version with `repoutils bump-version patch --dev <run ID>`, and `downstream plan` works out the same version from `pyproject.toml` at the commit of the run.
    If the workflow does something else, remove the test run.
    If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch too.

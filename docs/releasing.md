@@ -57,7 +57,7 @@ It installs nothing, so no cache runs alongside the token.
 - The command reads `[project] version` from `pyproject.toml`, which must be of the form X.Y.Z, and bumps the level that you give.
 - It changes the version in `pyproject.toml`, and the version in the entry of the project itself in `uv.lock`, if the project has a `uv.lock`.
   It edits both files as text and does not run `uv`, so no build backend runs alongside the token.
-- With `--pr`, it fails, and changes nothing, unless the checkout is on the default branch of the repository.
+- With `--pr`, it fails without changing anything unless the checkout is on the default branch of the repository.
 - It commits the change to a new branch, `release-version-<version>`, pushes the branch, and opens a pull request into the default branch.
   If a pull request from that branch is already open, it changes nothing.
 - When it opens a pull request, `--auto-merge <method>`, or the `auto-merge` input of the action, turns on auto-merge with that merge method.

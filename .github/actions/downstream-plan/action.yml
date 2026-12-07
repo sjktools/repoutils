@@ -4,7 +4,7 @@ description: >-
   out the version, the commit and whether it's a test run from the event that
   started the run, with `repoutils downstream plan`.
 
-# The plan job of a Bump downstream workflow (see the README), started by a
+# The plan job of a Bump downstream workflow (see docs/downstream.md), started by a
 # workflow_run event of the workflow that publishes the package, or by hand
 # with version and commit inputs. It runs repoutils from this action's own
 # commit, with the runner's python3, installing nothing. For a Publish run

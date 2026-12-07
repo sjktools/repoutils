@@ -6,7 +6,7 @@ description: >-
   with `repoutils downstream bump`, and uploads what the push job needs as an
   artifact.
 
-# The bump job of a Bump downstream workflow (see the README), once for each
+# The bump job of a Bump downstream workflow (see docs/downstream.md), once for each
 # downstream. Re-locking runs the downstream's build backends, so the job must
 # hold no token that can write, and this action takes none. It runs in the
 # upstream's checkout, which gives the package's name, and checks out the

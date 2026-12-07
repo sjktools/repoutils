@@ -1,0 +1,209 @@
+# Checks
+
+## Prose
+
+`repoutils check-prose` measures the prose in each configured Markdown file.
+It fails when the sentences in a file are too long or contain too many joined clauses.
+Machine-generated text often uses that style, which is difficult to read.
+
+The command also fails when a file has too many very short sentences.
+Authors sometimes split sentences into fragments only to stay below the word limit, which is also difficult to read.
+One limit therefore caps the percentage of short sentences in a file.
+That limit excludes list items, because short sentences are normal in lists.
+That limit also excludes sentences that end with a colon before a list or a code block.
+Treat all limits as maximum values rather than targets, and do not edit sentences when the file already passes.
+
+The command skips code blocks, headings, tables, block quotes, HTML comments, and HTML blocks.
+An HTML block starts with a line that starts with an HTML block tag, such as `<div>`, and ends at the next blank line.
+A block that starts with `<pre>`, `<script>`, `<style>` or `<textarea>` ends at the closing tag instead.
+A block quote continues until the next blank line, list item or heading.
+The command counts an inline code span as one word and a URL as one word.
+It ignores text that has no closing punctuation or has fewer than three words, such as a short list item.
+
+The command splits sentences according to standard English punctuation.
+A sentence ends at a full stop, question mark or exclamation mark when the next sentence starts with an uppercase letter, digit or inline code.
+A colon at the end of a paragraph or list item also ends a sentence.
+A newline after any of those punctuation marks always starts a new sentence, regardless of the first character on the next line.
+In a wrapped paragraph, a sentence that starts mid-line with a lowercase word (such as `uv`) is counted as part of the previous sentence.
+
+| Setting | Default | What it limits |
+|---|---|---|
+| `max-words-per-sentence` | 18 | Mean number of words per sentence. |
+| `max-long-sentences` | 12 | Percentage of sentences with more than `long-sentence-words` words (default 30). |
+| `max-short-sentences` | 25 | Percentage of sentences with fewer than `short-sentence-words` words (default 8), excluding list items and sentences ending with a colon. |
+| `max-commas-per-sentence` | 1.3 | Mean number of commas per sentence. |
+| `max-semicolons-per-sentence` | 0.05 | Mean number of semicolons per sentence. |
+| `max-joints-per-sentence` | 0.6 | Mean number of clause joints per sentence. |
+
+A clause joint is a semicolon, a colon, a dash, or a comma before a conjunction such as "and", "but", "because" or "which".
+Set any limit to `false` to disable that limit.
+A file with fewer than `min-sentences` sentences (default 15) is too short to measure and always passes.
+The settings `min-sentences`, `long-sentence-words` and `short-sentence-words` must be integers.
+
+The limits apply to the average rates across the whole file rather than to individual sentences.
+A file can contain a few long sentences and still pass.
+For each limit that a file exceeds, the command prints the five sentences that contribute the most to that rate.
+The two limits for long sentences share one list of sentences under the first exceeded limit.
+Pass `--exit-zero` to print the same output and exit with code `0`.
+Pass `--stats` to print all rates for every file.
+`--stats` also prints the sentence-length CV, which no setting limits: the standard deviation of sentence length divided by the mean sentence length.
+
+When the command cannot read a file (for example, when the file is not valid UTF-8), it prints `<file>: cannot read (<reason>)`.
+The command still reads the remaining files, and exits with code `1` even when you pass `--exit-zero`.
+`repoutils check-sentence-per-line`, `repoutils check-doubled-spaces` and `repoutils check-links` handle unreadable files in the same way.
+
+The `files` settings of `[tool.repoutils.sentence-per-line]`, `[tool.repoutils.doubled-spaces]`, `[tool.repoutils.links]` and `[tool.repoutils.prose]` can hold glob patterns, such as `docs/**/*.md`, in which `**` matches any number of directories.
+A pattern that matches no file, such as one for a directory that does not exist, adds no file.
+
+The default limits for long sentences come from a sample of 17 documents, both pre-LLM README files and recent machine-generated documents.
+The default limit for short sentences comes from a smaller sample of rewrites of the README of `repoutils`, so adjust the limits to fit your project.
+
+## Doubled spaces
+
+`repoutils check-doubled-spaces` fails when the prose in a configured Markdown file has two or more spaces between two characters that are not spaces.
+Such spaces are easy to miss, as Markdown shows them as one space.
+A rewrite that removes words or commas often leaves them behind.
+The command lists each line that has them, with its line number.
+Pass `--fix` to make each of them one space, which the standard `doubled-spaces-fix` recipe does.
+
+The command skips the parts of a file where extra spaces are often deliberate, or change what a reader sees:
+
+- the parts that `repoutils check-prose` skips, such as code blocks, tables, block quotes and HTML blocks (see [Prose](#prose))
+- link definitions, inline code spans, inline HTML tags, and the destinations of links and images
+
+The command ignores the indent and the list marker at the start of a line.
+By default, it also reports two spaces after the end of a sentence.
+To allow them, set `allow-after-sentence` to `true`, or pass `--allow-after-sentence`.
+
+## Links
+
+`repoutils check-links` fails when a relative link in a configured Markdown file is broken.
+The command lists each broken link with its line number.
+It reads inline links, images and link reference definitions.
+It does not read links in fenced code blocks, inline code spans or HTML comments.
+
+The command resolves a link from the directory of the file that has the link.
+It resolves a link that starts with `/` from the current directory, as GitHub resolves it from the root of the repository.
+The file or directory that the link names must exist.
+
+A link with a `#heading` part must name a heading of the Markdown file that it points at.
+A link that is only `#heading` must name a heading of its own file.
+The command makes the anchor of a heading as GitHub does:
+
+- It makes the text of the heading lower case.
+- It removes punctuation, except `-` and `_`.
+- It changes each space to `-`.
+- It adds `-1`, `-2` and so on to a repeated anchor.
+
+An `id` or `name` attribute of an HTML tag is also an anchor.
+The command reads only headings that start with `#`, not headings underlined with `=` or `-`.
+It reads a link reference definition only when its label is on one line.
+
+The command does not check these links:
+
+- a link with a scheme, such as `https:` or `mailto:`, or with a host, such as `//example.com`
+- the `#` part of a link to a file that is not Markdown, such as `src/cli.py#L10`
+- the `#` part of a link with a query, such as `README.md?plain=1#L10`
+
+## Justfile
+
+`repoutils check-justfile` checks the justfile in the current directory against the standard justfile of `repoutils`.
+It reads the justfile with `just --dump --dump-format json`, which evaluates no assignments, so the command runs nothing from the justfile.
+Pass `--just <path>` to run a `just` that is not on `PATH`, and `--justfile <path>` to check a justfile that `just` does not find from the current directory.
+A recipe passes `--just {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }}`, so it checks the justfile that runs it.
+The settings always come from the `pyproject.toml` in the current directory, as with every other command, even with `--justfile`.
+
+The command fails in these cases:
+
+- A standard recipe is not in the justfile as a recipe or an alias.
+- `check`, `fix`, `ci` or `patch-coverage` does not run one of its standard dependencies, directly or through another recipe.
+- `fix` runs a recipe that fixes something, but `check` does not run the recipe that checks the same thing.
+  The pairs are `fmt` and `fmt-check`, `just-fmt` and `just-fmt-check`, `lint-fix` and `lint`, `actions-lock` and `actions-lock-check`, `requirements-fix` and `requirements-check`, and `doubled-spaces-fix` and `doubled-spaces-check`.
+- The justfile has no `repoutils` variable.
+- No `eager` assignment in the justfile runs `repoutils git-config-setup` with `shell()`.
+- The directory of the justfile has no `.git-blame-ignore-revs` file.
+  Create an empty one, which `repoutils check-blame-ignore-revs` accepts.
+- The `actions-lock` recipe does not run `repoutils actions-lock`, directly or through another recipe (unless `omit` lists `actions-lock`).
+
+The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
+It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
+For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
+The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.
+The command matches that assignment loosely, because projects run `repoutils` in different ways.
+The command accepts the `repoutils` variable followed by a string that starts with ` git-config-setup`, or a single string that runs `repoutils git-config-setup`.
+The command accepts an assignment of any name, though the standard name is `_`.
+
+The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
+
+An unknown feature name is an error, so a typo does not turn a feature off.
+List a standard recipe that the project leaves out on purpose in `omit`, and a standard dependency that it leaves out in `omit-dependencies`.
+An omitted recipe or dependency does not excuse a missing pair, so if `fix` runs `fmt`, `check` must run `fmt-check`, even when `fmt-check` is in `omit`.
+When `omit` lists `blame-ignore-revs-check`, the command does not check the `eager` assignment or `.git-blame-ignore-revs`, because `git-config-setup` only sets up `git blame` to read that file.
+Pass `--exit-zero` to print the same output and exit with code `0`.
+The command exits with code `1` even with `--exit-zero` when it cannot run `just` or read the output of `just`, or when a setting is not valid.
+
+A new release of `repoutils` can add a standard recipe.
+The `just check` of a project then fails until you add the recipe, or list it in `omit`.
+
+The standard `blame-ignore-revs-check` recipe, which `check` runs, needs the full Git history to check that each commit is an ancestor of the target.
+Its target is the `BLAME_IGNORE_REVS_TARGET` environment variable, or `HEAD` when that variable is not set, because `check` cannot pass the recipe an argument.
+On a pull request, set the target to the base branch, because a commit from the pull request is not on the base branch after a squash merge.
+The CI job that runs `just check` needs these settings:
+
+```yaml
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          # Full history, for `just check`'s blame-ignore-revs-check.
+          fetch-depth: 0
+      ...
+      - name: Run checks
+        env:
+          BLAME_IGNORE_REVS_TARGET: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
+        run: just check
+```
+
+## Pinning uv and just
+
+`check-pins` finds the version of uv and just that each step in `.github/workflows` and in the composite actions in `.github/actions` installs.
+It fails unless each version is the minimum that the project requires:
+
+- For uv, the minimum is the lower bound of `required-version` in the `[tool.uv]` table of `pyproject.toml`.
+- For just, the minimum is the `minimum-version` setting of the justfile.
+
+It reads the version from these steps:
+
+- A step that uses `astral-sh/setup-uv` gives the version of uv as its `version` input.
+- A step that uses `extractions/setup-just` gives the version of just as its `just-version` input.
+- A step that uses the `prepare-publish` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
+  If the step does not set an input, the action installs the version that repoutils pins, and `check-pins` fails.
+
+In a composite action, a step can take the version from an input of the action, as `${{ inputs.<name> }}`.
+`check-pins` then reads the version from the `default` of that input.
+A step that uses that local action and sets the input must give the same version.
+
+`dependabot-uv bump` changes the version of uv in each of these places.
+
+## Checking actions against a locked package
+
+A project can use a package from `uv.lock` and also the GitHub Actions from the repository of that package.
+`check-pins` then checks that the project runs both from the same commit.
+It reads only local files:
+
+1. For each package in `uv.lock` that is installed in the environment that runs `check-pins`, it takes the GitHub repository from the `Repository` project URL of the package.
+2. It finds each action from that repository that a workflow uses directly in `.github/workflows/actions.lock`, the lock file that [`gh actions-lock`](https://github.com/github/gh-actions-lock) writes.
+3. It finds the `build_info.json` file of the package through the `RECORD` file of the installed wheel, so the hook can write the file anywhere in the package.
+4. It fails if the commit of an action differs from the commit in `build_info.json`, or if `dirty` is `true`.
+
+If the package has no `build_info.json`, or its `commit` is `null`, `check-pins` checks only that the ref of each action is `v<version>`, and prints a warning.
+When `uv.lock` exists, `check-pins` also scans Markdown files for pinned composite-action references (`owner/repo/.github/actions/<action>@v<version>`) from the repository of any installed package in `uv.lock`, except the project's own repository, whose documents can name a version it hasn't released yet.
+It checks only a package whose installed version is a release of the form `X.Y.Z`, and fails if any reference does not match `v<version>`.
+Run `repoutils check-pins --fix` (or `just pins-fix`, which `just fix` includes) to update outdated Markdown references to match `uv.lock`.
+The check fails on any of these errors:
+
+- The installed version of a package whose repository has an action in `actions.lock` or a Markdown reference is not a version in `uv.lock`.
+- `actions.lock`, `uv.lock`, or a Markdown file cannot be read.
+- The package has more than one `build_info.json`, or a `build_info.json` that cannot be read.
+- Multiple packages in `uv.lock` point to the same GitHub repository at different versions and that repository appears in a Markdown reference.
+
+A project without `uv.lock` has nothing to check.

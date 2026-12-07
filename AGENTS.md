@@ -5,7 +5,7 @@ This file provides guidance to AI coding assistants working with code in this re
 **`CLAUDE.md` is a symlink to this file**, not a separate file.
 Always edit `AGENTS.md` directly.
 
-This file and `README.md` are written one sentence per line, not wrapped at a fixed width, and `just sentence-per-line-check` enforces it.
+This file, `README.md` and the files in `docs/` are written one sentence per line, not wrapped at a fixed width, and `just sentence-per-line-check` enforces it.
 
 ## What this is
 
@@ -100,6 +100,9 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
+- `README.md` gives a summary of each command, and the files in `docs/` describe the commands in more detail.
+  `README.md` links to each of them.
+- `docs/configuration.md` lists every `pyproject.toml` setting.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.
 
@@ -108,7 +111,7 @@ To add a command:
 1. Add its module, with a `run()`.
 2. Add it to `cli.GROUPS`.
 3. Add its tests, and a case in `tests/test_cli.py` if it needs one.
-4. Add it to the table in `README.md`.
+4. Add it to the table in `README.md`, and describe it in more detail in a file in `docs/` if it needs more than the table gives.
 
 A command that enforces a rule can take `--exit-zero`, which makes it report what breaks the rule but exit 0.
 The option forgives a broken rule and nothing else.
@@ -137,7 +140,7 @@ The justfile runs repoutils' own checks (`whitespace-check`, `check-pins` and so
 Recipes that CI runs with a write-capable token or on a Dependabot branch use the justfile's `repoutils` variable.
 It runs `python -m repoutils` from `src/` with `uv run --no-project`, installing nothing (not even the project, whose build backend would otherwise run alongside the token).
 
-`just prose-check` runs `check-prose`, which fails if the prose in this file or `README.md` is over a limit.
+`just prose-check` runs `check-prose`, which fails if the prose in this file, `README.md` or a file in `docs/` is over a limit.
 Its limits are ceilings and not targets, so reword the sentences it lists and leave the rest alone.
 A file cut up into very short sentences fails too, and reads no better than one made of long ones.
 
@@ -148,7 +151,7 @@ Don't use a subcommand's name, such as `ensure` or `check`, as an ordinary verb.
 Name the command or setting wherever "it" or "that" could mean more than one thing.
 Write exact values as code: exit codes, `true` and `false`, and permission names such as `read`.
 Turn a sentence that lists several conditions into a bulleted list.
-`README.md` is public, so it spells out "pull request", though this file can say "PR".
+`README.md` and the files in `docs/` are public, so they spell out "pull request", though this file can say "PR".
 
 `just lint` runs `repoutils ruff-check`, which runs ruff without its cache, and fails on any warning from ruff, such as an invalid noqa directive, which ruff itself only warns about.
 

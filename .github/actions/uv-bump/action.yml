@@ -6,7 +6,7 @@ description: >-
   uv-bump-push action. Outputs
   bumped, true or false, and version, the uv version it bumped to.
 
-# The bump job of a Bump uv workflow (see the README). Re-locking runs the new
+# The bump job of a Bump uv workflow (see docs/dependabot.md). Re-locking runs the new
 # uv, which can build packages, so the job must hold no token that can write,
 # and this action takes none: it reads Dependabot's run logs with the job's
 # GITHUB_TOKEN, which needs actions read and contents read. It runs repoutils

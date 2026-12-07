@@ -1,0 +1,136 @@
+# Dependabot
+
+## Bumping uv with Dependabot
+
+`dependabot-uv bump --pr` can run on a schedule, so that the `uv` version of the project follows the `uv` version of Dependabot.
+The `uv-bump` and `uv-bump-push` composite actions of this repository run the two jobs of this workflow:
+
+```yaml
+name: Bump uv
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: bump-uv
+
+permissions: {}
+
+jobs:
+  bump:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      bumped: ${{ steps.bump.outputs.bumped }}
+      version: ${{ steps.bump.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # The minimum in pyproject.toml's [tool.uv] required-version.
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: false
+
+      - id: bump
+        uses: sjktools/repoutils/.github/actions/uv-bump@v<version>
+
+  push:
+    needs: bump
+    if: needs.bump.outputs.bumped == 'true'
+    runs-on: ubuntu-latest
+    environment: uv-bump
+    permissions:
+      contents: read
+    timeout-minutes: 5
+
+    steps:
+      - uses: sjktools/repoutils/.github/actions/uv-bump-push@v<version>
+        with:
+          version: ${{ needs.bump.outputs.version }}
+          token: ${{ secrets.UV_BUMP_TOKEN }}
+```
+
+- Schedule the workflow a few hours after the weekly `uv` update of Dependabot.
+  Set `day` and `time` for the `uv` entry in `.github/dependabot.yml`, so that the update runs at a known time.
+- The workflow has two jobs, so that no job runs the new `uv` while it holds a token that can push.
+- The `bump` job runs `dependabot-uv bump` with a read-only `GITHUB_TOKEN` that has the Actions `read` and Contents `read` permissions.
+  That command re-locks `uv.lock` with the new `uv`, which it runs with the `uv` of the `setup-uv` step.
+  The `uv-bump` action passes `uv.lock` to the `push` job as the artifact `uv-lock`.
+  Check out the commit of the run, as `actions/checkout` does with no `ref`, because the action fails on any other commit.
+- The `push` job runs `dependabot-uv bump --pr --version <version> --lock-file <file>`, with the `uv` version that the `bump` job found.
+  With `--lock-file`, the command copies that file to `uv.lock`, and does not run `uv`.
+  The command makes all other changes itself.
+- The `uv-bump-push` action checks out the default branch with the token, and fails if that branch is no longer at the commit of the run.
+  It opens the pull request into the default branch.
+  Make the action the only step of the job.
+- A project without `uv.lock` works too: the `bump` job then passes no `uv.lock`, and the `push` job passes no `--lock-file`.
+- Both actions run `repoutils` from their own commit with the `python3` of the runner, so the project needs no `repoutils` installed.
+- The actions do not check the branch of the run, so the `if` of the `bump` job must.
+- Store the token in an environment that only the default branch can deploy to.
+  The pull request changes workflow files, so the token needs the Workflows `write` permission.
+  The token also needs the Contents `write` and Pull requests `write` permissions.
+- Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.
+
+Do not run `dependabot-uv check` in pull request CI.
+A new `uv` version for Dependabot would then make unrelated pull requests fail.
+
+## Merging Dependabot pull requests
+
+`dependabot-merge` merges the open Dependabot pull requests one at a time.
+A ruleset that requires branches to be up to date leaves every other pull request behind after each merge.
+The auto-merge feature of GitHub does not sync a branch, and waits only for the required checks.
+
+The command repeats these steps:
+
+1. It waits until every check on the latest commit of the default branch has finished, and stops if a check fails.
+2. It takes the oldest open pull request by `dependabot[bot]` (or `--author`) that is not a draft.
+3. It skips the pull request if the pull request no longer targets the default branch, conflicts, has an unresolved review thread (outdated threads too), or has a reviewer whose latest review requests changes.
+   It also skips a pull request with over 100 review threads or reviewers, as it reads only the first 100.
+4. It syncs the pull request with the default branch if the pull request is behind, with a merge, as the **Update branch** button does.
+5. It waits for every check on the pull request, not only the required checks, and skips the pull request if a check fails, or if the checks do not finish within `--timeout` seconds.
+6. It reads the reviews again, and squash-merges the pull request if nothing blocks it.
+
+GitHub cannot say which checks a commit will get, so the command waits until all of these are true:
+
+- For a pull request, every check that the rulesets require for a merge into the default branch is there.
+- For a pull request that the command synced, a check of each name that the head before the sync had is there.
+- No check is pending.
+- No check has appeared or finished for `--quiet-period` seconds.
+  The command counts from the times that GitHub gives, so it does not wait on a commit whose checks finished long ago.
+- For a pull request, at least one check is there.
+  The default branch can have no checks, as some repositories run their checks on pull requests only.
+
+The command merges only the commit whose checks passed, so a push after the checks finished stops the merge.
+When the head of a pull request moves while the command works on it, the command starts on that pull request again, at most twice.
+A skipped pull request stays skipped until its head changes, for example when Dependabot rebases it.
+Before the command gives up on a conflicting pull request that only Dependabot has pushed to, it waits `--rebase-grace` seconds (default `180`) for Dependabot to rebase it.
+With `--ask-rebase`, it first comments `@dependabot rebase` on the pull request, which needs the default `--author`.
+With `--retries <N>`, it re-runs the failed jobs of a pull request up to `N` times, but only when every failed check is a GitHub Actions job.
+The re-runs need the Actions `write` permission.
+With `--dry-run`, it syncs and merges nothing, and stops at the first pull request that it would sync or merge.
+
+The command exits `0` when no open pull requests by the author into the default branch are left that are not drafts, and `1` when it stops with some left, with the reason for each.
+With `--dry-run`, it exits `0` when it finds a pull request that it would sync or merge.
+It keeps no state outside GitHub, so you can stop it at any time and run it again.
+It stops with an error if the default branch requires a merge queue.
+
+Run the command on your own computer with the token of `gh`, which needs the Contents and Pull requests `write` permissions to sync and merge.
+The token of `gh` has the Workflows `write` permission only with the `workflow` scope, which `gh auth refresh --scopes workflow` adds.
+The token needs that permission to sync or merge a pull request that changes a workflow file, which every GitHub Actions update does.
+Do not run the command with the `GITHUB_TOKEN` of a workflow: that token cannot get the Workflows `write` permission, and a merge with that token starts no CI on the default branch.
+A token that can bypass the rulesets can merge a pull request that does not meet them, so the checks of the command are the only gate.
+In the squash commit, the command follows the repository settings:
+
+- It sets the title to `<title> (#<number>)` only when `squash_merge_commit_title` is `PR_TITLE`.
+- It sets the message to the body of the pull request when `squash_merge_commit_message` is `PR_BODY`, and to an empty message when it is `BLANK`.
+- It leaves the title and message of the other settings to GitHub.

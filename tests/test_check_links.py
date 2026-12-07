@@ -32,7 +32,7 @@ def test_anchors_follow_github() -> None:
         # A
         # A-1
         # A
-        <a id=bare></a> <a id="primary" name="legacy"></a>
+        <a id=bare></a> <a id="primary" name="legacy"></a> <a title=" id='ghost2'" hidden ID=upper>
         # [Guide](guide(v2).md)
         # Hello<!-- note -->world
         """)
@@ -57,6 +57,7 @@ def test_anchors_follow_github() -> None:
         "bare",
         "primary",
         "legacy",
+        "upper",
         "guide",
         "helloworld",
     }

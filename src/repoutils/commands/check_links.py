@@ -56,9 +56,12 @@ _INLINE_RE = re.compile(
 _DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
 _SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _ATX_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
-# An HTML tag, which may run over lines, and an ``id`` or ``name`` attribute in it: quoted or not.
-_HTML_TAG_RE = re.compile(r"<[a-zA-Z][^>]*>")
-_HTML_ID_RE = re.compile(r"\s(?:id|name)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))")
+# An HTML tag, which may run over lines, and each attribute in it in turn, with its value quoted or
+# not, so that text inside one attribute's quoted value isn't read as another attribute.
+_HTML_TAG_RE = re.compile(
+    r"<[a-zA-Z][-a-zA-Z0-9]*((?:\s+[^\s\"'>/=]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*)\s*/?>"
+)
+_HTML_ATTRIBUTE_RE = re.compile(r"\s+([^\s\"'>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+)))?")
 # A code span, which may run over the lines of one paragraph, but not over a blank line.
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 _LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\](?:\((?:\\.|[^()\\]|\((?:\\.|[^()\\])*\))*\)|\[[^\]]*\])")
@@ -141,8 +144,10 @@ def anchors(text: str) -> set[str]:
     counts: dict[str, int] = {}
     # A tag's attributes may run over its lines.
     for tag in _HTML_TAG_RE.finditer("\n".join(_prose(text, mask_code=True))):
-        for match in _HTML_ID_RE.finditer(tag[0]):
-            found.add(next(value for value in match.groups() if value is not None))
+        for match in _HTML_ATTRIBUTE_RE.finditer(tag[1]):
+            value = next((value for value in match.groups()[1:] if value is not None), None)
+            if match[1].lower() in ("id", "name") and value is not None:
+                found.add(value)
     for line in _prose(text, mask_code=False):
         heading = _ATX_RE.match(line)
         if heading is None:

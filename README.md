@@ -109,8 +109,8 @@ The command then reads the files, the Git history and the `pyproject.toml` setti
 
 ## Documentation
 
-The `[tool.repoutils]` tables of `pyproject.toml` hold the settings of every command, and [Configuration](docs/configuration.md) lists them all.
-Every setting is optional, as each one has a default.
+The `[tool.repoutils]` tables of `pyproject.toml` hold the settings of the commands, and every setting is optional.
+[Configuration](docs/configuration.md) shows an example of each table.
 
 These documents describe the commands in more detail:
 

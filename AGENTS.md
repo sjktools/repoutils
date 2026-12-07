@@ -102,7 +102,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   It returns None under `python -OO`, which strips docstrings.
 - `README.md` gives a summary of each command, and the files in `docs/` describe the commands in more detail.
   `README.md` links to each of them.
-- `docs/configuration.md` lists every `pyproject.toml` setting.
+- `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.
 

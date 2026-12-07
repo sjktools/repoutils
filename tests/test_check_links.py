@@ -32,6 +32,9 @@ def test_anchors_follow_github() -> None:
         # A
         # A-1
         # A
+        <a id=bare></a> <a id="primary" name="legacy"></a>
+        # [Guide](guide(v2).md)
+        # Hello<!-- note -->world
         """)
     assert anchors(text) == {
         "repoutils",
@@ -51,6 +54,11 @@ def test_anchors_follow_github() -> None:
         "a",
         "a-1",
         "a-2",
+        "bare",
+        "primary",
+        "legacy",
+        "guide",
+        "helloworld",
     }
 
 
@@ -90,6 +98,8 @@ def test_targets_skip_code_and_comments() -> None:
         [after-comment](after-comment.md) <!-- a --> [mid](mid.md) <!-- b
         [hidden2](hidden2.md) --> [end](end.md)
         \\\\[after-backslash](after-backslash.md)
+        Code: `<!--`
+        [after-code](after-code.md) [escaped-paren](guide\\(v2\\).md)
         """)
     assert targets(text) == [
         (1, "a.md"),
@@ -105,6 +115,8 @@ def test_targets_skip_code_and_comments() -> None:
         (32, "mid.md"),
         (33, "end.md"),
         (34, "after-backslash.md"),
+        (36, "after-code.md"),
+        (36, "guide\\(v2\\).md"),
     ]
 
 
@@ -122,16 +134,21 @@ def test_main_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: py
             "README.md": (
                 "# Top\n[a](docs/a.md#part-two) [b](#top) [c](https://x.org/#nope) [d](//host/x) [e](mailto:x@y)\n"
                 "[f](docs/) [g](/AGENTS.md?plain=1#L3) [h](docs/my%20file.md) [i](src/x.py#L10) [j](docs/a.md)\n"
+                "[k](docs/guide\\(v2\\).md#top)\n"
             ),
             "AGENTS.md": "x\n",
             "docs/a.md": "# Part one\n## Part two\n[up](../README.md#top)\n",
             "docs/my file.md": "x\n",
+            "docs/guide(v2).md": "# Top\n",
             "src/x.py": "x = 1\n",
         },
     )
     monkeypatch.chdir(tmp_path)
     assert main() == 0
-    assert capsys.readouterr().out == "AGENTS.md, README.md, docs/a.md, docs/my file.md: no broken relative links.\n"
+    assert (
+        capsys.readouterr().out
+        == "AGENTS.md, README.md, docs/a.md, docs/guide(v2).md, docs/my file.md: no broken relative links.\n"
+    )
 
 
 def test_main_reports_broken_links(

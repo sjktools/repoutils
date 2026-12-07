@@ -39,8 +39,11 @@ from repoutils.markdown import INLINE_CODE_RE, UnreadableError, fence_marker, re
 DEFAULT_FILES = ["AGENTS.md", "README.md", "docs/**/*.md"]
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
-# A link destination's character, or one level of balanced parentheses, as in "guide(v2).md".
-_DESTINATION = r"(?:[^\s()]|\([^\s()]*\))+"
+# A link destination: characters, backslash escapes such as "\\(", and one level of balanced
+# parentheses, as in "guide(v2).md".
+_DESTINATION = r"(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+"
+# A backslash escape of ASCII punctuation, which stands for the punctuation itself.
+_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 # An inline link's or image's target: a "[" after no backslash or an escaped one, and its text
 # (which may hold one level of brackets, and run over a paragraph's lines), then "](", the target
 # in angle brackets or a destination, and an optional title.
@@ -53,10 +56,12 @@ _INLINE_RE = re.compile(
 _DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
 _SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _ATX_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
-_HTML_ID_RE = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+# An HTML tag, which may run over lines, and an ``id`` or ``name`` attribute in it: quoted or not.
+_HTML_TAG_RE = re.compile(r"<[a-zA-Z][^>]*>")
+_HTML_ID_RE = re.compile(r"\s(?:id|name)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))")
 # A code span, which may run over the lines of one paragraph, but not over a blank line.
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
-_LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
+_LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\](?:\((?:\\.|[^()\\]|\((?:\\.|[^()\\])*\))*\)|\[[^\]]*\])")
 _TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 # Emphasis underscores: a run at the start or end of a word, not one inside it, as in "snake_case".
 _EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_+|_+(?!\w)")
@@ -66,29 +71,31 @@ def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
 
 
-def _uncommented(line: str, in_comment: bool) -> tuple[str, bool]:
-    """The line with its comments' text blanked, and whether a comment is still open at its end."""
+def _uncommented(line: str, in_comment: bool, fill: str) -> tuple[str, bool]:
+    """The line with each character of its comments made fill (" " keeps the columns, "" removes them),
+    and whether a comment is still open at its end. A "<!--" in a code span doesn't open a comment."""
     kept = []
     while line:
         if in_comment:
             end = line.find("-->")
             if end < 0:
-                kept.append(" " * len(line))
+                kept.append(fill * len(line))
                 break
-            kept.append(" " * (end + 3))
+            kept.append(fill * (end + 3))
             line, in_comment = line[end + 3 :], False
         else:
-            start = line.find("<!--")
+            start = INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), line).find("<!--")
             if start < 0:
                 kept.append(line)
                 break
-            kept.append(line[:start] + "    ")
+            kept.append(line[:start] + fill * 4)
             line, in_comment = line[start + 4 :], True
     return "".join(kept), in_comment
 
 
 def _prose(text: str, *, mask_code: bool) -> list[str]:
     """The text's lines, with code fences' lines and comments blanked, and code spans too if mask_code.
+    Without mask_code, comments are removed rather than blanked, as a heading's text is read without them.
 
     A fence marker inside a comment doesn't open a fence, and a comment marker inside a fence doesn't open a comment.
     """
@@ -105,7 +112,7 @@ def _prose(text: str, *, mask_code: bool) -> list[str]:
             fence = marker
             lines.append("")
         else:
-            uncommented, in_comment = _uncommented(line, in_comment)
+            uncommented, in_comment = _uncommented(line, in_comment, " " if mask_code else "")
             lines.append(uncommented)
     joined = "\n".join(lines)
     if mask_code:
@@ -133,8 +140,9 @@ def anchors(text: str) -> set[str]:
     found: set[str] = set()
     counts: dict[str, int] = {}
     # A tag's attributes may run over its lines.
-    for match in _HTML_ID_RE.finditer("\n".join(_prose(text, mask_code=True))):
-        found.add(match[1] if match[1] is not None else match[2])
+    for tag in _HTML_TAG_RE.finditer("\n".join(_prose(text, mask_code=True))):
+        for match in _HTML_ID_RE.finditer(tag[0]):
+            found.add(next(value for value in match.groups() if value is not None))
     for line in _prose(text, mask_code=False):
         heading = _ATX_RE.match(line)
         if heading is None:
@@ -187,7 +195,7 @@ class _Checker:
         """What's wrong with the link to target in the file source, if anything."""
         if target.startswith("//") or _SCHEME_RE.match(target):
             return None
-        path_part, _, fragment = target.partition("#")
+        path_part, _, fragment = _ESCAPE_RE.sub(r"\1", target).partition("#")
         path_part, query, _ = path_part.partition("?")
         path_part = unquote(path_part)
         if path_part:

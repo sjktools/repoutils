@@ -26,9 +26,9 @@ name: Publish
 # Both publish jobs share their setup, attest and check steps in the
 # prepare-publish composite action (.github/actions/prepare-publish), whose
 # steps run inside the job, so they still sign as this workflow. The
-# Attestations workflow (attestations.yml) runs the build and that action on
-# PRs that change this file or the action, without publishing; keep its build
-# job in step with this one's.
+# The build job runs the build-dist composite action, which the Attestations
+# workflow (attestations.yml) also runs, with prepare-publish, on PRs that
+# change this file or the actions, without publishing.
 on:
   push:
     tags:
@@ -43,61 +43,20 @@ jobs:
     permissions:
       contents: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.build.outputs.version }}
 
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      # No cache, so nothing a cache entry holds can reach what this publishes.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-          enable-cache: false
 
-      - name: Check tag matches version
-        if: github.event_name == 'push'
-        run: |
-          VERSION="$(uv version --short)"
-          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match pyproject.toml version ${VERSION}"
-            exit 1
-          fi
-
-      # The run ID is unique across the repository, so each manual run gets its
-      # own version, which can't clash with the dev versions the old
-      # publish-testpypi.yml numbered by its run number. Re-running a run
-      # reuses its ID, so once its upload has succeeded, re-run only failed
-      # jobs or start a new run rather than re-running all jobs.
-      # It edits pyproject.toml and uv.lock as text, with this checkout's
-      # repoutils, as uv version --bump patch --bump dev=<run ID> would.
-      # bump-downstream.yml's plan job works out the same version with the
+      # Checks a tag push's tag matches the version, sets a manual run's dev
+      # version (see above), builds with uv and uploads dist/.
+      # bump-downstream.yml's plan job works out the same dev version with the
       # same code (`repoutils downstream plan`).
-      - name: Set dev version
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          PYTHONPATH: src
-          PYTHONSAFEPATH: "1"
-        run: python3 -m repoutils bump-version patch --dev "$GITHUB_RUN_ID"
-
-      - name: Get version
-        id: version
-        run: echo "version=$(uv version --short)" >> "$GITHUB_OUTPUT"
-
-      - name: Build package
-        run: uv build
-
-      - name: Upload distributions
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
-          # Re-running a failed release would otherwise fail on the artifact
-          # its first attempt uploaded.
-          overwrite: true
+      - name: Build distributions
+        id: build
+        uses: $/.github/actions/build-dist
 
   publish-testpypi:
     needs: build

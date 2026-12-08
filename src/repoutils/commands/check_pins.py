@@ -2,11 +2,10 @@
 or just pins the version the project requires: pyproject.toml's [tool.uv]
 required-version minimum and the justfile's minimum-version. That covers a
 step that uses repoutils' prepare-publish or setup-uv-just action, which
-install both, and a local composite action's input that a step's version comes
-from, through its default and any step that uses the action and sets the
-input. A
-Dockerfile's ghcr.io/astral-sh/uv stage, if there is one, must use that uv
-too.
+install both, or its build-dist action, which installs uv, and a local
+composite action's input that a step's version comes from, through its
+default and any step that uses the action and sets the input. A Dockerfile's
+ghcr.io/astral-sh/uv stage, if there is one, must use that uv too.
 
 It also checks that the actions in .github/workflows/actions.lock from a
 package's GitHub repository are at the commit that uv.lock's version of that
@@ -29,14 +28,16 @@ from repoutils.docstrings import summary
 UV = ("astral-sh/setup-uv", "version")
 JUST = ("extractions/setup-just", "just-version")
 
-# repoutils' own actions that install uv and just, at the versions their inputs give.
+# repoutils' own actions that install uv (and, but for BUILD_DIST, just), at
+# the versions their inputs give.
 PREPARE_PUBLISH = "sjktools/repoutils/.github/actions/prepare-publish"
 SETUP_UV_JUST = "sjktools/repoutils/.github/actions/setup-uv-just"
+BUILD_DIST = "sjktools/repoutils/.github/actions/build-dist"
 # Every step that pins uv's or just's version, by the action it uses and that
-# action's input. A step that uses PREPARE_PUBLISH or SETUP_UV_JUST without the
-# input installs repoutils' own pin, which only matches the project's by chance.
+# action's input. A step that uses one of repoutils' actions without the input
+# installs repoutils' own pin, which only matches the project's by chance.
 PINS: dict[tuple[str, str], list[tuple[str, str]]] = {
-    UV: [UV, (PREPARE_PUBLISH, "uv-version"), (SETUP_UV_JUST, "uv-version")],
+    UV: [UV, (PREPARE_PUBLISH, "uv-version"), (SETUP_UV_JUST, "uv-version"), (BUILD_DIST, "uv-version")],
     JUST: [JUST, (PREPARE_PUBLISH, "just-version"), (SETUP_UV_JUST, "just-version")],
 }
 

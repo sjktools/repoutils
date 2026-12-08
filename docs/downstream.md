@@ -149,7 +149,7 @@ To set up the same workflow for another package:
 2. Copy `bump-downstream.yml`, and change `Publish` to the name of the workflow that publishes the package.
    The test run expects a run of that workflow that someone starts by hand to publish the next patch release to TestPyPI, as the Publish workflow of this repository does.
    That release is a dev version numbered by the run ID, such as `0.4.1.dev123`.
-   The Publish workflow of this repository sets that version with `repoutils bump-version patch --dev <run ID>`, and `downstream plan` works out the same version from `pyproject.toml` at the commit of the run.
+   The `build-dist` action sets that version with `repoutils bump-version patch --dev <run ID>` (see [Building the distributions](releasing.md#building-the-distributions)), and `downstream plan` works out the same version from `pyproject.toml` at the commit of the run.
    If the workflow does something else, remove the test run.
    If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch too.
 3. Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`, and replace the sparse checkouts with a checkout of `pyproject.toml`.

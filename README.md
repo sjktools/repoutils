@@ -147,7 +147,7 @@ These documents describe the commands in more detail:
 - [GitHub releases](docs/github-releases.md): `github-releases` and the `github-releases-bump` action.
 - [Bumping downstream projects after a release](docs/downstream.md): `downstream`.
 - [Running PR Fixes with a command](docs/autofix.md): `autofix` and `push-bundle`.
-- [Releasing](docs/releasing.md): `testpypi`, `bump-version` and `release-tag`.
+- [Releasing](docs/releasing.md): `testpypi`, `bump-version`, `release-tag` and the `build-dist` action.
 - [Build hooks](docs/builds.md): the hatchling hooks that record the commit of a build and point the relative links of the README at GitHub.
 
 ## Development

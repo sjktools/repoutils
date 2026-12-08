@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from repoutils.commands.check_pins import (
+    BUILD_DIST,
     PREPARE_PUBLISH,
     SETUP_UV_JUST,
     UV,
@@ -397,6 +398,32 @@ def test_main_checks_repoutils_action_inputs(repo: Path, capsys: pytest.CaptureF
     assert capsys.readouterr().err.splitlines() == [
         f".github/workflows/publish.yml: a {action} step has no uv-version, not 0.13.6",
         f".github/workflows/publish.yml: a {action} step has just-version: 1.57.0, not 1.58.0",
+    ]
+
+
+def test_main_checks_build_dist_uv_version(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # build-dist installs uv only, so its uv-version counts, and the project
+    # still needs a setup-just step for just.
+    workflow = f"""\
+jobs:
+  build:
+    steps:
+      - uses: extractions/setup-just@v4.0.0
+        with:
+          just-version: "1.58.0"
+      - uses: {BUILD_DIST}@v1.0.0
+        with:
+          uv-version: "0.13.6"
+"""
+    (repo / ".github/workflows/publish.yml").write_text(workflow)
+    assert main(repo) == 0
+    assert capsys.readouterr().out.startswith(
+        "workflows and actions pin uv 0.13.6 in 1 steps and just 1.58.0 in 1 steps"
+    )
+    (repo / ".github/workflows/publish.yml").write_text(workflow + f"      - uses: {BUILD_DIST}@v1.0.0\n")
+    assert main(repo) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f".github/workflows/publish.yml: a {BUILD_DIST} step has no uv-version, not 0.13.6",
     ]
 
 

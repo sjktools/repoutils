@@ -1,0 +1,106 @@
+name: Build distributions
+description: >-
+  Installs uv, checks a tag push's tag against the version, sets a dev
+  version for a manual run, builds the sdist and wheel with `uv build`, and
+  uploads dist/ as the `dist` artifact for the publish jobs.
+
+# The build job of the Publish workflow (publish-pypi.yml) runs this after its
+# own actions/checkout, and the Attestations workflow (attestations.yml) runs
+# it to build what it attests. Give the job contents: read and no id-token:
+# write, so the build steps can't mint a token to publish or sign with.
+#
+# It sets a dev version with `repoutils bump-version patch --dev`, from this
+# action's own commit with the runner's python3, so every project numbers its
+# dev builds the same way, and `repoutils downstream plan` works out the same
+# version with the same code.
+#
+# Another project that uses this action passes its own pin as uv-version,
+# which its `repoutils check-pins` checks as it checks its setup-uv steps.
+inputs:
+  uv-version:
+    description: The uv to install, the minimum in the project's [tool.uv] required-version.
+    required: false
+    # Keep in step with pyproject.toml's [tool.uv] required-version, which
+    # check-pins checks.
+    default: "0.13.7"
+  dev-number:
+    description: >-
+      Build a dev version of the next patch release numbered by this, such as
+      0.2.1.dev<number>, or build the version in pyproject.toml if empty. The
+      default is the run's ID for a manual run, and empty otherwise.
+    required: false
+    default: ${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  check-tag:
+    description: >-
+      `true` to fail unless the tag is v<version>. The default is `true` for a
+      tag push, and `false` otherwise.
+    required: false
+    default: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+
+outputs:
+  version:
+    description: The version built, from pyproject.toml after any dev bump.
+    value: ${{ steps.version.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      if: inputs.check-tag != 'true' && inputs.check-tag != 'false'
+      shell: bash
+      env:
+        CHECK_TAG: ${{ inputs.check-tag }}
+      run: |
+        echo "::error::check-tag must be true or false, not $CHECK_TAG"
+        exit 1
+
+    # No cache, so nothing a cache entry holds can reach what this publishes.
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.0
+      with:
+        version: ${{ inputs.uv-version }}
+        enable-cache: false
+
+    - name: Check tag matches version
+      if: inputs.check-tag == 'true'
+      shell: bash
+      run: |
+        VERSION="$(uv version --short)"
+        if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+          echo "::error::Tag ${GITHUB_REF_NAME} does not match pyproject.toml version ${VERSION}"
+          exit 1
+        fi
+
+    # The run ID is unique across the repository, so each manual run gets its
+    # own version, as TestPyPI never accepts the same version twice.
+    # Re-running a run reuses its ID, so once its upload has succeeded, re-run
+    # only failed jobs or start a new run rather than re-running all jobs.
+    # It edits pyproject.toml and uv.lock as text, as
+    # `uv version --bump patch --bump dev=<number>` would.
+    - name: Set dev version
+      if: inputs.dev-number != ''
+      shell: bash
+      env:
+        DEV_NUMBER: ${{ inputs.dev-number }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: python3 -m repoutils bump-version patch --dev "$DEV_NUMBER"
+
+    - name: Get version
+      id: version
+      shell: bash
+      run: echo "version=$(uv version --short)" >> "$GITHUB_OUTPUT"
+
+    - name: Build package
+      shell: bash
+      run: uv build
+
+    - name: Upload distributions
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: dist
+        path: dist/
+        if-no-files-found: error
+        # Re-running a failed release would otherwise fail on the artifact
+        # its first attempt uploaded.
+        overwrite: true

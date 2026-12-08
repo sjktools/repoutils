@@ -71,10 +71,10 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push")),
     Workflow("inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets")),
     Workflow("export-secrets.yml", "Export Secrets", ("secrets-environments", "export-secrets")),
-    Workflow("publish-pypi.yml", "Publish", ("prepare-publish",), PYPI_PUBLICATION),
+    Workflow("publish-pypi.yml", "Publish", ("build-dist", "prepare-publish"), PYPI_PUBLICATION),
     Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION),
     Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION),
-    Workflow("attestations.yml", "Attestations", ("prepare-publish",), PYPI_PUBLICATION),
+    Workflow("attestations.yml", "Attestations", ("build-dist", "prepare-publish"), PYPI_PUBLICATION),
     Workflow(
         "bump-github-releases.yml",
         "Bump GitHub releases",

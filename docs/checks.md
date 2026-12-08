@@ -127,6 +127,17 @@ The command fails in these cases:
 
 The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
 It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
+
+Pass `--extras` to also list what the justfile has beyond the standard:
+
+- each recipe that is not standard for the project, with the path of its module, such as `tools::list`, when it is in a module.
+  The list says when the recipe is standard only with a feature that the project does not have, or when `omit` lists it.
+- each alias whose own name is not the name of a standard recipe, with the path of its module when it is in a module.
+
+A recipe that an alias with a standard name points to counts as standard.
+The output of `just` gives the target of an alias without the path of its module, so an alias can point to more than one recipe of the same name.
+The list then gives each of those recipes, and names the alias that may point to it.
+The list is for information, so it never changes the exit code.
 For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.
 The command matches that assignment loosely, because projects run `repoutils` in different ways.
@@ -177,9 +188,25 @@ It fails when a standard workflow breaks one of these rules:
 - Its top-level `name` is the standard name, because workflows such as `fix-push.yml` start after other workflows by name.
 - It uses each composite action of `repoutils` that its jobs need, as `sjktools/repoutils/.github/actions/<action>@<ref>`.
   A workflow that does not use one of these actions is usually a copy of an older version of the standard workflow.
+- It has a job with the ID of each standard job of the workflow.
+  The standard jobs are the jobs of the same workflow in `repoutils` itself, and the `release` job of `ci.yml` is standard only with `pypi-publication`.
 
-The command does not compare anything else in a workflow, because projects differ in their branches, jobs and steps.
-It does not check a workflow that is not standard.
+The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
+
+- The workflow has no top-level `jobs:` on a line of its own, such as `jobs: {build: {runs-on: ubuntu-latest}}`.
+- A job is a flow mapping on one line, such as `build: {runs-on: ubuntu-latest}`.
+
+The commands of `repoutils` read workflows without a YAML parser, so they cannot read the jobs of any other layout.
+
+The command does not compare anything else in a workflow, because projects differ in their branches, steps and other jobs.
+
+Pass `--extras` to also list what the workflows have beyond the standard:
+
+- each workflow that is not standard for the project, with the IDs of its jobs.
+  The list says when the workflow is standard only with a feature that the project does not have, or when `omit` lists it.
+- each job of a standard workflow whose ID is not the ID of a standard job of that workflow.
+
+The list is for information, so it never changes the exit code.
 
 | File | `name` | Actions |
 | --- | --- | --- |
@@ -206,12 +233,12 @@ In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action
 A copy of `bump-downstream.yml` needs a few more changes, which [Adopting the workflow](downstream.md#adopting-the-workflow) lists.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 
-`[tool.repoutils.workflows]` lists the standard workflows (`omit`) and the standard actions of each workflow (`omit-actions`) that the project leaves out on purpose.
+`[tool.repoutils.workflows]` lists the standard workflows (`omit`), and the standard actions (`omit-actions`) and jobs (`omit-jobs`) of each workflow, that the project leaves out on purpose.
 Pass `--exit-zero` to print the same output and exit with code `0`.
-The command exits with code `1` even with `--exit-zero` when it cannot read a standard workflow, or when a setting is not valid.
+The command exits with code `1` even with `--exit-zero` when it cannot read a workflow, or when a setting is not valid.
 
-A new release of `repoutils` can add a standard workflow or action.
-The `just check` of a project then fails until you add it, or list it in `omit` or `omit-actions`.
+A new release of `repoutils` can add a standard workflow, action or job.
+The `just check` of a project then fails until you add it, or list it in `omit`, `omit-actions` or `omit-jobs`.
 
 ## Pinning uv and just
 

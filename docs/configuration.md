@@ -60,10 +60,11 @@ memory = "8G"
 omit = ["prose-check"]
 omit-dependencies = { check = ["pyright"] }
 
-# The standard workflows and actions the project leaves out on purpose; see docs/checks.md.
+# The standard workflows, actions and jobs the project leaves out on purpose; see docs/checks.md.
 [tool.repoutils.workflows]
 omit = ["claude-code-review.yml"]
 omit-actions = { "ci.yml" = ["export-secrets-test"] }
+omit-jobs = { "ci.yml" = ["secrets-export"] }
 
 [tool.repoutils.lock-platforms]
 # "os" allows any arch, and "os:arch" allows one arch ("*" for any).

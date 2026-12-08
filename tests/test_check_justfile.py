@@ -9,6 +9,7 @@ from repoutils import config
 from repoutils.commands.check_justfile import (
     Justfile,
     Settings,
+    extras,
     main,
     parse_dump,
     problems,
@@ -490,6 +491,83 @@ def test_settings_from_config(tmp_path: Path) -> None:
         (("check", frozenset({"pyright"})),),
         "master",
     )
+
+
+def test_extras() -> None:
+    recipes = standard_recipes()
+    del recipes["sync"]
+    recipes |= {"deploy": [], "tools::list": [], "install": []}
+    justfile = parse_dump(dump(recipes, {"sync": "install", "d": "deploy", "fmt": "fmt"}))
+    settings = Settings(omit=frozenset({"lint"}))
+    assert extras(justfile, settings) == [
+        "`build`, standard only with the `pypi-publication` feature",
+        "`check-attestations`, standard only with the `pypi-publication` feature",
+        "`check-release`, standard only with the `pypi-publication` feature",
+        "`deploy`",
+        "`lint`, which [tool.repoutils.justfile] omit lists",
+        "`screenshots-dir-check`, standard only with the `screenshots` feature",
+        "`screenshots-post`, standard only with the `screenshots` feature",
+        "`smoke`, standard only with the `pypi-publication` feature",
+        "`tools::list`",
+        "alias `d` of `deploy`",
+    ]
+    assert extras(justfile, ALL_FEATURES) == ["`deploy`", "`tools::list`", "alias `d` of `deploy`"]
+
+
+def test_extras_with_ambiguous_and_module_aliases() -> None:
+    recipes = standard_recipes()
+    del recipes["sync"]
+    recipes |= {"tools::install": [], "other::install": [], "tools::deploy": []}
+    module = {
+        "recipes": {"deploy": {"dependencies": []}},
+        "aliases": {"d": {"target": "deploy"}},
+    }
+    data = json.loads(dump(recipes, {"sync": "install"}))
+    data["modules"] = {"tools": module, "other": {"recipes": {}}}
+    data["recipes"] = {name: recipe for name, recipe in data["recipes"].items() if "::" not in name}
+    data["modules"]["tools"]["recipes"]["install"] = {"dependencies": []}
+    data["modules"]["other"]["recipes"]["install"] = {"dependencies": []}
+    justfile = parse_dump(json.dumps(data))
+    assert justfile.module_aliases == {"tools::d": "tools::deploy"}
+    assert extras(justfile, ALL_FEATURES) == [
+        "`other::install`, which the alias `sync` may name",
+        "`tools::deploy`",
+        "`tools::install`, which the alias `sync` may name",
+        "alias `tools::d` of `tools::deploy`",
+    ]
+
+
+@pytest.mark.parametrize("module", [{"recipes": {}, "aliases": {"d": {}}}, {"recipes": {}, "aliases": []}])
+def test_bad_module_alias(module: dict[str, object]) -> None:
+    data = json.loads(dump(standard_recipes()))
+    data["modules"] = {"tools": module}
+    with pytest.raises(ValueError, match="alias"):
+        parse_dump(json.dumps(data))
+
+
+def test_repoutils_own_justfile_has_nothing_beyond_the_standard() -> None:
+    assert extras(read_justfile("just", str(ROOT / "justfile")), Settings.from_config(ROOT)) == []
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_main_lists_extras(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], missing: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    recipes = standard_recipes()
+    (tmp_path / "dump.json").write_text(dump(recipes))
+    just = fake_just(tmp_path, f"cat {tmp_path / 'dump.json'}")
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["pypi-publication", "screenshots"]\n')
+    assert main(just, show_extras=True) == 0
+    assert capsys.readouterr().out.endswith("\nThe justfile has nothing beyond the standard.\n")
+    if missing:
+        del recipes["sync"]
+    (tmp_path / "dump.json").write_text(dump(recipes | {"deploy": []}))
+    assert main(just) == (1 if missing else 0)
+    assert "deploy" not in capsys.readouterr().out
+    # The extras never change the exit code, which the problems decide.
+    assert main(just, show_extras=True) == (1 if missing else 0)
+    assert capsys.readouterr().out.endswith("\nThe justfile has more than the standard:\n- `deploy`\n")
 
 
 def fake_just(tmp_path: Path, script: str) -> str:

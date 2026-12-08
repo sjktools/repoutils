@@ -91,7 +91,7 @@ jobs:
 ```
 
 - Save the workflow as `.github/workflows/bump-github-releases.yml`, with the `name` `Bump GitHub releases`.
-  When `[tool.repoutils.github-releases]` has a table, `repoutils check-workflows` requires this file, with this `name`, and requires it to use the `github-releases-bump` action (see [Standard workflows](checks.md#standard-workflows)).
+  When `[tool.repoutils.github-releases]` has a table, `repoutils check-workflows` requires this file, with this `name` and a `bump` job, and requires it to use the `github-releases-bump` action (see [Standard workflows](checks.md#standard-workflows)).
 - The action checks out the default branch with the token, and runs `repoutils github-releases bump --pr` from the action's own commit with the `python3` of the runner.
   `repoutils` uses only the standard library, so the action installs nothing.
 - The workflow runs only on the default branch.

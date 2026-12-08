@@ -11,9 +11,15 @@ parser, and checks that each standard workflow:
   ``sjktools/repoutils/.github/actions/<action>@<ref>`` (in repoutils itself,
   as ``$/.github/actions/<action>``). A workflow that lacks one is usually a
   copy of an older version of the workflow.
+- has each of its standard jobs, by id.
+
+It also checks that every workflow, standard or not, lays out its jobs in
+YAML's block style: a top-level ``jobs:`` on a line of its own, with no job
+written as a flow mapping on one line. repoutils reads workflows without a
+YAML parser, so it can't read the jobs of any other layout.
 
 It doesn't compare anything else in a workflow, as projects differ in their
-branches, jobs and steps, and it doesn't check a workflow that isn't standard.
+branches, steps and other jobs.
 
 Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
@@ -22,9 +28,10 @@ the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
 ``post-screenshots`` action in ``ci.yml``, and ``downstreams`` adds
 ``bump-downstream.yml``. A project with a table in
 ``[tool.repoutils.github-releases]`` needs ``bump-github-releases.yml``, which
-bumps every table's pins. ``[tool.repoutils.workflows]``
-lists the standard workflows (``omit``) and actions (``omit-actions``) that
-the project leaves out on purpose.
+bumps every table's pins. ``pypi-publication`` also adds the ``release`` job
+in ``ci.yml``. ``[tool.repoutils.workflows]`` lists the standard workflows
+(``omit``), actions (``omit-actions``) and jobs (``omit-jobs``) that the
+project leaves out on purpose.
 
 With ``--extras``, it also lists what the project's workflows have beyond
 the standard: each workflow that isn't standard, with its jobs, and each job
@@ -38,12 +45,14 @@ still exits 1 if it can't read a workflow, or if a setting is bad.
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from repoutils import config
 from repoutils.docstrings import summary
-from repoutils.workflows import WORKFLOWS, jobs, without_comment
+from repoutils.workflows import WORKFLOWS, jobs, layout_problems, without_comment
 from repoutils.workflows_standard import BY_FILE, GITHUB_RELEASES, REPOSITORY, SOURCE, Workflow
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
@@ -63,6 +72,7 @@ class Settings:
     features: frozenset[str] = frozenset()
     omit: frozenset[str] = frozenset()
     omit_actions: tuple[tuple[str, frozenset[str]], ...] = ()
+    omit_jobs: tuple[tuple[str, frozenset[str]], ...] = ()
     # Whether the project is repoutils itself, whose workflows use its actions as $/.github/actions/<action>.
     upstream: bool = False
 
@@ -75,27 +85,16 @@ class Settings:
             raise config.ConfigError(
                 f"{WHERE} omit has {', '.join(map(repr, unknown))}, which aren't standard workflows"
             )
-        value = table.get("omit-actions", {})
-        if not isinstance(value, dict):
-            raise config.ConfigError(f"{WHERE} omit-actions must be a table")
-        omit_actions: list[tuple[str, frozenset[str]]] = []
-        where = f"{WHERE} omit-actions"
-        for file in value:
-            workflow = BY_FILE.get(file)
-            if workflow is None:
-                raise config.ConfigError(f"{where} has {file!r}, which isn't a standard workflow")
-            actions = config.string_list(value, file, [], where)
-            known = set(workflow.actions) | {action for action, _ in workflow.feature_actions}
-            unknown = sorted(set(actions) - known)
-            if unknown:
-                raise config.ConfigError(
-                    f"{where} {file} has {', '.join(map(repr, unknown))}, which aren't standard actions of {file}"
-                )
-            omit_actions.append((file, frozenset(actions)))
+        omit_actions = _omit_table(
+            table, "omit-actions", "actions", lambda workflow: workflow.actions + _names(workflow.feature_actions)
+        )
+        omit_jobs = _omit_table(
+            table, "omit-jobs", "jobs", lambda workflow: workflow.jobs + _names(workflow.feature_jobs)
+        )
         features = config.features(root)
         if config.section(GITHUB_RELEASES, root):
             features |= {GITHUB_RELEASES}
-        return cls(features, frozenset(omit), tuple(omit_actions), _project_name(root) == "repoutils")
+        return cls(features, frozenset(omit), omit_actions, omit_jobs, _project_name(root) == "repoutils")
 
     def standard(self) -> list[Workflow]:
         """The standard workflows for the project's features, but for those it omits."""
@@ -105,10 +104,43 @@ class Settings:
             if (workflow.feature is None or workflow.feature in self.features) and workflow.file not in self.omit
         ]
 
+    def jobs(self, workflow: Workflow) -> list[str]:
+        """The ids of the jobs that workflow must have in this project."""
+        omitted = dict(self.omit_jobs).get(workflow.file, frozenset())
+        return [job for job in workflow.standard_jobs(self.features) if job not in omitted]
+
     def actions(self, workflow: Workflow) -> list[str]:
         """The actions of repoutils that workflow must use in this project."""
         omitted = dict(self.omit_actions).get(workflow.file, frozenset())
         return [action for action in workflow.standard_actions(self.features) if action not in omitted]
+
+
+def _names(pairs: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    return tuple(name for name, _ in pairs)
+
+
+def _omit_table(
+    table: dict[str, Any], key: str, kind: str, known: Callable[[Workflow], tuple[str, ...]]
+) -> tuple[tuple[str, frozenset[str]], ...]:
+    """The setting key, which gives each standard workflow's standard kind (such as actions)
+    that the project leaves out, as (file, names)."""
+    value = table.get(key, {})
+    where = f"{WHERE} {key}"
+    if not isinstance(value, dict):
+        raise config.ConfigError(f"{where} must be a table")
+    found: list[tuple[str, frozenset[str]]] = []
+    for file in value:
+        workflow = BY_FILE.get(file)
+        if workflow is None:
+            raise config.ConfigError(f"{where} has {file!r}, which isn't a standard workflow")
+        names = config.string_list(value, file, [], where)
+        unknown = sorted(set(names) - set(known(workflow)))
+        if unknown:
+            raise config.ConfigError(
+                f"{where} {file} has {', '.join(map(repr, unknown))}, which aren't standard {kind} of {file}"
+            )
+        found.append((file, frozenset(names)))
+    return tuple(found)
 
 
 def _project_name(root: Path) -> str | None:
@@ -161,10 +193,21 @@ def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     return found
 
 
+def _lines(path: Path) -> list[str]:
+    return [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
 def problems(root: Path, settings: Settings) -> list[str]:
     """What in root's workflows breaks the standard. Raises OSError or
-    UnicodeDecodeError if a standard workflow can't be read."""
+    UnicodeDecodeError if a workflow can't be read."""
     found: list[str] = []
+    # Every workflow, standard or not, lays out its jobs as the commands that read them need.
+    unreadable: set[str] = set()
+    for path in sorted((root / WORKFLOWS).glob("*.y*ml")):
+        layout = layout_problems(_lines(path))
+        if layout:
+            unreadable.add(path.name)
+        found += [f"`{WORKFLOWS.as_posix()}/{path.name}` {problem}." for problem in layout]
     for workflow in settings.standard():
         path = root / WORKFLOWS / workflow.file
         shown = f"{WORKFLOWS.as_posix()}/{workflow.file}"
@@ -185,6 +228,9 @@ def problems(root: Path, settings: Settings) -> list[str]:
         for action in settings.actions(workflow):
             if action not in used:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
+        if workflow.file not in unreadable:
+            ids = {job.id for job in jobs(workflow.file, lines)}
+            found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]
     return found
 
 
@@ -204,7 +250,7 @@ def extras(root: Path, settings: Settings) -> list[str]:
     standard = {workflow.file: workflow for workflow in settings.standard()}
     found: list[str] = []
     for path in sorted((root / WORKFLOWS).glob("*.y*ml")):
-        lines = [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        lines = _lines(path)
         ids = [job.id for job in jobs(path.name, lines)]
         shown = f"`{WORKFLOWS.as_posix()}/{path.name}`"
         workflow = standard.get(path.name)
@@ -244,7 +290,7 @@ def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False
         print(f"repoutils check-workflows: {error}", file=sys.stderr)
         return 1
     if not found:
-        print("The project has the standard workflows, with their names and actions.")
+        print("The project has the standard workflows, with their names, actions and jobs.")
         if more is not None:
             _print_extras(more)
         return 0
@@ -255,7 +301,7 @@ def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False
         f"\nThe standard workflows are at {SOURCE}: in a copy, replace each"
         f" `uses: $/.github/actions/<action>` with `uses: {REPOSITORY}/.github/actions/<action>@<tag>`."
         f"\nList a standard workflow the project leaves out on purpose in {WHERE} omit,"
-        " and a standard action in omit-actions."
+        " a standard action in omit-actions, and a standard job in omit-jobs."
     )
     if more is not None:
         _print_extras(more)

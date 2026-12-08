@@ -7,8 +7,8 @@ workflows find others by name (``fix-push.yml`` runs after ``PR Fixes``), so
 the command checks both. A workflow that lacks one of its actions is usually
 a copy of an older version of the workflow.
 
-The command checks no job, as projects differ in their jobs: it reads the
-ids only to list, with ``--extras``, the jobs a project has beyond them.
+The command checks that each standard job is there, by id, and with
+``--extras`` lists the jobs a project has beyond them.
 
 A test checks that repoutils' own workflows meet the standard, and have
 exactly its jobs, so the standard and those workflows stay in step.

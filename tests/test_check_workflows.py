@@ -107,14 +107,48 @@ def test_main_lists_extras(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
 def test_unreadable_extra_workflow_fails_even_with_exit_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # The command reads every workflow, for the layout of its jobs.
     write_standard(tmp_path, frozenset())
     (tmp_path / ".github" / "workflows" / "deploy.yml").write_bytes(b"name: \xff\n")
-    assert main(exit_zero=True, root=tmp_path) == 0
-    capsys.readouterr()
-    assert main(exit_zero=True, root=tmp_path, show_extras=True) == 1
+    assert main(exit_zero=True, root=tmp_path) == 1
     captured = capsys.readouterr()
     assert captured.err.startswith("repoutils check-workflows: ")
     assert captured.out == ""
+
+
+def test_missing_and_omitted_jobs(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    ci = BY_FILE["ci.yml"]
+    path = tmp_path / ".github" / "workflows" / "ci.yml"
+    path.write_text(
+        path.read_text().replace("  coverage:\n", "  coverage-report:\n").replace("  release:\n", "  rel:\n")
+    )
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/ci.yml` has no `coverage` job.",
+        "`.github/workflows/ci.yml` has no `release` job.",
+    ]
+    settings = Settings(features=FEATURES, omit_jobs=(("ci.yml", frozenset({"coverage", "release"})),))
+    assert problems(tmp_path, settings) == []
+    assert settings.jobs(ci) == [job for job in ci.standard_jobs(FEATURES) if job not in {"coverage", "release"}]
+
+
+def test_jobs_must_be_in_block_style(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    workflows = tmp_path / ".github" / "workflows"
+    path = workflows / "fix.yml"
+    path.write_text(path.read_text().replace("jobs:\n  fix:\n", "jobs:\n  extra: {runs-on: x}\n  fix:\n"))
+    (workflows / "deploy.yml").write_text("name: Deploy\njobs: {ship: {runs-on: x}}\n")
+    (workflows / "bump-uv.yml").write_text("name: Bump uv\njobs: {bump: {}, push: {}}\n")
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/bump-uv.yml` has no top-level `jobs:` on a line of its own, with its jobs in block style"
+        " under it.",
+        "`.github/workflows/deploy.yml` has no top-level `jobs:` on a line of its own, with its jobs in block style"
+        " under it.",
+        "`.github/workflows/fix.yml` writes the job `extra` as a flow mapping, on one line.",
+        # bump-uv.yml's jobs can't be read, so the command reports no missing job of it.
+        "`.github/workflows/bump-uv.yml` doesn't use the `uv-bump` action.",
+        "`.github/workflows/bump-uv.yml` doesn't use the `uv-bump-push` action.",
+    ]
 
 
 def test_standard_workflows_pass(tmp_path: Path) -> None:
@@ -153,6 +187,7 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/ci.yml` doesn't use the `release-tag` action.",
         "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
+        "`.github/workflows/ci.yml` has no `release` job.",
         "There's no `.github/workflows/publish-pypi.yml` (Publish).",
         "There's no `.github/workflows/bump-version.yml` (Bump Version).",
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
@@ -300,6 +335,11 @@ def test_upstream_from_project_name(tmp_path: Path) -> None:
             "[tool.repoutils.workflows] omit-actions fix.yml has 'release-tag',"
             " which aren't standard actions of fix.yml",
         ),
+        ("omit-jobs = []", "[tool.repoutils.workflows] omit-jobs must be a table"),
+        (
+            "omit-jobs = { 'fix.yml' = ['release'] }",
+            "[tool.repoutils.workflows] omit-jobs fix.yml has 'release', which aren't standard jobs of fix.yml",
+        ),
     ],
 )
 def test_bad_settings(tmp_path: Path, text: str, message: str) -> None:
@@ -316,10 +356,19 @@ def test_feature_action_can_be_omitted(tmp_path: Path) -> None:
     assert Settings.from_config(tmp_path).actions(BY_FILE["ci.yml"]) == list(BY_FILE["ci.yml"].actions)
 
 
+def test_feature_job_can_be_omitted(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.repoutils]\nfeatures = ["pypi-publication"]\n'
+        "[tool.repoutils.workflows]\nomit-jobs = { 'ci.yml' = ['release', 'test'] }\n"
+    )
+    ci = BY_FILE["ci.yml"]
+    assert Settings.from_config(tmp_path).jobs(ci) == [job for job in ci.jobs if job != "test"]
+
+
 def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_standard(tmp_path, frozenset())
     assert main(root=tmp_path) == 0
-    assert "has the standard workflows" in capsys.readouterr().out
+    assert "has the standard workflows, with their names, actions and jobs." in capsys.readouterr().out
     (tmp_path / ".github" / "workflows" / "bump-uv.yml").unlink()
     assert main(root=tmp_path) == 1
     out = capsys.readouterr().out

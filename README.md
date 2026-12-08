@@ -44,7 +44,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`git-config-setup`](docs/commands.md#git-config-setup) | Sets the local `blame.ignoreRevsFile` Git setting. |
 | [`long-files`](docs/commands.md#long-files) | Lists the files over a line limit as Markdown (with changed files first), or posts that list to a pull request. |
 | [`check-justfile`](docs/commands.md#check-justfile) | Fails unless the justfile has the standard recipes for the features of the project, and their dependencies. |
-| [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names and the `repoutils` actions that they use. |
+| [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names, their jobs and the `repoutils` actions that they use. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |
 
 ### GitHub Actions workflows

@@ -142,6 +142,8 @@ class Job:
     variables: frozenset[str] = frozenset()
     # Each of its variables it uses in one of JOB_LEVEL_KEYS, as (key, name).
     job_level_uses: frozenset[tuple[str, str]] = frozenset()
+    # Whether it's written on one line, as a flow mapping, which this module can't read.
+    flow: bool = False
 
     @property
     def job_level_variables(self) -> frozenset[str]:
@@ -273,9 +275,19 @@ def jobs(file: str, lines: Sequence[str]) -> list[Job]:
             else frozenset(
                 (key, name) for key, lines in _job_level_lines(body[1:]).items() for name in uses(lines, VARS)
             ),
+            flow,
         )
         for job_id, body, flow in bodies
     ]
+
+
+def layout_problems(lines: Sequence[str]) -> list[str]:
+    """What in a workflow's lines (without comments) keeps ``jobs`` from reading its jobs:
+    a top-level ``jobs`` that isn't a block mapping on a line of its own, or a job written
+    as a flow mapping. Empty if the jobs are laid out in YAML's block style."""
+    if not any(_JOBS_RE.fullmatch(line.rstrip()) for line in lines):
+        return ["has no top-level `jobs:` on a line of its own, with its jobs in block style under it"]
+    return [f"writes the job `{job.id}` as a flow mapping, on one line" for job in jobs("", lines) if job.flow]
 
 
 def workflow_jobs(root: Path = Path()) -> list[Job]:

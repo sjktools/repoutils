@@ -108,9 +108,17 @@ def test_quotes_inside_plain_scalars() -> None:
         "labels": ["team- 's maintenance", "team? 's", "a:'b'", "ordinary"]
     }
     assert parse("- - 'x # y' # z\n") == [["x # y"]]
+    # Outside a flow collection, [, { and , are part of a plain scalar too.
+    assert parse("labels:\n  - build[ 's maintenance # a comment\n  - a, 'b # c\n  - x{ \"y # z\n") == {
+        "labels": ["build[ 's maintenance", "a, 'b", 'x{ "y']
+    }
     # A quote inside a quoted scalar, or after an unclosed one, opens nothing.
     assert not _opens_quote("'a ' b'", 3)
     assert not _opens_quote("'a, 'b", 4)
+    assert not _opens_quote("a, 'b", 3)
+    assert _opens_quote("a, 'b", 3, in_flow=True)
+    assert _opens_quote("[a, 'b'", 4)
+    assert not _opens_quote("[a], 'b", 5)
 
 
 def test_quoted_flow_keys_need_no_space() -> None:

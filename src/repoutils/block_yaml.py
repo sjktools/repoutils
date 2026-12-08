@@ -72,16 +72,19 @@ def _key_value(text: str) -> tuple[str, str | None] | None:
     return match.group("plain"), match.group("value")
 
 
-def _opens_quote(text: str, i: int) -> bool:
+def _opens_quote(text: str, i: int, *, in_flow: bool = False) -> bool:
     """Whether the quote at text[i] opens a quoted scalar, rather than being part of a plain one.
 
-    It does where a scalar starts: at the start of text, or after [, {, or , or after
-    a -, ? or : indicator (one followed by a space, or a : right after a quoted key,
-    as in {"a":"b"}), with spaces between. Anywhere else, as in team's or
-    team- 's, a quote is part of a plain scalar.
+    It does where a scalar starts: at the start of text, after a [ or { that opens a
+    flow collection, after a , inside one, or after a -, ? or : indicator (one
+    followed by a space, or a : right after a quoted key, as in {"a":"b"}), with
+    spaces between. Anywhere else, as in team's, team- 's or build[ 's, a quote is
+    part of a plain scalar.
+    With in_flow, text is the inside of a flow collection, as _split reads it.
     """
     start = True
     after_quoted = False
+    depth = 1 if in_flow else 0
     j = 0
     while j < i:
         char = text[j]
@@ -93,7 +96,17 @@ def _opens_quote(text: str, i: int) -> bool:
             continue
         if char not in " \t":
             spaced = text[j + 1 : j + 2] in ("", " ", "\t")
-            start = char in "[{," or (char in "-?" and start and spaced) or (char == ":" and (spaced or after_quoted))
+            opens = char in "[{" and (start or depth > 0)
+            if opens:
+                depth += 1
+            elif char in "]}" and depth > 0:
+                depth -= 1
+            start = (
+                opens
+                or (char == "," and depth > 0)
+                or (char in "-?" and start and spaced)
+                or (char == ":" and (spaced or after_quoted))
+            )
             after_quoted = False
         j += 1
     return start
@@ -182,7 +195,7 @@ def _split(text: str, number: int) -> list[str]:
     i = 0
     while i < len(text):
         char = text[i]
-        if char in "'\"" and _opens_quote(text, i):
+        if char in "'\"" and _opens_quote(text, i, in_flow=True):
             end = _quoted_end(text, i)
             if end < 0:
                 raise YamlError(f"line {number}: unterminated string")

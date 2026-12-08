@@ -18,6 +18,9 @@ Instead, check out the base commit of the pull request (`github.event.pull_reque
 On a `pull_request` run, the workflow file itself still comes from the pull request.
 These steps therefore do not protect against a pull request that changes the workflow.
 The `ci.yml` workflow in this repository shows these jobs.
+That workflow runs the actions of `repoutils` with `$/`, which on a pull request names the commit of the pull request, like the workflow file itself.
+A pull request to `repoutils` therefore runs its own `repoutils` source beside the token.
+In another project, refer to each action at a release tag of `repoutils`, so that the posting jobs run no code from the pull request.
 
 ## Added strings
 
@@ -165,8 +168,14 @@ The job therefore needs no other checkout.
 The `path` input changes the directory.
 
 Each action writes its list to the job summary, and copies the summary to `$RUNNER_TEMP/step-summaries/` as `long-files.md` or `added-strings.md`.
-Each action also posts the list to the pull request when the `post` input is `true`.
-By default, `post` is `true` only on a pull request from the same repository that Dependabot did not open, because `GITHUB_TOKEN` is read-only on the others.
+When the `post` input is `true`, each action also posts the list to the pull request, or edits the comment that an earlier run posted.
+The action posts nothing in these cases:
+
+- The commit is no longer the head of the pull request.
+- The list is empty, and the pull request has no earlier comment.
+
+By default, `post` is `true` only on a `pull_request` run for a pull request from the same repository, when `github.actor` (the user that started the run) is not `dependabot[bot]`.
+On the other runs, `GITHUB_TOKEN` is read-only.
 By default, the actions read the pull request number, its head commit and its base branch from the `pull_request` event.
 On a push, `long-files` reports on the pushed commit, and compares no files with a base branch.
 `added-strings` needs a pull request, or the `commit` and `base` inputs.

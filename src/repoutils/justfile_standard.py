@@ -226,6 +226,35 @@ screenshots-post *args:
         "screenshots",
     ),
     _recipe(
+        "templates-lint",
+        """
+# Lint the templates with djlint (see pyproject.toml's [tool.djlint])
+templates-lint:
+    uv run --group dev djlint --lint .
+""",
+        "djlint",
+    ),
+    _recipe(
+        "templates-fmt",
+        """
+# djlint --reformat exits 1 when it changes a file, so then check the result
+# instead, which fails only if something is still wrong.
+# Format the templates with djlint
+templates-fmt:
+    uv run --group dev djlint --reformat . || uv run --group dev djlint --check .
+""",
+        "djlint",
+    ),
+    _recipe(
+        "templates-fmt-check",
+        """
+# Check the templates are formatted with djlint, without changing them
+templates-fmt-check:
+    uv run --group dev djlint --check .
+""",
+        "djlint",
+    ),
+    _recipe(
         "lint",
         """
 # Lint with ruff, failing on any warning too, as ruff only warns about such
@@ -504,7 +533,7 @@ requirements-fix:
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check"
-        " screenshots-dir-check",
+        " screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(
         "actions-lock-check",
@@ -526,7 +555,7 @@ actions-lock:
     _aggregate(
         "fix",
         "# Reformat code, autofix lint issues, collapse doubled spaces in prose, update Markdown action references and update actions.lock",
-        "fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock",
+        "fmt just-fmt templates-fmt lint-fix doubled-spaces-fix pins-fix actions-lock",
     ),
     _aggregate(
         "ci",
@@ -548,6 +577,7 @@ FIX_CHECK_PAIRS = (
     ("requirements-fix", "requirements-check"),
     ("doubled-spaces-fix", "doubled-spaces-check"),
     ("pins-fix", "check-pins"),
+    ("templates-fmt", "templates-fmt-check"),
 )
 
 # The variable that the standard recipes run repoutils with.

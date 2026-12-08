@@ -12,9 +12,10 @@ comment-prefix = "repoutils"
 default-branch = "main"
 # The optional repoutils features this project uses: "pypi-publication" for a
 # package published to PyPI, "screenshots" for a project whose CI posts
-# screenshots to pull requests, and "downstreams" for a package published to
+# screenshots to pull requests, "downstreams" for a package published to
 # PyPI that opens bump pull requests in the projects that depend on it (it
-# needs "pypi-publication" too). `repoutils check-justfile`,
+# needs "pypi-publication" too), and "djlint" for a project that lints and
+# formats its templates with djlint. `repoutils check-justfile`,
 # `repoutils check-workflows` and `repoutils variables` use them; see
 # docs/checks.md and docs/downstream.md.
 features = []

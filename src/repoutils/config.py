@@ -16,9 +16,10 @@ PYPROJECT = "pyproject.toml"
 DEFAULT_COMMENT_PREFIX = "repoutils"
 # The optional features a project can list in [tool.repoutils] features:
 # pypi-publication for a package published to PyPI, screenshots for a
-# project whose CI posts screenshots to its pull requests, and downstreams for
-# a package that opens bump pull requests in the projects that depend on it.
-FEATURES = ("pypi-publication", "screenshots", "downstreams")
+# project whose CI posts screenshots to its pull requests, downstreams for
+# a package that opens bump pull requests in the projects that depend on it,
+# and djlint for a project whose Django or Jinja templates djlint lints and formats.
+FEATURES = ("pypi-publication", "screenshots", "downstreams", "djlint")
 # The features that each feature needs: a downstream bump follows a release
 # that Publish makes, and checks its provenance on PyPI.
 FEATURE_NEEDS = {"downstreams": "pypi-publication"}

@@ -98,6 +98,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   repoutils' own build runs it by path, and other projects use it through the `repoutils-readme` entry point.
 - `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
+- `src/repoutils/workflows_standard.py` is the standard workflows that `check-workflows` checks for: each one's file name, `name` and the composite actions it uses.
+  A test checks that this repository's workflows meet it, so change the two together.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
 - `README.md` gives a one-line summary of each command, and the files in `docs/` describe the commands in more detail.

@@ -375,6 +375,14 @@ check-justfile:
 """,
     ),
     _recipe(
+        "check-workflows",
+        """
+# Check that the project has the standard GitHub Actions workflows, with their names and the repoutils actions they use
+check-workflows:
+    uv run repoutils check-workflows
+""",
+    ),
+    _recipe(
         "secrets-export-test",
         """
 # Check `secrets export` round-trips made-up secrets through age (on the PATH), also encrypting to the GitHub key given as USER/SHA256:FINGERPRINT
@@ -419,7 +427,7 @@ dependabot-relock base:
         "# Run all checks, without fixing anything or running tests",
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
-        " secrets-workflows-check variables-workflows-check check-justfile lock-platforms-check requirements-check",
+        " secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check",
     ),
     _recipe(
         "actions-lock-check",

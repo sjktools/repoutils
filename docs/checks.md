@@ -163,6 +163,48 @@ The CI job that runs `just check` needs these settings:
         run: just check
 ```
 
+## Standard workflows
+
+`repoutils check-workflows` checks the workflows in `.github/workflows` of the current directory against the standard workflows of `repoutils`.
+It reads them as text, without a YAML parser.
+It fails when a standard workflow breaks one of these rules:
+
+- The workflow is in `.github/workflows` under its standard file name, because commands such as `repoutils autofix` start some workflows by file name.
+- Its top-level `name` is the standard name, because workflows such as `fix-push.yml` start after other workflows by name.
+- It uses each composite action of `repoutils` that its jobs need, as `sjktools/repoutils/.github/actions/<action>@<ref>`.
+  A workflow that does not use one of these actions is usually a copy of an older version of the standard workflow.
+
+The command does not compare anything else in a workflow, because projects differ in their branches, jobs and steps.
+It does not check a workflow that is not standard.
+
+| File | `name` | Actions |
+| --- | --- | --- |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, and `release-tag` with `pypi-publication` |
+| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock` |
+| `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
+| `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
+| `claude.yml` | `Claude Code` | `claude-route`, `post-comment` |
+| `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `post-comment` |
+| `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
+| `inspect-secrets.yml` | `Inspect Secrets` | `secrets-environments`, `inspect-secrets` |
+| `export-secrets.yml` | `Export Secrets` | `secrets-environments`, `export-secrets` |
+| `publish-pypi.yml` (with `pypi-publication`) | `Publish` | `prepare-publish` |
+| `bump-version.yml` (with `pypi-publication`) | `Bump Version` | `bump-version` |
+| `testpypi-comment.yml` (with `pypi-publication`) | `TestPyPI comment` | `testpypi-dispatch` |
+| `attestations.yml` (with `pypi-publication`) | `Attestations` | `prepare-publish` |
+
+The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
+They use the actions as `$/.github/actions/<action>`, which names their own repository.
+In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
+The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
+
+`[tool.repoutils.workflows]` lists the standard workflows (`omit`) and the standard actions of each workflow (`omit-actions`) that the project leaves out on purpose.
+Pass `--exit-zero` to print the same output and exit with code `0`.
+The command exits with code `1` even with `--exit-zero` when it cannot read a standard workflow, or when a setting is not valid.
+
+A new release of `repoutils` can add a standard workflow or action.
+The `just check` of a project then fails until you add it, or list it in `omit` or `omit-actions`.
+
 ## Pinning uv and just
 
 `check-pins` finds the version of uv and just that each step in `.github/workflows` and in the composite actions in `.github/actions` installs.

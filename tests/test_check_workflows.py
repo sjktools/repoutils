@@ -1,0 +1,162 @@
+from pathlib import Path
+
+import pytest
+
+from repoutils import config
+from repoutils.commands.check_workflows import Settings, main, problems, used_actions, workflow_name
+from repoutils.workflows_standard import BY_FILE, REPOSITORY, WORKFLOWS, Workflow
+
+ROOT = Path(__file__).resolve().parent.parent
+ALL_FEATURES = Settings(features=frozenset(config.FEATURES))
+
+
+def write_workflow(root: Path, workflow: Workflow, features: frozenset[str], skip: str = "") -> None:
+    """Write a minimal copy of workflow that meets the standard, but without the action skip."""
+    steps = "".join(
+        f"      - uses: {REPOSITORY}/.github/actions/{action}@v1.0.0\n"
+        for action in workflow.standard_actions(features)
+        if action != skip
+    )
+    path = root / ".github" / "workflows" / workflow.file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"name: {workflow.name}\non: push\njobs:\n  job:\n    steps:\n{steps}")
+
+
+def write_standard(root: Path, features: frozenset[str] = frozenset(config.FEATURES)) -> None:
+    for workflow in WORKFLOWS:
+        if workflow.feature is None or workflow.feature in features:
+            write_workflow(root, workflow, features)
+
+
+def test_repoutils_own_workflows_meet_the_standard() -> None:
+    assert problems(ROOT, Settings.from_config(ROOT)) == []
+
+
+def test_standard_workflows_pass(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    assert problems(tmp_path, ALL_FEATURES) == []
+
+
+def test_missing_workflow(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    (tmp_path / ".github" / "workflows" / "fix.yml").unlink()
+    assert problems(tmp_path, ALL_FEATURES) == ["There's no `.github/workflows/fix.yml` (PR Fixes)."]
+
+
+def test_wrong_and_missing_name(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    workflows = tmp_path / ".github" / "workflows"
+    path = workflows / "ci.yml"
+    path.write_text(path.read_text().replace("name: CI", "name: 'Build'  # old name"))
+    path = workflows / "fix.yml"
+    path.write_text(path.read_text().replace("name: PR Fixes\n", "# name: PR Fixes\n"))
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/ci.yml` is named `Build`, not `CI`.",
+        "`.github/workflows/fix.yml` has no `name`, not `PR Fixes`.",
+    ]
+
+
+def test_missing_action(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    write_workflow(tmp_path, BY_FILE["fix.yml"], frozenset(), skip="autofix-merge")
+    assert problems(tmp_path, ALL_FEATURES) == ["`.github/workflows/fix.yml` doesn't use the `autofix-merge` action."]
+
+
+def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
+    write_standard(tmp_path, frozenset())
+    assert problems(tmp_path, Settings()) == []
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/ci.yml` doesn't use the `release-tag` action.",
+        "There's no `.github/workflows/publish-pypi.yml` (Publish).",
+        "There's no `.github/workflows/bump-version.yml` (Bump Version).",
+        "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
+        "There's no `.github/workflows/attestations.yml` (Attestations).",
+    ]
+
+
+def test_omit_and_omit_actions(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    (tmp_path / ".github" / "workflows" / "claude.yml").unlink()
+    write_workflow(tmp_path, BY_FILE["ci.yml"], ALL_FEATURES.features, skip="release-tag")
+    settings = Settings(ALL_FEATURES.features, frozenset({"claude.yml"}), (("ci.yml", frozenset({"release-tag"})),))
+    assert problems(tmp_path, settings) == []
+
+
+def test_workflow_name() -> None:
+    assert workflow_name(["on: push", 'name: "PR Fixes"']) == "PR Fixes"
+    # An indented name is a job's or a step's, not the workflow's.
+    assert workflow_name(["jobs:", "  job:", "    name: CI"]) is None
+
+
+def test_used_actions() -> None:
+    lines = [
+        f"      - uses: {REPOSITORY}/.github/actions/push-bundle@v1.0.0",
+        f"        uses: '{REPOSITORY.upper()}/.github/actions/post-comment@0123abc'",
+        "      - uses: $/.github/actions/autofix-check",
+        "      - uses: ./.github/actions/autofix-merge",
+        "      - uses: other/repo/.github/actions/autofix-start@v1",
+        f"      - uses: {REPOSITORY}/.github/actions/no-ref",
+        f"      - run: echo uses: {REPOSITORY}/.github/actions/release-tag@v1",
+    ]
+    assert used_actions(lines) == {"push-bundle", "post-comment"}
+    # Only repoutils' own workflows use its actions by path.
+    assert used_actions(lines, upstream=True) == {"push-bundle", "post-comment", "autofix-check", "autofix-merge"}
+
+
+def test_upstream_from_project_name(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "repoutils"\n')
+    assert Settings.from_config(tmp_path).upstream
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "exolot"\n')
+    assert not Settings.from_config(tmp_path).upstream
+    (tmp_path / "pyproject.toml").unlink()
+    assert not Settings.from_config(tmp_path).upstream
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("omit = 'ci.yml'", "[tool.repoutils.workflows] omit must be a list of strings"),
+        ("omit = ['build.yml']", "[tool.repoutils.workflows] omit has 'build.yml', which aren't standard workflows"),
+        ("omit-actions = 3", "[tool.repoutils.workflows] omit-actions must be a table"),
+        (
+            "omit-actions = { 'build.yml' = [] }",
+            "[tool.repoutils.workflows] omit-actions has 'build.yml', which isn't a standard workflow",
+        ),
+        (
+            "omit-actions = { 'fix.yml' = ['release-tag'] }",
+            "[tool.repoutils.workflows] omit-actions fix.yml has 'release-tag',"
+            " which aren't standard actions of fix.yml",
+        ),
+    ],
+)
+def test_bad_settings(tmp_path: Path, text: str, message: str) -> None:
+    (tmp_path / "pyproject.toml").write_text(f"[tool.repoutils.workflows]\n{text}\n")
+    with pytest.raises(config.ConfigError) as error:
+        Settings.from_config(tmp_path)
+    assert str(error.value) == message
+
+
+def test_feature_action_can_be_omitted(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.repoutils.workflows]\nomit-actions = { 'ci.yml' = ['release-tag'] }\n"
+    )
+    assert Settings.from_config(tmp_path).actions(BY_FILE["ci.yml"]) == list(BY_FILE["ci.yml"].actions)
+
+
+def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_standard(tmp_path, frozenset())
+    assert main(root=tmp_path) == 0
+    assert "has the standard workflows" in capsys.readouterr().out
+    (tmp_path / ".github" / "workflows" / "bump-uv.yml").unlink()
+    assert main(root=tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "- There's no `.github/workflows/bump-uv.yml` (Bump uv)." in out
+    assert f"uses: {REPOSITORY}/.github/actions/<action>@<tag>" in out
+    assert main(exit_zero=True, root=tmp_path) == 0
+
+
+def test_unreadable_workflow_fails_even_with_exit_zero(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_standard(tmp_path, frozenset())
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_bytes(b"name: \xff\n")
+    assert main(exit_zero=True, root=tmp_path) == 1
+    assert capsys.readouterr().err.startswith("repoutils check-workflows: ")

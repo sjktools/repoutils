@@ -17,6 +17,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | <a id="git-config-setup"></a>`git-config-setup` | Sets the local `blame.ignoreRevsFile` Git setting (idempotent, so a justfile can run it before every recipe). |
 | <a id="long-files"></a>`long-files` | Lists the files over a line limit as Markdown (with changed files first), or posts that list to a pull request. |
 | <a id="check-justfile"></a>`check-justfile` | Fails unless the justfile has the standard recipes for the features of the project, and `check`, `fix`, `ci` and `patch-coverage` run the standard recipes that they depend on (see [Justfile](checks.md#justfile)). |
+| <a id="check-workflows"></a>`check-workflows` | Fails unless `.github/workflows` has the standard workflows for the features of the project, each with its standard file name and `name`, and each using the composite actions of `repoutils` that its jobs need (see [Standard workflows](checks.md#standard-workflows)). |
 | <a id="ruff-check"></a>`ruff-check` | Runs `ruff check --no-cache` with the arguments you give it, and fails if `ruff` fails or gives any warning, such as for an invalid `noqa` directive, which `ruff` only warns about. It runs the `ruff` on `PATH`, such as the one in the dev dependency group of the project under `uv run`. |
 
 ## GitHub Actions workflows

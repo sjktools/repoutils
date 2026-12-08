@@ -1,0 +1,111 @@
+import pytest
+
+from repoutils.block_yaml import Node, YamlError, parse, scalar
+
+
+def test_dependabot_config() -> None:
+    text = """\
+# A comment.
+version: 2
+updates:
+  # "/" covers .github/workflows.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+      time: "02:00"
+    ignore:
+      - dependency-name: 'sjktools/repoutils*'
+        update-types: ["version-update:semver-major", 'it''s']
+    labels: [dependencies, "type:maintenance",]
+  - package-ecosystem: uv
+    directory: /  # a comment after a value
+    groups:
+      dev: {patterns: "*", applies-to: version-updates}
+    labels:
+    - dependencies
+    commit-message:
+      prefix: |
+        multi
+          line
+    empty:
+"""
+    expected: Node = {
+        "version": "2",
+        "updates": [
+            {
+                "package-ecosystem": "github-actions",
+                "directories": ["/", "/.github/actions/*"],
+                "schedule": {"interval": "weekly", "time": "02:00"},
+                "ignore": [
+                    {
+                        "dependency-name": "sjktools/repoutils*",
+                        "update-types": ["version-update:semver-major", "it's"],
+                    }
+                ],
+                "labels": ["dependencies", "type:maintenance"],
+            },
+            {
+                "package-ecosystem": "uv",
+                "directory": "/",
+                "groups": {"dev": {"patterns": "*", "applies-to": "version-updates"}},
+                "labels": ["dependencies"],
+                "commit-message": {"prefix": "multi\nline"},
+                "empty": None,
+            },
+        ],
+    }
+    assert parse(text) == expected
+
+
+def test_nested_sequences_and_empty_items() -> None:
+    assert parse("---\n- - a\n  - b\n-\n- c: d\n  e: f\n-\n  - g\n") == [
+        ["a", "b"],
+        None,
+        {"c": "d", "e": "f"},
+        ["g"],
+    ]
+
+
+def test_scalars() -> None:
+    assert parse("") is None
+    assert parse("# only a comment\n") is None
+    assert parse("plain") == "plain"
+    assert parse('a: "x\\ty"\nb: "bad \\q"\n"quoted key": 1\n') == {"a": "x\ty", "b": "bad \\q", "quoted key": "1"}
+    assert parse("url: https://example.com/a\n") == {"url": "https://example.com/a"}
+    assert parse("e: {}\nl: []\n") == {"e": {}, "l": []}
+    assert parse('l: ["a\\"b, c", d]\n') == {"l": ['a"b, c', "d"]}
+    assert scalar("'a''b'") == "a'b"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("a: &anchor x\n", "line 1: can't read '&anchor x'"),
+        ("a: *alias\n", "line 1: can't read '*alias'"),
+        ("a: !tag x\n", "line 1: can't read '!tag x'"),
+        ('a: "open\n', "line 1: unterminated string"),
+        ("a: 'open\n", "line 1: unterminated string"),
+        ("a: [b,\n  c]\n", "line 1: can't read a flow collection that isn't all on one line"),
+        ("a: [[b]]\n", "line 1: can't read a nested flow collection"),
+        ("a: [b, , c]\n", "line 1: empty entry in a flow collection"),
+        ("a: ['b]\n", "line 1: unterminated string"),
+        ("a: {b}\n", "line 1: can't read 'b' as a key and value"),
+        ("a: 1\nplain\n", "line 2: can't read 'plain' as a key and value"),
+        ("a: 1\na: 2\n", "line 2: 'a' is given twice"),
+        ("a: 1\n  b: 2\n", "line 2: unexpected indent"),
+        ("a:\n  - b\n    - c\n", "line 3: unexpected indent"),
+        ("  a: 1\nb: 2\n", "line 2: can't read 'b: 2' here"),
+        ("a: 1\n- b\n", "line 2: can't read '- b' here"),
+        ("a:\n\t- b\n", "line 2: a tab in the indent"),
+        ("a: 1\n---\nb: 2\n", "line 2: can't read more than one document"),
+        ("a:\n  b\n  c\n", "line 3: unexpected indent"),
+        ("a:\n  [b\n", "line 2: can't read a flow collection that isn't all on one line"),
+    ],
+)
+def test_errors(text: str, message: str) -> None:
+    with pytest.raises(YamlError) as error:
+        parse(text)
+    assert str(error.value).startswith(message)

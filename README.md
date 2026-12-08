@@ -69,6 +69,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`dependabot-relock`](docs/commands.md#dependabot-relock) | Re-locks `uv.lock` on a Dependabot branch with the current `uv` version, using the exact package versions from Dependabot. |
 | [`check-lock-platforms`](docs/commands.md#check-lock-platforms) | Fails if `uv.lock` contains wheels for platforms that the project does not allow. |
 | [`dependabot-uv`](docs/commands.md#dependabot-uv) | Prints the `uv` version of Dependabot, checks the project against it, or bumps the project to it. |
+| [`check-dependabot`](docs/commands.md#check-dependabot) | Fails unless `.github/dependabot.yml` has the standard updates, each with the required labels and ignores. |
 | [`dependabot-merge`](docs/commands.md#dependabot-merge) | Syncs the open Dependabot pull requests with the default branch and squash-merges the ready ones, one at a time. |
 | [`downstream`](docs/commands.md#downstream) | Lists the downstream repositories of this package, or bumps one downstream project to a release of this package (with `--pr`, in a pull request). |
 
@@ -143,7 +144,7 @@ These documents describe the commands in more detail:
 - [Marker comments from an external script](docs/marker-comments.md): `find-comment` and `post-comment`.
 - [GitHub settings](docs/github-settings.md): `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `deploy-keys` and `security-settings`.
 - [Secrets and variables](docs/secrets.md): `secrets` and `variables`.
-- [Dependabot](docs/dependabot.md): `dependabot-uv`, the `dependabot-fix` action and `dependabot-merge`.
+- [Dependabot](docs/dependabot.md): `dependabot-uv`, the `dependabot-fix` action, `check-dependabot` and `dependabot-merge`.
 - [GitHub releases](docs/github-releases.md): `github-releases` and the `github-releases-bump` action.
 - [Bumping downstream projects after a release](docs/downstream.md): `downstream`.
 - [Running PR Fixes with a command](docs/autofix.md): `autofix` and `push-bundle`.

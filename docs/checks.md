@@ -193,10 +193,12 @@ It does not check a workflow that is not standard.
 | `bump-version.yml` (with `pypi-publication`) | `Bump Version` | `bump-version` |
 | `testpypi-comment.yml` (with `pypi-publication`) | `TestPyPI comment` | `testpypi-dispatch` |
 | `attestations.yml` (with `pypi-publication`) | `Attestations` | `prepare-publish` |
+| `bump-github-releases.yml` (with a table in `[tool.repoutils.github-releases]`) | `Bump GitHub releases` | `github-releases-bump` |
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
 They use the actions as `$/.github/actions/<action>`, which names their own repository.
 In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
+`repoutils` pins no GitHub releases, so it has no `bump-github-releases.yml`: copy that workflow from [Bumping pinned GitHub releases](github-releases.md#bumping-pinned-github-releases) instead.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 
 `[tool.repoutils.workflows]` lists the standard workflows (`omit`) and the standard actions of each workflow (`omit-actions`) that the project leaves out on purpose.

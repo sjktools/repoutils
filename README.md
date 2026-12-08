@@ -144,7 +144,7 @@ These documents describe the commands in more detail:
 - [GitHub settings](docs/github-settings.md): `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `deploy-keys` and `security-settings`.
 - [Secrets and variables](docs/secrets.md): `secrets` and `variables`.
 - [Dependabot](docs/dependabot.md): `dependabot-uv`, the `dependabot-fix` action and `dependabot-merge`.
-- [GitHub releases](docs/github-releases.md): `github-releases`.
+- [GitHub releases](docs/github-releases.md): `github-releases` and the `github-releases-bump` action.
 - [Bumping downstream projects after a release](docs/downstream.md): `downstream`.
 - [Running PR Fixes with a command](docs/autofix.md): `autofix` and `push-bundle`.
 - [Releasing](docs/releasing.md): `testpypi`, `bump-version` and `release-tag`.

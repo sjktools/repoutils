@@ -1,0 +1,54 @@
+name: Bump pinned GitHub releases
+description: >-
+  Checks out the default branch with the token, and opens a pull request for
+  each [tool.repoutils.github-releases] table whose project has a newer
+  release, with `repoutils github-releases bump --pr`.
+
+# The one job of a Bump GitHub releases workflow (see docs/github-releases.md),
+# in an environment that only the default branch can deploy to, which holds
+# the token. It runs only repoutils, from this action's own commit, with the
+# runner's python3, installing nothing. `bump` re-locks nothing and runs no
+# code from the project or from the projects whose releases it pins, so,
+# unlike Bump uv, one job is enough. It checks out the default branch into the
+# workspace with the token, so make it the job's only step.
+inputs:
+  token:
+    description: >-
+      A token with Contents and Pull requests write, which pushes the branches
+      and opens the pull requests. If a pins file is in .github/workflows, it
+      also needs Workflows write. Not the GITHUB_TOKEN, as a pull request that
+      the GITHUB_TOKEN opens starts no CI.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the token is set
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error::The token input is empty: is the secret set in the job's environment?"
+          exit 1
+        fi
+
+    # The default branch, which the pull requests go into. The stored token
+    # is what `bump --pr` pushes with.
+    - name: Check out the default branch
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        token: ${{ inputs.token }}
+        persist-credentials: true
+
+    - name: Open the pull requests
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        python3 -m repoutils github-releases bump --pr

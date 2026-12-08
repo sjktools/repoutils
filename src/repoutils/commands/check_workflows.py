@@ -19,7 +19,9 @@ Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 ``bump-version.yml``, ``testpypi-comment.yml`` and ``attestations.yml``, and
 the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
-``post-screenshots`` action in ``ci.yml``. ``[tool.repoutils.workflows]``
+``post-screenshots`` action in ``ci.yml``. A project with a table in
+``[tool.repoutils.github-releases]`` needs ``bump-github-releases.yml``, which
+bumps every table's pins. ``[tool.repoutils.workflows]``
 lists the standard workflows (``omit``) and actions (``omit-actions``) that
 the project leaves out on purpose.
 
@@ -36,7 +38,7 @@ from pathlib import Path
 from repoutils import config
 from repoutils.docstrings import summary
 from repoutils.workflows import WORKFLOWS, without_comment
-from repoutils.workflows_standard import BY_FILE, REPOSITORY, SOURCE, Workflow
+from repoutils.workflows_standard import BY_FILE, GITHUB_RELEASES, REPOSITORY, SOURCE, Workflow
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
 WHERE = "[tool.repoutils.workflows]"
@@ -84,7 +86,10 @@ class Settings:
                     f"{where} {file} has {', '.join(map(repr, unknown))}, which aren't standard actions of {file}"
                 )
             omit_actions.append((file, frozenset(actions)))
-        return cls(config.features(root), frozenset(omit), tuple(omit_actions), _project_name(root) == "repoutils")
+        features = config.features(root)
+        if config.section(GITHUB_RELEASES, root):
+            features |= {GITHUB_RELEASES}
+        return cls(features, frozenset(omit), tuple(omit_actions), _project_name(root) == "repoutils")
 
     def standard(self) -> list[Workflow]:
         """The standard workflows for the project's features, but for those it omits."""
@@ -162,7 +167,8 @@ def problems(root: Path, settings: Settings) -> list[str]:
         try:
             text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            found.append(f"There's no `{shown}` ({workflow.name}).")
+            copy = f" Copy it from {workflow.source}." if workflow.source else ""
+            found.append(f"There's no `{shown}` ({workflow.name}).{copy}")
             continue
         lines = [without_comment(line) for line in text.splitlines()]
         name = workflow_name(lines)

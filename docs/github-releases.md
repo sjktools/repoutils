@@ -59,7 +59,7 @@ current = "4.20.0"
 
 `github-releases bump --pr` can run on a schedule, so that the project follows the releases of the projects whose release assets it pins.
 Dependabot does not track release assets.
-This workflow shows how:
+The `github-releases-bump` composite action of this repository runs the one job of this workflow, which bumps the pins of every table:
 
 ```yaml
 name: Bump GitHub releases
@@ -85,36 +85,21 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: sjktools/repoutils/.github/actions/github-releases-bump@v<version>
         with:
           token: ${{ secrets.GITHUB_RELEASES_BUMP_TOKEN }}
-          persist-credentials: true
-
-      # Runs the repoutils wheel that uv.lock pins, checked against its
-      # SHA-256 hash, from the zip file itself, with the runner's python3.
-      # PYTHONSAFEPATH keeps the checkout off Python's import path.
-      - name: Open the pull requests
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_RELEASES_BUMP_TOKEN }}
-          PYTHONSAFEPATH: "1"
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          read -r url hash < <(python3 -c '
-          import tomllib
-          [package] = [p for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "repoutils"]
-          [wheel] = package["wheels"]
-          print(wheel["url"], wheel["hash"].removeprefix("sha256:"))')
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/repoutils.zip" "$url"
-          echo "$hash  $RUNNER_TEMP/repoutils.zip" | sha256sum --check --strict --quiet
-          PYTHONPATH="$RUNNER_TEMP/repoutils.zip" python3 -m repoutils github-releases bump --pr
 ```
 
-- The workflow runs only on the default branch, and only the `repoutils` version in the `uv.lock` of the default branch.
-  It runs no other code from the project, and no code from the projects whose releases it pins.
-  One job is therefore enough, unlike the two jobs of the Bump uv workflow.
-- `repoutils` uses only the standard library, so `python3` runs it from its wheel without installing anything.
+- Save the workflow as `.github/workflows/bump-github-releases.yml`, with the `name` `Bump GitHub releases`.
+  When `[tool.repoutils.github-releases]` has a table, `repoutils check-workflows` requires this file, with this `name`, and requires it to use the `github-releases-bump` action (see [Standard workflows](checks.md#standard-workflows)).
+- The action checks out the default branch with the token, and runs `repoutils github-releases bump --pr` from the action's own commit with the `python3` of the runner.
+  `repoutils` uses only the standard library, so the action installs nothing.
+- The workflow runs only on the default branch.
+  It runs no code from the project, and no code from the projects whose releases it pins, and `bump` re-locks nothing.
+  One job is therefore enough, unlike the two jobs of the [Bump uv workflow](dependabot.md#bumping-uv-with-dependabot).
+  Make the action the only step of the job, because the action checks out the default branch into the workspace with the token.
 - Store the token in an environment that only the default branch can deploy to.
   The token needs the Contents `write` and Pull requests `write` permissions.
   If a pins file is in `.github/workflows`, the token also needs the Workflows `write` permission.
+  The action fails when its `token` input is empty.
 - Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.

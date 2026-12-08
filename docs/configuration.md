@@ -161,6 +161,7 @@ write = true
 secret = { environment = "release", name = "RELEASE_DEPLOY_KEY" }
 
 # A project whose release assets `repoutils github-releases` pins; see docs/github-releases.md.
+# With a table here, `repoutils check-workflows` requires bump-github-releases.yml.
 [tool.repoutils.github-releases.sonarlint]
 repo = "SonarSource/sonarlint-vscode"
 file = "sonarlint-pins.toml"

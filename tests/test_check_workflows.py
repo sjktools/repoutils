@@ -4,10 +4,18 @@ import pytest
 
 from repoutils import config
 from repoutils.commands.check_workflows import Settings, main, problems, used_actions, workflow_name
-from repoutils.workflows_standard import BY_FILE, REPOSITORY, WORKFLOWS, Workflow
+from repoutils.workflows_standard import (
+    BY_FILE,
+    GITHUB_RELEASES,
+    GITHUB_RELEASES_SOURCE,
+    REPOSITORY,
+    WORKFLOWS,
+    Workflow,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
-ALL_FEATURES = Settings(features=frozenset(config.FEATURES))
+FEATURES = frozenset(config.FEATURES) | {GITHUB_RELEASES}
+ALL_FEATURES = Settings(features=FEATURES)
 
 
 def write_workflow(root: Path, workflow: Workflow, features: frozenset[str], skip: str = "") -> None:
@@ -22,7 +30,7 @@ def write_workflow(root: Path, workflow: Workflow, features: frozenset[str], ski
     path.write_text(f"name: {workflow.name}\non: push\njobs:\n  job:\n    steps:\n{steps}")
 
 
-def write_standard(root: Path, features: frozenset[str] = frozenset(config.FEATURES)) -> None:
+def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
     for workflow in WORKFLOWS:
         if workflow.feature is None or workflow.feature in features:
             write_workflow(root, workflow, features)
@@ -72,6 +80,8 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
         "There's no `.github/workflows/bump-version.yml` (Bump Version).",
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
         "There's no `.github/workflows/attestations.yml` (Attestations).",
+        "There's no `.github/workflows/bump-github-releases.yml` (Bump GitHub releases)."
+        f" Copy it from {GITHUB_RELEASES_SOURCE}.",
     ]
 
 
@@ -84,6 +94,34 @@ def test_screenshots_feature_needs_post_screenshots_in_ci(tmp_path: Path) -> Non
     ]
     write_standard(tmp_path, screenshots)
     assert problems(tmp_path, Settings(screenshots)) == []
+
+
+def test_github_releases_tables_need_the_bump_workflow(tmp_path: Path) -> None:
+    # repoutils pins no releases, so its own workflows can't show this.
+    write_standard(tmp_path, frozenset())
+    assert problems(tmp_path, Settings.from_config(tmp_path)) == []
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.repoutils.github-releases.sonarlint]\n"
+        'repo = "SonarSource/sonarlint-vscode"\nfile = "sonarlint.toml"\nassets = ["*.vsix"]\n'
+    )
+    settings = Settings.from_config(tmp_path)
+    assert settings.features == {GITHUB_RELEASES}
+    assert problems(tmp_path, settings) == [
+        "There's no `.github/workflows/bump-github-releases.yml` (Bump GitHub releases)."
+        f" Copy it from {GITHUB_RELEASES_SOURCE}."
+    ]
+    write_workflow(tmp_path, BY_FILE["bump-github-releases.yml"], settings.features, skip="github-releases-bump")
+    assert problems(tmp_path, settings) == [
+        "`.github/workflows/bump-github-releases.yml` doesn't use the `github-releases-bump` action."
+    ]
+    write_workflow(tmp_path, BY_FILE["bump-github-releases.yml"], settings.features)
+    assert problems(tmp_path, settings) == []
+
+
+def test_github_releases_is_not_a_feature_to_list(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["github-releases"]\n')
+    with pytest.raises(config.ConfigError, match="unknown 'github-releases'"):
+        Settings.from_config(tmp_path)
 
 
 def test_omit_and_omit_actions(tmp_path: Path) -> None:
@@ -208,5 +246,5 @@ def test_unsearchable_directory_fails_even_with_exit_zero(
 
 def test_standard_actions_exist() -> None:
     for workflow in WORKFLOWS:
-        for action in workflow.standard_actions(frozenset(config.FEATURES)):
+        for action in workflow.standard_actions(FEATURES):
             assert (ROOT / ".github" / "actions" / action / "action.yml").is_file(), action

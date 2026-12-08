@@ -194,6 +194,26 @@ check-dependabot:
 secrets-export-test $SECRETS_EXPORT_KEY='':
     {{ repoutils }} secrets export --self-test ${SECRETS_EXPORT_KEY:+--github-key "$SECRETS_EXPORT_KEY"}
 
+# Check the GitHub settings that pyproject.toml declares (labels, rulesets, environments, ...); needs an admin token, so CI doesn't run it
+[positional-arguments]
+github-settings-check *args:
+    {{ repoutils }} github-settings check "$@"
+
+# Apply the GitHub settings that pyproject.toml declares, creating what's missing; needs an admin token
+[positional-arguments]
+github-settings-ensure *args:
+    {{ repoutils }} github-settings ensure "$@"
+
+# Run the Inspect Secrets workflow on the default branch and print what it found about each secret (token types, owners, expiry); needs a token with Actions write access
+[positional-arguments]
+inspect-secrets *args:
+    {{ repoutils }} secrets inspect-remote "$@"
+
+# Run the Export Secrets workflow on the default branch, decrypt its export with your SSH key, print it and delete the artifacts; needs a token with Actions write access
+[positional-arguments]
+export-secrets *args:
+    {{ repoutils }} secrets export-remote "$@"
+
 # Check that uv.lock only has wheels for supported OS/CPU combinations
 lock-platforms-check:
     uv run repoutils check-lock-platforms

@@ -198,6 +198,15 @@ check-release version index="https://pypi.org/simple/":
         "pypi-publication",
     ),
     _recipe(
+        "screenshots",
+        """
+# Take the screenshots that `screenshots-post` posts, into the screenshots directory
+screenshots:
+    @echo "Replace the body of the screenshots recipe with the commands that take this project's screenshots" >&2; exit 1
+""",
+        "screenshots",
+    ),
+    _recipe(
         "screenshots-dir-check",
         """
 # Check that the screenshots directory has nothing tracked but a .gitignore that ignores everything else in it
@@ -416,6 +425,62 @@ check-dependabot:
 secrets-export-test $SECRETS_EXPORT_KEY='':
     {{ repoutils }} secrets export --self-test ${SECRETS_EXPORT_KEY:+--github-key "$SECRETS_EXPORT_KEY"}
 """,
+    ),
+    _recipe(
+        "github-settings-check",
+        """
+# Check the GitHub settings that pyproject.toml declares (labels, rulesets, environments, ...); needs an admin token, so CI doesn't run it
+[positional-arguments]
+github-settings-check *args:
+    {{ repoutils }} github-settings check "$@"
+""",
+    ),
+    _recipe(
+        "github-settings-ensure",
+        """
+# Apply the GitHub settings that pyproject.toml declares, creating what's missing; needs an admin token
+[positional-arguments]
+github-settings-ensure *args:
+    {{ repoutils }} github-settings ensure "$@"
+""",
+    ),
+    _recipe(
+        "inspect-secrets",
+        """
+# Run the Inspect Secrets workflow on the default branch and print what it found about each secret (token types, owners, expiry); needs a token with Actions write access
+[positional-arguments]
+inspect-secrets *args:
+    {{ repoutils }} secrets inspect-remote "$@"
+""",
+    ),
+    _recipe(
+        "export-secrets",
+        """
+# Run the Export Secrets workflow on the default branch, decrypt its export with your SSH key, print it and delete the artifacts; needs a token with Actions write access
+[positional-arguments]
+export-secrets *args:
+    {{ repoutils }} secrets export-remote "$@"
+""",
+    ),
+    _recipe(
+        "github-releases-check",
+        """
+# Report whether a pinned GitHub release has a newer release past its cooldown (not in check, as a new release would fail unrelated PRs)
+[positional-arguments]
+github-releases-check *args:
+    {{ repoutils }} github-releases check "$@"
+""",
+        "github-releases",
+    ),
+    _recipe(
+        "github-releases-bump",
+        """
+# Pin the newest release past its cooldown of each pinned GitHub release that has one (--pr: on a new branch, in a new PR, as bump-github-releases.yml does)
+[positional-arguments]
+github-releases-bump *args:
+    {{ repoutils }} github-releases bump "$@"
+""",
+        "github-releases",
     ),
     _recipe(
         "lock-platforms-check",

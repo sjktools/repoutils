@@ -42,10 +42,6 @@ _ESCAPES = {
 }
 # The escapes of a double-quoted scalar that give a code point in hex, with their number of digits.
 _HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
-# The characters after which a quote opens a quoted scalar (with spaces between), as at
-# the start of a value, a sequence entry or a flow entry. Anywhere else, as in team's,
-# a quote is part of a plain scalar.
-_SCALAR_STARTS = (":", "-", "?", "[", "{", ",")
 
 
 class YamlError(ValueError):
@@ -77,10 +73,30 @@ def _key_value(text: str) -> tuple[str, str | None] | None:
 
 
 def _opens_quote(text: str, i: int) -> bool:
-    """Whether the quote at text[i] opens a quoted scalar, rather than being part of a plain one."""
-    before = text[:i].rstrip()
-    # A quoted key's value may follow its colon without a space, as in {"a":"b"}.
-    return not before or (text[i - 1] in " \t[{,:" and before.endswith(_SCALAR_STARTS))
+    """Whether the quote at text[i] opens a quoted scalar, rather than being part of a plain one.
+
+    It does where a scalar starts: at the start of text, or after [, {, or , or after
+    a -, ? or : indicator (one followed by a space, or a : right after a quoted key,
+    as in {"a":"b"}), with spaces between. Anywhere else, as in team's or
+    team- 's, a quote is part of a plain scalar.
+    """
+    start = True
+    after_quoted = False
+    j = 0
+    while j < i:
+        char = text[j]
+        if char in "'\"" and start:
+            j = _quoted_end(text, j)
+            if j < 0 or j > i:
+                return False
+            start, after_quoted = False, True
+            continue
+        if char not in " \t":
+            spaced = text[j + 1 : j + 2] in ("", " ", "\t")
+            start = char in "[{," or (char in "-?" and start and spaced) or (char == ":" and (spaced or after_quoted))
+            after_quoted = False
+        j += 1
+    return start
 
 
 def _quoted_end(text: str, i: int) -> int:

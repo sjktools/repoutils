@@ -1,6 +1,6 @@
 import pytest
 
-from repoutils.block_yaml import Node, YamlError, parse, scalar
+from repoutils.block_yaml import Node, YamlError, _opens_quote, parse, scalar
 
 
 def test_dependabot_config() -> None:
@@ -104,6 +104,13 @@ def test_quotes_inside_plain_scalars() -> None:
         'x" # y',
     ]
     assert parse("a: b 'c' # d\n") == {"a": "b 'c'"}
+    assert parse("labels: [team- 's maintenance, team? 's, a:'b', ordinary]\n") == {
+        "labels": ["team- 's maintenance", "team? 's", "a:'b'", "ordinary"]
+    }
+    assert parse("- - 'x # y' # z\n") == [["x # y"]]
+    # A quote inside a quoted scalar, or after an unclosed one, opens nothing.
+    assert not _opens_quote("'a ' b'", 3)
+    assert not _opens_quote("'a, 'b", 4)
 
 
 def test_quoted_flow_keys_need_no_space() -> None:

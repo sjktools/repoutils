@@ -1,0 +1,108 @@
+name: Post patch coverage
+description: >-
+  Posts the coverage job's patch coverage report to a pull request as a
+  comment, with the project's coverage and its change from the base commit,
+  editing the one an earlier run posted, with `repoutils post-patch-coverage`.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. The job needs pull-requests write and statuses read, and
+# runs on a pull_request event unless pr, commit and base are given.
+#
+# Check out the pull request's base commit first, not its head, as the job
+# holds a token that can write: the command reads [tool.repoutils] and
+# [tool.repoutils.coverage] from that checkout's pyproject.toml, and runs no
+# code from it. Queue the job per pull request with concurrency, so two runs
+# can't both find no earlier comment and both post one.
+#
+# The artifacts are the ones the standard coverage job uploads: patch-artifact
+# holds diff-cover's Markdown report as patch-coverage.md, and
+# coverage-artifact holds coverage.xml.
+inputs:
+  patch-artifact:
+    description: The name of the artifact that holds diff-cover's Markdown report, as patch-coverage.md.
+    required: false
+    default: patch-coverage
+  coverage-artifact:
+    description: The name of the artifact that holds the pull request's coverage.xml.
+    required: false
+    default: coverage-status
+  pr:
+    description: The pull request's number.
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  commit:
+    description: >-
+      The commit the report is for. Nothing is posted unless it's still the
+      pull request's head, so an older commit's slow run can't overwrite a
+      newer report. Set it to an empty string to post whatever the head.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  base:
+    description: >-
+      The pull request's base commit, whose coverage/project status the
+      comment compares with. Set it to an empty string to show no change.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  run-url:
+    description: The page of the workflow run that measured the coverage, which the comment links to.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  token:
+    description: The token to comment and read the base commit's statuses with.
+    required: false
+    default: ${{ github.token }}
+  author:
+    description: The login the token comments as, to find the earlier comment by.
+    required: false
+    default: github-actions[bot]
+
+runs:
+  using: composite
+  steps:
+    - name: Check the pull request
+      shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+      run: |
+        if [ -z "$PR" ]; then
+          echo "::error::pr is empty: give the pull request's number, or run the action on a pull_request event."
+          exit 1
+        fi
+
+    - name: Download the patch coverage report
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.patch-artifact }}
+        path: ${{ runner.temp }}/post-patch-coverage/patch
+
+    - name: Download the coverage report
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.coverage-artifact }}
+        path: ${{ runner.temp }}/post-patch-coverage/coverage
+
+    - name: Post patch coverage to the pull request
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+        RUN_URL: ${{ inputs.run-url }}
+        AUTHOR: ${{ inputs.author }}
+        REPORTS: ${{ runner.temp }}/post-patch-coverage
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        args=()
+        if [ -n "$COMMIT" ]; then
+          args+=(--commit "$COMMIT")
+        fi
+        if [ -n "$BASE" ]; then
+          args+=(--base "$BASE")
+        fi
+        if [ -n "$RUN_URL" ]; then
+          args+=(--run-url "$RUN_URL")
+        fi
+        python3 -m repoutils post-patch-coverage "$PR" --author "$AUTHOR" \
+          --report "$REPORTS/patch/patch-coverage.md" --coverage-report "$REPORTS/coverage/coverage.xml" "${args[@]}"

@@ -1,0 +1,75 @@
+name: Post coverage status
+description: >-
+  Posts the coverage job's project and patch coverage as the coverage/project
+  and coverage/patch commit statuses, with `repoutils post-coverage-status`.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. A token with statuses write can post a status named like
+# any required check, so give the job nothing else that runs code. The job
+# needs statuses write and contents read.
+#
+# Check out the commit the workflow runs on, or on a pull request its base
+# commit, not its head: the command reads [tool.repoutils.coverage] from that
+# checkout's pyproject.toml, and runs no code from it.
+#
+# The artifact is the one the standard coverage job uploads, which holds
+# coverage.xml and diff-cover's JSON report as patch-coverage.json.
+inputs:
+  artifact:
+    description: The name of the artifact that holds coverage.xml and patch-coverage.json.
+    required: false
+    default: coverage-status
+  commit:
+    description: The full SHA of the commit to post the statuses on. By default, a pull request's head, or else the workflow's commit.
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  base:
+    description: >-
+      The full SHA of the commit whose coverage/project status the project
+      status compares with. By default, a pull request's base, or else the
+      commit's first parent, which the action looks up.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  run-url:
+    description: The page of the workflow run that measured the coverage, which the statuses link to.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  token:
+    description: The token to post the statuses with.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download the coverage reports
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/post-coverage-status
+
+    - name: Post coverage as commit statuses
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        GH_TOKEN: ${{ inputs.token }}
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+        RUN_URL: ${{ inputs.run-url }}
+        REPORTS: ${{ runner.temp }}/post-coverage-status
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        # The first parent from the API, so the checkout needs no history.
+        if [ -z "$BASE" ]; then
+          BASE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq '.parents[0].sha // ""')
+        fi
+        args=()
+        if [ -n "$BASE" ]; then
+          args+=(--base "$BASE")
+        fi
+        if [ -n "$RUN_URL" ]; then
+          args+=(--run-url "$RUN_URL")
+        fi
+        python3 -m repoutils post-coverage-status "$COMMIT" \
+          --report "$REPORTS/coverage.xml" --patch-report "$REPORTS/patch-coverage.json" "${args[@]}"

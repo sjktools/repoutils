@@ -41,7 +41,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow(
         "ci.yml",
         "CI",
-        ("install-gh-actions-lock", "export-secrets-test", "push-bundle"),
+        (
+            "install-gh-actions-lock",
+            "export-secrets-test",
+            "push-bundle",
+            "post-patch-coverage",
+            "post-coverage-status",
+        ),
         feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
     ),
     Workflow("fix.yml", "PR Fixes", ("autofix-check", "autofix-merge", "install-gh-actions-lock")),

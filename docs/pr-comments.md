@@ -7,7 +7,7 @@ Do not run code from the pull request in that job, because that code can use the
 That code includes the `justfile`, the scripts and any `repoutils` source that the pull request changes.
 Instead, check out the base commit of the pull request (`github.event.pull_request.base.sha`), and run `repoutils` from that checkout.
 
-- `post-patch-coverage` and `post-coverage-status` read the coverage reports, and the `pyproject.toml` settings of the base checkout.
+- `post-patch-coverage` and `post-coverage-status` read the coverage reports, and the `pyproject.toml` settings of the base checkout (see [Coverage actions](#coverage-actions)).
   A change to `[tool.repoutils.coverage]` in a pull request therefore reaches what these commands post only after the pull request merges.
   Make the reports in a job without write permission, and pass them to the posting job as artifacts.
 - `long-files` and `added-strings` read the files of the pull request.
@@ -94,6 +94,61 @@ The command also stops after 10 minutes (`--timeout`).
 If the check run finishes or the wait times out without a status, the command prints a warning and exits with code `0`.
 A broken base commit therefore does not fail the checks on the pull request.
 This command requires the `checks: read` and `statuses: read` permissions.
+
+## Coverage actions
+
+Two composite actions post the coverage of a CI run, and `repoutils check-workflows` requires `ci.yml` to use both:
+
+- `post-patch-coverage` runs `repoutils post-patch-coverage` to post the patch coverage comment.
+- `post-coverage-status` runs `repoutils post-coverage-status` to post the `coverage/project` and `coverage/patch` commit statuses.
+
+Each action runs `repoutils` from the commit of the action with the `python3` of the runner, and installs nothing.
+Each action reads the reports from artifacts that a job without write permission uploads:
+
+- The `patch-coverage` artifact holds the Markdown report of `diff-cover` as `patch-coverage.md`.
+- The `coverage-status` artifact holds `coverage.xml`, and the JSON report of `diff-cover` as `patch-coverage.json`.
+
+The `patch-artifact` and `coverage-artifact` inputs of `post-patch-coverage`, and the `artifact` input of `post-coverage-status`, change the names of the artifacts.
+By default, the actions read the pull request number and its head and base commits from the `pull_request` event.
+On a push, `post-coverage-status` posts on the pushed commit, and compares it with the first parent of that commit.
+Before either action, check out the base commit of the pull request, or the pushed commit on a push.
+The commands read `[tool.repoutils.coverage]` from the `pyproject.toml` of that checkout.
+The `ci.yml` workflow in this repository shows the coverage job and both posting jobs.
+In a project other than `repoutils`, the posting jobs look like this example:
+
+```yaml
+  post-patch-coverage:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.patch-report == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: read
+    concurrency:
+      group: post-patch-coverage-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: sjktools/repoutils/.github/actions/post-patch-coverage@v...
+
+  post-coverage-status:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.coverage-report == 'success' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - uses: sjktools/repoutils/.github/actions/post-coverage-status@v...
+```
 
 ## Screenshots
 

@@ -139,7 +139,7 @@ These documents describe the commands in more detail:
 
 - [Commands](docs/commands.md): the full description of each command, with the GitHub token that it needs.
 - [Checks](docs/checks.md): `check-prose`, `check-doubled-spaces`, `check-links`, `check-justfile`, `check-workflows` and `check-pins`.
-- [Pull request comments](docs/pr-comments.md): posting from a trusted checkout, `added-strings`, `post-coverage-status`, `post-patch-coverage` and `post-screenshots`.
+- [Pull request comments](docs/pr-comments.md): posting from a trusted checkout, `added-strings`, `post-coverage-status`, `post-patch-coverage`, their actions and `post-screenshots`.
 - [Marker comments from an external script](docs/marker-comments.md): `find-comment` and `post-comment`.
 - [GitHub settings](docs/github-settings.md): `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `deploy-keys` and `security-settings`.
 - [Secrets and variables](docs/secrets.md): `secrets` and `variables`.

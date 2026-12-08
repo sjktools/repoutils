@@ -186,6 +186,7 @@ That pin lives in the action's `install.sh`, which the `downstream-bump` and `do
 - The project and patch coverage, posted as `coverage/project` and `coverage/patch` commit statuses on `main`'s commits and on PRs that get the comments.
 
 The jobs that post to a PR run the `justfile` and `src/repoutils` from the PR's base commit, as their `GITHUB_TOKEN` can write.
+The coverage jobs that post run the `post-patch-coverage` and `post-coverage-status` actions from that checkout with `./`, not `$/`, as on a PR `$/` names the PR's own commit.
 `long-files` and `added-strings` read the PR's own checkout, in `head/`, with `--directory`.
 The `coverage` job runs the PR's own copies of both, where its token can't write, so a PR that breaks either still fails a required check.
 

@@ -180,7 +180,7 @@ It does not check a workflow that is not standard.
 
 | File | `name` | Actions |
 | --- | --- | --- |
-| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
@@ -196,6 +196,7 @@ It does not check a workflow that is not standard.
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
 They use the actions as `$/.github/actions/<action>`, which names their own repository.
+The coverage jobs of `ci.yml` use theirs as `./.github/actions/<action>` instead, from a checkout of the base commit of the pull request, because on a pull request `$/` names the commit of the pull request.
 In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 

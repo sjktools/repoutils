@@ -219,11 +219,12 @@ jobs:
   # warns when either falls short (never failing for that). Runs whenever
   # the coverage job uploaded the report.
   # Only for PRs from this repo: on a fork's or Dependabot's PR, GITHUB_TOKEN
-  # is read-only. Queued per PR, and posts only if HEAD_SHA is still the PR's
-  # head, so an older commit's run that finishes last can't overwrite a newer
-  # report. Needs no secrets, and installs nothing alongside its token: it runs
-  # repoutils from source (stdlib only) with `uv run --no-project`, from the
-  # PR's base commit, so no code the PR changes runs beside the token.
+  # is read-only. Queued per PR, and posts only if the run's commit is still
+  # the PR's head, so an older commit's run that finishes last can't overwrite
+  # a newer report. Needs no secrets, and installs nothing alongside its token:
+  # the post-patch-coverage action runs repoutils from source (stdlib only)
+  # with the runner's python3, from the PR's base commit, so no code the PR
+  # changes runs beside the token.
   post-patch-coverage:
     needs: coverage
     if: ${{ !cancelled() && needs.coverage.outputs.patch-report == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -245,43 +246,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
-      - name: Download patch coverage report
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: patch-coverage
-          path: ${{ runner.temp }}/patch-coverage
-
-      - name: Download coverage reports
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: coverage-status
-          path: ${{ runner.temp }}/coverage-status
-
+      # From the base's checkout with ./, not $/, which on a PR names the
+      # PR's own commit, so the PR's repoutils would run beside the token.
       - name: Post patch coverage to the PR
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          REPORTS: ${{ runner.temp }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        # GITHUB_TOKEN can't look up its own login, so name it.
-        run: |
-          just patch-coverage-post "$PR_NUMBER" --commit "$HEAD_SHA" --run-url "$RUN_URL" --author 'github-actions[bot]' \
-            --report "$REPORTS/patch-coverage/patch-coverage.md" \
-            --coverage-report "$REPORTS/coverage-status/coverage.xml" --base "$BASE_SHA"
+        uses: ./.github/actions/post-patch-coverage
 
   # Posts the coverage job's figures as two commit statuses, always success:
   # coverage/project, with the change from the PR's base (or on main, the
@@ -290,7 +258,7 @@ jobs:
   # Only where GITHUB_TOKEN can post them, so not on a fork's or Dependabot's PR.
   # A token with statuses: write can post a status named like any required
   # check, so, like post-patch-coverage, this job installs nothing and runs
-  # repoutils from source with `uv run --no-project`, on a PR from its base.
+  # repoutils from source with the runner's python3, on a PR from its base.
   post-coverage-status:
     needs: coverage
     if: ${{ !cancelled() && needs.coverage.outputs.coverage-report == 'success' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
@@ -301,42 +269,15 @@ jobs:
 
     steps:
       # On a PR, its base, not the PR, as the job only reads the coverage job's
-      # artifacts. On main, the commit, two deep for its parent.
+      # artifacts. On main, the commit.
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          fetch-depth: 2
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
-      - name: Download coverage reports
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: coverage-status
-          path: ${{ runner.temp }}/coverage-status
-
+      # From the checkout with ./, as in post-patch-coverage.
       - name: Post coverage as commit statuses
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          REPORTS: ${{ runner.temp }}/coverage-status
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          base="${PR_BASE:-$(git rev-parse HEAD^)}"
-          just coverage-status-post "$COMMIT" --base "$base" --run-url "$RUN_URL" \
-            --report "$REPORTS/coverage.xml" --patch-report "$REPORTS/patch-coverage.json"
+        uses: ./.github/actions/post-coverage-status
 
   # Lists the files over pyproject.toml's line limit, for information only, in
   # the job summary and, on PRs, as a github-actions[bot] comment edited in

@@ -100,7 +100,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
-- `README.md` gives a summary of each command, and the files in `docs/` describe the commands in more detail.
+- `README.md` gives a one-line summary of each command, and the files in `docs/` describe the commands in more detail.
+  `docs/commands.md` has the full description of each command, in the same groups as `cli.GROUPS`.
   `README.md` links to each of them.
 - `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
@@ -111,7 +112,8 @@ To add a command:
 1. Add its module, with a `run()`.
 2. Add it to `cli.GROUPS`.
 3. Add its tests, and a case in `tests/test_cli.py` if it needs one.
-4. Add it to the table in `README.md`, and describe it in more detail in a file in `docs/` if it needs more than the table gives.
+4. Add it to the table of its group in `README.md` with a one-line summary, and to the same table in `docs/commands.md` with its full description.
+   Describe it in more detail in another file in `docs/` if it needs more than the table gives.
 
 A command that enforces a rule can take `--exit-zero`, which makes it report what breaks the rule but exit 0.
 The option forgives a broken rule and nothing else.

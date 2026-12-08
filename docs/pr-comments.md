@@ -234,7 +234,7 @@ An older commit's slow run then cannot overwrite newer screenshots.
 
 A project that posts screenshots lists `screenshots` in the `features` setting of `[tool.repoutils]`.
 With that feature, `repoutils check-justfile` requires the `screenshots`, `screenshots-dir-check` and `screenshots-post` recipes, and `check` must depend on `screenshots-dir-check`.
-The `screenshots` recipe takes the screenshots into the screenshots directory, in whatever way suits the project.
+The standard text of the `screenshots` recipe is a placeholder that fails, so replace its body with the commands that take the project's screenshots into the screenshots directory, before the job below runs it.
 `repoutils check-workflows` requires `ci.yml` to have the `screenshots` and `post-screenshots` jobs, and to use the `post-screenshots` action.
 
 Take the screenshots in a job without write permission, and upload them as an artifact.

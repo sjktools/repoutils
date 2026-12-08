@@ -152,7 +152,8 @@ A table in `[tool.repoutils.github-releases]` adds the standard recipes `github-
 Some standard recipes are not in any aggregate recipe, because they need a token that CI does not have:
 
 - `github-settings-check` and `github-settings-ensure` run `repoutils github-settings`, which needs an admin token (see [GitHub settings](github-settings.md)).
-- `inspect-secrets` and `export-secrets` run `repoutils secrets inspect-remote` and `repoutils secrets export-remote`, which need a token with the Actions `write` permission (see [Secrets](secrets.md)).
+- `inspect-secrets` and `export-secrets` run `repoutils secrets inspect-remote` and `repoutils secrets export-remote`, which need a token with the Actions `write` permission to start a run (see [Secrets](secrets.md)).
+  To read an earlier run with `--run-id`, `inspect-secrets` needs only Actions `read`, and so does `export-secrets` with `--keep-artifacts` as well.
 
 They run the `repoutils` variable, so that a project can run them without installing the project itself next to that token.
 
@@ -200,6 +201,7 @@ It fails when a standard workflow breaks one of these rules:
 - It has a job with the ID of each standard job of the workflow.
   The standard jobs are the jobs of the same workflow in `repoutils` itself.
   In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
+  `repoutils` takes no screenshots, so its `ci.yml` has neither job: copy them from the example in [Screenshots](pr-comments.md#screenshots).
 
 The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
 

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ from repoutils import config
 from repoutils.commands.check_workflows import Settings, main, problems, used_actions, workflow_name
 from repoutils.workflows_standard import (
     BY_FILE,
+    DOWNSTREAMS_SOURCE,
     GITHUB_RELEASES,
     GITHUB_RELEASES_SOURCE,
     REPOSITORY,
@@ -80,6 +82,7 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
         "There's no `.github/workflows/bump-version.yml` (Bump Version).",
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
         "There's no `.github/workflows/attestations.yml` (Attestations).",
+        f"There's no `.github/workflows/bump-downstream.yml` (Bump downstream). Copy it from {DOWNSTREAMS_SOURCE}.",
         "There's no `.github/workflows/bump-github-releases.yml` (Bump GitHub releases)."
         f" Copy it from {GITHUB_RELEASES_SOURCE}.",
     ]
@@ -121,6 +124,32 @@ def test_github_releases_tables_need_the_bump_workflow(tmp_path: Path) -> None:
 def test_github_releases_is_not_a_feature_to_list(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["github-releases"]\n')
     with pytest.raises(config.ConfigError, match="unknown 'github-releases'"):
+        Settings.from_config(tmp_path)
+
+
+def test_downstreams_feature_needs_the_bump_workflow(tmp_path: Path) -> None:
+    # Not repoutils, so its workflows must use the actions by repository and tag.
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "exolot"\n[tool.repoutils]\nfeatures = ["pypi-publication", "downstreams"]\n'
+    )
+    settings = Settings.from_config(tmp_path)
+    write_standard(tmp_path, frozenset({"pypi-publication"}))
+    assert problems(tmp_path, settings) == [
+        f"There's no `.github/workflows/bump-downstream.yml` (Bump downstream). Copy it from {DOWNSTREAMS_SOURCE}."
+    ]
+    write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features, skip="downstream-finish")
+    assert problems(tmp_path, settings) == [
+        "`.github/workflows/bump-downstream.yml` doesn't use the `downstream-finish` action."
+    ]
+    write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features)
+    assert problems(tmp_path, settings) == []
+
+
+def test_downstreams_feature_needs_pypi_publication(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["downstreams"]\n')
+    with pytest.raises(
+        config.ConfigError, match=re.escape("features has 'downstreams', which needs 'pypi-publication' too")
+    ):
         Settings.from_config(tmp_path)
 
 

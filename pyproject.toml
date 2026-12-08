@@ -70,8 +70,8 @@ mutation = [
 # repoutils' own settings for repoutils (it dogfoods its checks).
 [tool.repoutils]
 default-branch = "main"
-# The optional repoutils features this project uses, which decide the standard justfile recipes.
-features = ["pypi-publication"]
+# The optional repoutils features this project uses, which decide the standard justfile recipes and workflows.
+features = ["pypi-publication", "downstreams"]
 
 [tool.repoutils.long-files]
 include = ["*.py"]

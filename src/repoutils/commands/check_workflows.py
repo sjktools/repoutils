@@ -19,7 +19,8 @@ Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 ``bump-version.yml``, ``testpypi-comment.yml`` and ``attestations.yml``, and
 the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
-``post-screenshots`` action in ``ci.yml``. A project with a table in
+``post-screenshots`` action in ``ci.yml``, and ``downstreams`` adds
+``bump-downstream.yml``. A project with a table in
 ``[tool.repoutils.github-releases]`` needs ``bump-github-releases.yml``, which
 bumps every table's pins. ``[tool.repoutils.workflows]``
 lists the standard workflows (``omit``) and actions (``omit-actions``) that

@@ -136,7 +136,10 @@ The command accepts an assignment of any name, though the standard name is `_`.
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
 The `screenshots` feature adds the standard recipes `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
 
+The `downstreams` feature adds no recipes, but adds a standard workflow (see [Standard workflows](#standard-workflows)).
+
 An unknown feature name is an error, so a typo does not turn a feature off.
+A feature that needs another feature is an error without it: `downstreams` needs `pypi-publication`.
 List a standard recipe that the project leaves out on purpose in `omit`, and a standard dependency that it leaves out in `omit-dependencies`.
 An omitted recipe or dependency does not excuse a missing pair, so if `fix` runs `fmt`, `check` must run `fmt-check`, even when `fmt-check` is in `omit`.
 When `omit` lists `blame-ignore-revs-check`, the command does not check the `eager` assignment or `.git-blame-ignore-revs`, because `git-config-setup` only sets up `git blame` to read that file.
@@ -193,12 +196,14 @@ It does not check a workflow that is not standard.
 | `bump-version.yml` (with `pypi-publication`) | `Bump Version` | `bump-version` |
 | `testpypi-comment.yml` (with `pypi-publication`) | `TestPyPI comment` | `testpypi-dispatch` |
 | `attestations.yml` (with `pypi-publication`) | `Attestations` | `build-dist`, `prepare-publish` |
+| `bump-downstream.yml` (with `downstreams`) | `Bump downstream` | `downstream-plan`, `downstream-bump`, `downstream-push`, `downstream-finish` |
 | `bump-github-releases.yml` (with a table in `[tool.repoutils.github-releases]`) | `Bump GitHub releases` | `github-releases-bump` |
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
 They use the actions as `$/.github/actions/<action>`, which names their own repository.
 In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
 `repoutils` pins no GitHub releases, so it has no `bump-github-releases.yml`: copy that workflow from [Bumping pinned GitHub releases](github-releases.md#bumping-pinned-github-releases) instead.
+A copy of `bump-downstream.yml` needs a few more changes, which [Adopting the workflow](downstream.md#adopting-the-workflow) lists.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 
 `[tool.repoutils.workflows]` lists the standard workflows (`omit`) and the standard actions of each workflow (`omit-actions`) that the project leaves out on purpose.

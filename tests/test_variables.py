@@ -410,6 +410,44 @@ def test_unused_must_be_listed_elsewhere(tmp_path: Path) -> None:
         variables.load(tmp_path)
 
 
+@pytest.mark.parametrize("actions", ['["DOWNSTREAM_REPOS"]', '["downstream_repos", "A"]'])
+def test_downstreams_feature_with_downstream_repos(tmp_path: Path, actions: str) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.repoutils]\nfeatures = ["pypi-publication", "downstreams"]\n'
+        f"[tool.repoutils.variables]\nactions = {actions}\n"
+    )
+    assert variables.load(tmp_path).lists["actions"][0].upper() == "DOWNSTREAM_REPOS"
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "",
+        '[tool.repoutils.variables]\nactions = ["A"]\n',
+        '[tool.repoutils.variables]\nother = ["DOWNSTREAM_REPOS"]\n',
+        '[tool.repoutils.variables.environments]\ndownstream = ["DOWNSTREAM_REPOS"]\n',
+    ],
+)
+def test_downstreams_feature_needs_downstream_repos(tmp_path: Path, table: str) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.repoutils]\nfeatures = ["pypi-publication", "downstreams"]\n' + table
+    )
+    with pytest.raises(
+        config.ConfigError,
+        match=re.escape("so [tool.repoutils.variables] actions must list DOWNSTREAM_REPOS"),
+    ):
+        variables.load(tmp_path)
+
+
+def test_downstreams_feature_fails_check_workflows_even_with_nothing_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["pypi-publication", "downstreams"]\n')
+    monkeypatch.chdir(tmp_path)
+    assert variables.main(["check-workflows"]) == 1
+    assert "must list DOWNSTREAM_REPOS" in capsys.readouterr().err
+
+
 def test_unused_alone_is_not_enough_for_check(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[tool.repoutils.variables]\nother = ["A"]\nunused = ["A"]\n')
     listed = variables.load(tmp_path)

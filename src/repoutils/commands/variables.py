@@ -32,6 +32,10 @@ uses yet on purpose (such as one set up ahead of the workflow that will read
 it): ``check-workflows`` doesn't report them as unused, and fails if a
 workflow does use one, so the mark can't outlive its reason.
 
+In a project with the ``downstreams`` feature in ``[tool.repoutils]
+features``, ``actions`` must list ``DOWNSTREAM_REPOS``, the repositories that
+``bump-downstream.yml`` bumps, or every mode but ``dump`` fails.
+
 This shares its table's format, and most of its workings, with
 ``repoutils secrets``. Stdlib-only, like every repoutils command."""
 
@@ -47,6 +51,7 @@ from pathlib import Path
 from repoutils import config, github, workflows
 from repoutils.commands import secrets
 from repoutils.docstrings import summary
+from repoutils.workflows_standard import DOWNSTREAMS
 
 SECTION = "variables"
 TABLE = f"[tool.repoutils.{SECTION}]"
@@ -54,6 +59,9 @@ TABLE = f"[tool.repoutils.{SECTION}]"
 ACTIONS = "actions"
 # The key in TABLE for the variables, listed elsewhere in it, that no workflow uses on purpose.
 UNUSED = "unused"
+# The variable that the downstreams feature's bump-downstream.yml reads, which
+# the table must list under ACTIONS.
+DOWNSTREAM_REPOS = "DOWNSTREAM_REPOS"
 # Variables per page of the list (GitHub's most, lower than for secrets).
 PER_PAGE = 30
 
@@ -61,8 +69,16 @@ PER_PAGE = 30
 def load_with_unused(root: Path = Path()) -> tuple[secrets.Listed, list[str]]:
     """What ``[tool.repoutils.variables]`` in ``root/pyproject.toml`` lists, and
     its ``unused`` list apart; raising config.ConfigError (a ValueError) if
-    it's malformed, or ``unused`` names a variable no other list does."""
+    it's malformed, ``unused`` names a variable no other list does, or the
+    project has the downstreams feature but ``actions`` lacks DOWNSTREAM_REPOS."""
     listed = secrets.load_listed(SECTION, [ACTIONS, secrets.OTHER, UNUSED], "variable", root)
+    if DOWNSTREAMS in config.features(root) and DOWNSTREAM_REPOS not in {
+        name.upper() for name in listed.lists.get(ACTIONS, [])
+    }:
+        raise config.ConfigError(
+            f"[tool.repoutils] features has {DOWNSTREAMS!r}, so {TABLE} {ACTIONS} must list {DOWNSTREAM_REPOS}, "
+            "the repositories that bump-downstream.yml bumps"
+        )
     unused = listed.lists.pop(UNUSED, [])
     elsewhere = {name.upper() for name in listed.all_names()}
     for name in unused:

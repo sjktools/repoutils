@@ -15,9 +15,13 @@ from typing import Any
 PYPROJECT = "pyproject.toml"
 DEFAULT_COMMENT_PREFIX = "repoutils"
 # The optional features a project can list in [tool.repoutils] features:
-# pypi-publication for a package published to PyPI, and screenshots for a
-# project whose CI posts screenshots to its pull requests.
-FEATURES = ("pypi-publication", "screenshots")
+# pypi-publication for a package published to PyPI, screenshots for a
+# project whose CI posts screenshots to its pull requests, and downstreams for
+# a package that opens bump pull requests in the projects that depend on it.
+FEATURES = ("pypi-publication", "screenshots", "downstreams")
+# The features that each feature needs: a downstream bump follows a release
+# that Publish makes, and checks its provenance on PyPI.
+FEATURE_NEEDS = {"downstreams": "pypi-publication"}
 # A key TOML allows unquoted.
 _BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -137,7 +141,8 @@ def marker(name: str, root: Path = Path()) -> str:
 def features(root: Path = Path()) -> frozenset[str]:
     """The optional repoutils features the project uses (``features``, default none).
 
-    A name that isn't one of FEATURES is an error, so a typo can't turn a feature off unseen.
+    A name that isn't one of FEATURES is an error, so a typo can't turn a feature off unseen,
+    and so is a feature without the one that FEATURE_NEEDS says it needs.
     """
     names = string_list(load(root), "features", [], "[tool.repoutils]")
     unknown = sorted(set(names) - set(FEATURES))
@@ -146,6 +151,10 @@ def features(root: Path = Path()) -> frozenset[str]:
             f"[tool.repoutils] features has unknown {', '.join(map(repr, unknown))}"
             f" (known: {', '.join(map(repr, FEATURES))})"
         )
+    for name in names:
+        needed = FEATURE_NEEDS.get(name)
+        if needed is not None and needed not in names:
+            raise ConfigError(f"[tool.repoutils] features has {name!r}, which needs {needed!r} too")
     return frozenset(names)
 
 

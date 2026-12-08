@@ -143,19 +143,39 @@ It handles the pull requests that it finds as follows:
   The body of the new pull request links the earlier pull request too.
 - If the command fails after it opens the new pull request, run it again to handle the earlier pull requests.
 
-To set up the same workflow for another package:
+## Adopting the workflow
 
-1. Publish the package to PyPI with trusted publishing and attestations.
-2. Copy `bump-downstream.yml`, and change `Publish` to the name of the workflow that publishes the package.
-   The test run expects a run of that workflow that someone starts by hand to publish the next patch release to TestPyPI, as the Publish workflow of this repository does.
+Another package can bump its own downstream projects in the same way, with its own copy of `bump-downstream.yml`.
+For example, a package that publishes a GitHub Action that other projects pin by tag can move those pins with each release.
+The actions take the name of the package from `[project] name` in the `pyproject.toml` of the upstream project, so the workflow needs no other change for the package.
+Pass the `package` input to the `downstream-bump`, `downstream-push` and `downstream-finish` actions only to bump another package.
+
+`downstream bump` moves only the `uses:` of the actions of the upstream repository, which is the repository that runs the workflow.
+It leaves the `uses:` of the actions of `repoutils` alone, which the `bump-downstream.yml` of `repoutils` moves.
+It updates the justfile of a downstream project only when it bumps `repoutils` itself.
+
+To set up the workflow for another package:
+
+1. Publish the package to PyPI with trusted publishing and attestations, with the standard `Publish` workflow and the `pypi-publication` feature (see [Releasing](releasing.md)).
+   `bump-downstream.yml` runs when a workflow named `Publish` succeeds.
+   The test run expects a run of `Publish` that someone starts by hand to publish the next patch release to TestPyPI, as the `Publish` workflow of `repoutils` does.
    That release is a dev version numbered by the run ID, such as `0.4.1.dev123`.
    The `build-dist` action sets that version with `repoutils bump-version patch --dev <run ID>` (see [Building the distributions](releasing.md#building-the-distributions)), and `downstream plan` works out the same version from `pyproject.toml` at the commit of the run.
-   If the workflow does something else, remove the test run.
-   If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch too.
-3. Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`, and replace the sparse checkouts with a checkout of `pyproject.toml`.
-   Use a release tag, such as `v0.4.0`, so that `downstream bump` can move it when repoutils releases.
-4. Set the `DOWNSTREAM_REPOS` variable.
+   If the package publishes in another way, change `Publish` to the name of its workflow.
+   Remove the test run too, unless that workflow makes dev versions in the same way.
+2. Add `downstreams` to the `features` setting of `[tool.repoutils]`, next to `pypi-publication`.
+   `check-workflows` then requires `bump-downstream.yml`, named `Bump downstream`, with the `downstream-plan`, `downstream-bump`, `downstream-push` and `downstream-finish` actions.
+   `variables check` and `variables check-workflows` require `DOWNSTREAM_REPOS` in the `actions` list of `[tool.repoutils.variables]`.
+3. Copy [`bump-downstream.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/bump-downstream.yml) from `repoutils`, and change the copy:
+   - Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`.
+     Use a release tag, such as `v0.4.0`, so that the `bump-downstream.yml` of `repoutils` can move it when `repoutils` releases.
+   - Replace the paths of each sparse checkout with `/pyproject.toml`.
+     The actions run `repoutils` from their own commit, and need only that file of the upstream project.
+     Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
+   - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
+4. Set the `DOWNSTREAM_REPOS` variable, and list it in the `actions` list of `[tool.repoutils.variables]`.
 5. Create a `downstream` environment that only the default branch can deploy to, and store the `DOWNSTREAM_TOKEN` secret in it.
+   `repoutils environments` and `repoutils secrets` can check both, if `[tool.repoutils.environments]` and `[tool.repoutils.secrets]` list them (see [Environments](github-settings.md#environments) and [Secrets](secrets.md#secrets)).
    The token needs the Contents `write` and Pull requests `write` permissions on each downstream repository.
    It also needs the Actions `write` permission, so that `downstream finish` can re-run failed jobs.
    On a private downstream repository, it also needs the Commit statuses `read` and Checks `read` permissions, so that `downstream finish` can read the checks.

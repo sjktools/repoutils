@@ -4,7 +4,16 @@ from pathlib import Path
 import pytest
 
 from repoutils import config
-from repoutils.commands.check_workflows import Settings, extras, main, problems, used_actions, workflow_name
+from repoutils.commands.check_workflows import (
+    Settings,
+    concurrency_group,
+    concurrency_problems,
+    extras,
+    main,
+    problems,
+    used_actions,
+    workflow_name,
+)
 from repoutils.config import GITHUB_RELEASES
 from repoutils.workflows import workflow_jobs
 from repoutils.workflows_standard import (
@@ -20,6 +29,12 @@ from repoutils.workflows_standard import (
 ROOT = Path(__file__).resolve().parent.parent
 FEATURES = frozenset(config.FEATURES) | {GITHUB_RELEASES}
 ALL_FEATURES = Settings(features=FEATURES)
+CONCURRENCY = (
+    "concurrency:\n"
+    "  group: ${{ github.event_name == 'pull_request'"
+    " && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}\n"
+    "  cancel-in-progress: true\n"
+)
 
 
 def write_workflow(
@@ -36,7 +51,8 @@ def write_workflow(
     path.parent.mkdir(parents=True, exist_ok=True)
     first, *rest = (*workflow.standard_jobs(features), *jobs) or ("job",)
     others = "".join(f"  {job}:\n    runs-on: ubuntu-latest\n" for job in rest)
-    path.write_text(f"name: {workflow.name}\non: push\njobs:\n  {first}:\n    steps:\n{steps}{others}")
+    concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
+    path.write_text(f"name: {workflow.name}\non: push\n{concurrency}jobs:\n  {first}:\n    steps:\n{steps}{others}")
 
 
 def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
@@ -273,6 +289,59 @@ def test_omit_and_omit_actions(tmp_path: Path) -> None:
     write_workflow(tmp_path, BY_FILE["ci.yml"], ALL_FEATURES.features, skip="release-tag")
     settings = Settings(ALL_FEATURES.features, frozenset({"claude.yml"}), (("ci.yml", frozenset({"release-tag"})),))
     assert problems(tmp_path, settings) == []
+
+
+def test_ci_must_cancel_superseded_pull_request_runs(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    path = tmp_path / ".github" / "workflows" / "ci.yml"
+    path.write_text(path.read_text().replace(CONCURRENCY, ""))
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/ci.yml` has no top-level `concurrency`,"
+        " so a push to a pull request doesn't cancel the run of its earlier commit."
+    ]
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"ci.yml"}))) == []
+
+
+def lines(text: str) -> list[str]:
+    return text.splitlines()
+
+
+def ci(lines: list[str]) -> list[str]:
+    return concurrency_problems(lines, "ci.yml")
+
+
+def test_concurrency_problems() -> None:
+    assert ci(lines(CONCURRENCY)) == []
+    assert CONCURRENCY == f"concurrency:\n  group: {concurrency_group('ci.yml')}\n  cancel-in-progress: true\n"
+    # Quotes and spacing don't count.
+    spaced = CONCURRENCY.replace("group: ", "'group':   \"").replace("}}\n", '  }}"\n', 1)
+    assert ci(lines(spaced.replace("cancel-in-progress: true", "\"cancel-in-progress\": 'true'"))) == []
+    # A job's own concurrency isn't the workflow's.
+    assert ci(lines("jobs:\n  test:\n" + "".join(f"    {line}\n" for line in lines(CONCURRENCY)))) == [
+        "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
+    ]
+    assert ci(lines("concurrency: ci-${{ github.ref }}\n")) == [
+        "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
+    ]
+    group = f"has a `concurrency` `group` other than the standard `{concurrency_group('ci.yml')}`"
+    cancel = "doesn't set `cancel-in-progress: true` in its top-level `concurrency`"
+    true = "  cancel-in-progress: true\n"
+    # A group copied from another workflow, without its file name changed.
+    assert ci(lines(CONCURRENCY.replace("ci.yml-", "attestations.yml-"))) == [group]
+    assert concurrency_problems(lines(CONCURRENCY), "other.yml") == [group.replace("ci.yml", "other.yml")]
+    # A group by ref drops runs on main; one with the run ID on a pull request cancels nothing.
+    by_ref = "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n"
+    assert ci(lines(by_ref + true)) == [group]
+    with_run = "format('ci.yml-{0}-{1}', github.event.pull_request.number, github.run_id)"
+    assert ci(lines(CONCURRENCY.replace("format('ci.yml-{0}', github.event.pull_request.number)", with_run))) == [group]
+    # The command reads no folded scalar, so its group isn't the standard text.
+    folded = f"concurrency:\n  group: >-\n    {concurrency_group('ci.yml')}\n"
+    assert ci(lines(folded + true)) == [group]
+    assert ci(lines(CONCURRENCY.replace("true", "false"))) == [cancel]
+    expression = "${{ github.event_name == 'pull_request' }}"
+    assert ci(lines(CONCURRENCY.replace("cancel-in-progress: true", f"cancel-in-progress: {expression}"))) == [cancel]
+    # The block ends at the next top-level key, and a line in it that isn't a key counts for nothing.
+    assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
 
 
 def test_workflow_name() -> None:

@@ -118,7 +118,7 @@ The command fails in these cases:
 - A standard recipe is not in the justfile as a recipe or an alias.
 - `check`, `fix`, `ci` or `patch-coverage` does not run one of its standard dependencies, directly or through another recipe.
 - `fix` runs a recipe that fixes something, but `check` does not run the recipe that checks the same thing.
-  The pairs are `fmt` and `fmt-check`, `just-fmt` and `just-fmt-check`, `lint-fix` and `lint`, `actions-lock` and `actions-lock-check`, `requirements-fix` and `requirements-check`, and `doubled-spaces-fix` and `doubled-spaces-check`.
+  The pairs are `fmt` and `fmt-check`, `just-fmt` and `just-fmt-check`, `lint-fix` and `lint`, `actions-lock` and `actions-lock-check`, `requirements-fix` and `requirements-check`, `doubled-spaces-fix` and `doubled-spaces-check`, `pins-fix` and `check-pins`, and `templates-fmt` and `templates-fmt-check`.
 - The justfile has no `repoutils` variable.
 - No `eager` assignment in the justfile runs `repoutils git-config-setup` with `shell()`.
 - The directory of the justfile has no `.git-blame-ignore-revs` file.
@@ -147,6 +147,11 @@ The command accepts an assignment of any name, though the standard name is `_`.
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
 The `screenshots` feature adds the standard recipes `screenshots`, `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
 The standard text of `screenshots` is a placeholder that fails, because each project takes its screenshots in its own way.
+The `djlint` feature adds the standard recipes `templates-lint`, `templates-fmt` and `templates-fmt-check`, which run [djlint](https://djlint.com/) on the templates of the project.
+It makes `check` depend on `templates-lint` and `templates-fmt-check`, and `fix` depend on `templates-fmt`.
+The recipes run djlint from the `dev` dependency group, so add `djlint` to that group.
+They run djlint on the whole checkout, so set its profile and the files it excludes in `[tool.djlint]` in `pyproject.toml`.
+`djlint --reformat` exits with code `1` when it changes a file, so `templates-fmt` then runs `djlint --check`, which fails only if something is still not formatted.
 A table in `[tool.repoutils.github-releases]` adds the standard recipes `github-releases-check` and `github-releases-bump` (see [GitHub releases](github-releases.md)), without an entry in `features`.
 
 Some standard recipes are not in any aggregate recipe, because they need a token that CI does not have:
@@ -202,6 +207,27 @@ It fails when a standard workflow breaks one of these rules:
   The standard jobs are the jobs of the same workflow in `repoutils` itself.
   In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
   `repoutils` takes no screenshots, so its `ci.yml` has neither job: copy them from the example in [Screenshots](pr-comments.md#screenshots).
+
+The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
+A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.
+`ci.yml` needs this top-level `concurrency` block:
+
+```yaml
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+```
+
+The command cannot evaluate an expression, so it requires this `group` exactly, apart from quotes and spacing, and `cancel-in-progress: true`.
+Each part of the group has a reason:
+
+- On a pull request, the group is the number of the pull request, so a push cancels the run of the earlier commit.
+  A group that also names `github.run_id` would never match the earlier run's group, and would cancel nothing.
+- The group starts with `ci.yml-`, because every workflow of a repository shares its concurrency groups.
+  A group copied from another workflow without its file name changed would cancel that workflow's runs.
+- Any run that is not for a pull request, such as a run on the default branch, has a group of its own, and always finishes.
+  A group keeps only one pending run, even without `cancel-in-progress`.
+  So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
 
 The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
 

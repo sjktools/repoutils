@@ -6,6 +6,15 @@ on:
       - main
   pull_request:
 
+# A push to a pull request cancels the CI run of its earlier commit, whose
+# jobs (above all the macOS tests, which wait for one of few runners) would
+# hold up the run of the new commit. Any other run has a group of its own and
+# always finishes, as a group keeps only one pending run: `main`'s commits
+# each need their coverage status and release job.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # Unit tests on every supported Python version and OS. uv installs the
   # matrix's Python, which overrides .python-version.

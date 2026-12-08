@@ -196,7 +196,6 @@ It does not check a workflow that is not standard.
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
 They use the actions as `$/.github/actions/<action>`, which names their own repository.
-The coverage jobs of `ci.yml` use theirs as `./.github/actions/<action>` instead, from a checkout of the base commit of the pull request, because on a pull request `$/` names the commit of the pull request.
 In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 

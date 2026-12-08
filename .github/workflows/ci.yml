@@ -223,8 +223,9 @@ jobs:
   # the PR's head, so an older commit's run that finishes last can't overwrite
   # a newer report. Needs no secrets, and installs nothing alongside its token:
   # the post-patch-coverage action runs repoutils from source (stdlib only)
-  # with the runner's python3, from the PR's base commit, so no code the PR
-  # changes runs beside the token.
+  # with the runner's python3, and reads the settings of the PR's base. The
+  # action comes from the same commit as this workflow, so it trusts the PR no
+  # more than the workflow file does.
   post-patch-coverage:
     needs: coverage
     if: ${{ !cancelled() && needs.coverage.outputs.patch-report == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -246,10 +247,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
 
-      # From the base's checkout with ./, not $/, which on a PR names the
-      # PR's own commit, so the PR's repoutils would run beside the token.
+      # $/ names the workflow's own commit, which on a PR is the PR's, like
+      # the workflow file itself. The lockfile can't cover a ./ action.
       - name: Post patch coverage to the PR
-        uses: ./.github/actions/post-patch-coverage
+        uses: $/.github/actions/post-patch-coverage
 
   # Posts the coverage job's figures as two commit statuses, always success:
   # coverage/project, with the change from the PR's base (or on main, the
@@ -257,8 +258,9 @@ jobs:
   # its head, and on main on the commit, so main's keep a history of coverage.
   # Only where GITHUB_TOKEN can post them, so not on a fork's or Dependabot's PR.
   # A token with statuses: write can post a status named like any required
-  # check, so, like post-patch-coverage, this job installs nothing and runs
-  # repoutils from source with the runner's python3, on a PR from its base.
+  # check, so, like post-patch-coverage, this job installs nothing: the
+  # post-coverage-status action runs repoutils from source with the runner's
+  # python3, reading the settings of the PR's base.
   post-coverage-status:
     needs: coverage
     if: ${{ !cancelled() && needs.coverage.outputs.coverage-report == 'success' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
@@ -275,9 +277,8 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
 
-      # From the checkout with ./, as in post-patch-coverage.
       - name: Post coverage as commit statuses
-        uses: ./.github/actions/post-coverage-status
+        uses: $/.github/actions/post-coverage-status
 
   # Lists the files over pyproject.toml's line limit, for information only, in
   # the job summary and, on PRs, as a github-actions[bot] comment edited in

@@ -94,3 +94,74 @@ The command also stops after 10 minutes (`--timeout`).
 If the check run finishes or the wait times out without a status, the command prints a warning and exits with code `0`.
 A broken base commit therefore does not fail the checks on the pull request.
 This command requires the `checks: read` and `statuses: read` permissions.
+
+## Screenshots
+
+`repoutils post-screenshots <PR>` uploads the PNG files in the screenshots directory and posts them to the pull request in one comment.
+Later runs edit that comment instead of posting another.
+The directory is `dir` in `[tool.repoutils.screenshots]` (default `screenshots`), and `--dir` overrides it.
+GitHub accepts attachment uploads only from a user token, so the command uploads with `$SCREENSHOTS_TOKEN`.
+It posts the comment with `$GITHUB_TOKEN`.
+Each token defaults to the output of `gh auth token`.
+With `--commit`, the command posts nothing unless that commit is still the head of the pull request.
+An older commit's slow run then cannot overwrite newer screenshots.
+
+A project that posts screenshots lists `screenshots` in the `features` setting of `[tool.repoutils]`.
+With that feature, `repoutils check-justfile` requires the `screenshots-dir-check` and `screenshots-post` recipes, and `check` must depend on `screenshots-dir-check`.
+`repoutils check-workflows` requires `ci.yml` to use the `post-screenshots` action.
+
+Take the screenshots in a job without write permission, and upload them as an artifact.
+A second job posts that artifact with the `post-screenshots` action, which runs `repoutils` from the action's own commit and installs nothing.
+The action fails when its `screenshots-token` input is empty.
+By default, it reads the pull request number and head commit from the `pull_request` event.
+Queue the posting job for each pull request, so two runs cannot both post a new comment.
+Skip it for forks and Dependabot, whose runs get none of the repository's Actions secrets.
+For example:
+
+```yaml
+  screenshots:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+      ...
+      - name: Take screenshots
+        run: just screenshots
+      # Even if a screenshot test failed, the screenshots it took may show why.
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@...
+        with:
+          name: screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+  post-screenshots:
+    needs: screenshots
+    if: ${{ !cancelled() && needs.screenshots.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: post-screenshots-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      # The base commit's pyproject.toml, for its comment-prefix setting.
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: pyproject.toml
+          sparse-checkout-cone-mode: false
+      - uses: sjktools/repoutils/.github/actions/post-screenshots@v...
+        with:
+          screenshots-token: ${{ secrets.SCREENSHOTS_TOKEN }}
+```
+
+`SCREENSHOTS_TOKEN` can be a fine-grained personal access token for the repository with only the `Pull requests` permission, set to `read and write`.
+List it in `[tool.repoutils.secrets]`, as `repoutils secrets check-workflows` requires.

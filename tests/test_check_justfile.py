@@ -98,7 +98,7 @@ def test_repoutils_justfile_has_the_standard_text() -> None:
     # Keeps the standard in step with repoutils' own justfile.
     blocks = recipe_blocks((ROOT / "justfile").read_text(encoding="utf-8"))
     settings = Settings.from_config(ROOT)
-    for recipe in RECIPES:
+    for recipe in settings.standard():
         text = settings.text(recipe)
         if recipe.name == "smoke":
             # repoutils' own smoke adds options that run some of its commands.
@@ -249,14 +249,22 @@ def test_omitted_recipes_and_dependencies() -> None:
 
 def test_features_decide_the_standard() -> None:
     recipes = standard_recipes()
-    for name in ("build", "check-attestations", "smoke", "check-release"):
+    for name in ("build", "check-attestations", "smoke", "check-release", "screenshots-dir-check", "screenshots-post"):
         del recipes[name]
     recipes["ci"] = ["lock-check", "sync", "check", "coverage"]
+    recipes["check"].remove("screenshots-dir-check")
     justfile = parse_dump(dump(recipes))
     assert problems(justfile, Settings()) == ([], [])
     found, missing = problems(justfile, Settings(features=frozenset({"pypi-publication"})))
     assert [recipe.name for recipe in missing] == ["build", "check-attestations", "smoke", "check-release"]
     assert "`ci` doesn't reach `smoke`." in found
+    found, missing = problems(justfile, Settings(features=frozenset({"screenshots"})))
+    assert [recipe.name for recipe in missing] == ["screenshots-dir-check", "screenshots-post"]
+    assert found == [
+        "There's no `screenshots-dir-check` recipe or alias.",
+        "There's no `screenshots-post` recipe or alias.",
+        "`check` doesn't reach `screenshots-dir-check`.",
+    ]
 
 
 def test_check_must_check_what_fix_fixes() -> None:

@@ -134,6 +134,7 @@ The command accepts the `repoutils` variable followed by a string that starts wi
 The command accepts an assignment of any name, though the standard name is `_`.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
+The `screenshots` feature adds the standard recipes `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
 
 An unknown feature name is an error, so a typo does not turn a feature off.
 List a standard recipe that the project leaves out on purpose in `omit`, and a standard dependency that it leaves out in `omit-dependencies`.
@@ -179,7 +180,7 @@ It does not check a workflow that is not standard.
 
 | File | `name` | Actions |
 | --- | --- | --- |
-| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, and `release-tag` with `pypi-publication` |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |

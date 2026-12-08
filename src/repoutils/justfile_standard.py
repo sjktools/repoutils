@@ -198,6 +198,25 @@ check-release version index="https://pypi.org/simple/":
         "pypi-publication",
     ),
     _recipe(
+        "screenshots-dir-check",
+        """
+# Check that the screenshots directory has nothing tracked but a .gitignore that ignores everything else in it
+screenshots-dir-check:
+    uv run repoutils check-screenshots-dir
+""",
+        "screenshots",
+    ),
+    _recipe(
+        "screenshots-post",
+        """
+# Post the screenshots directory's PNGs to a PR as a comment, or update the existing one
+[positional-arguments]
+screenshots-post *args:
+    {{ repoutils }} post-screenshots "$@"
+""",
+        "screenshots",
+    ),
+    _recipe(
         "lint",
         """
 # Lint with ruff, failing on any warning too, as ruff only warns about such
@@ -427,7 +446,8 @@ dependabot-relock base:
         "# Run all checks, without fixing anything or running tests",
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
-        " secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check",
+        " secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check"
+        " screenshots-dir-check",
     ),
     _recipe(
         "actions-lock-check",

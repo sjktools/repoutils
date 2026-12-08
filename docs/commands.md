@@ -61,7 +61,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | <a id="post-patch-coverage"></a>`post-patch-coverage` | Formats the Markdown patch coverage report from `diff-cover`, adds the project coverage and the change from the base commit, posts the report to a pull request, and warns when coverage drops or falls below a limit. |
 | <a id="post-coverage-status"></a>`post-coverage-status` | Posts the project and patch coverage of a commit as GitHub commit statuses for information only. |
 | <a id="wait-for-base-coverage"></a>`wait-for-base-coverage` | Waits until the base commit of a pull request has a `coverage/project` commit status so that `post-patch-coverage` can compare coverage. |
-| <a id="post-screenshots"></a>`post-screenshots` | Uploads PNG files from a directory and posts them to a pull request in a comment. |
+| <a id="post-screenshots"></a>`post-screenshots` | Uploads PNG files from a directory and posts them to a pull request in a comment, which later runs edit (see [Screenshots](pr-comments.md#screenshots)). |
 | <a id="recreate-pr"></a>`recreate-pr` | Recreates a pull request as a draft from the same branch and closes the original pull request. |
 
 ## Issues

@@ -18,6 +18,7 @@ REPOSITORY = "sjktools/repoutils"
 # Where the standard workflows are, to copy one that's missing.
 SOURCE = f"https://github.com/{REPOSITORY}/tree/main/.github/workflows"
 PYPI_PUBLICATION = "pypi-publication"
+SCREENSHOTS = "screenshots"
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         "ci.yml",
         "CI",
         ("install-gh-actions-lock", "export-secrets-test", "push-bundle"),
-        feature_actions=(("release-tag", PYPI_PUBLICATION),),
+        feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
     ),
     Workflow("fix.yml", "PR Fixes", ("autofix-check", "autofix-merge", "install-gh-actions-lock")),
     Workflow("fix-push.yml", "PR Fixes Push", ("autofix-resolve", "push-bundle", "post-comment")),

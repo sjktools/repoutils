@@ -22,6 +22,9 @@ FEATURES = ("pypi-publication", "screenshots", "downstreams")
 # The features that each feature needs: a downstream bump follows a release
 # that Publish makes, and checks its provenance on PyPI.
 FEATURE_NEEDS = {"downstreams": "pypi-publication"}
+# A feature that isn't listed in features: a project has it when
+# [tool.repoutils.github-releases] has a table.
+GITHUB_RELEASES = "github-releases"
 # A key TOML allows unquoted.
 _BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -156,6 +159,12 @@ def features(root: Path = Path()) -> frozenset[str]:
         if needed is not None and needed not in names:
             raise ConfigError(f"[tool.repoutils] features has {name!r}, which needs {needed!r} too")
     return frozenset(names)
+
+
+def project_features(root: Path = Path()) -> frozenset[str]:
+    """The project's features: those that ``features`` lists, and ``github-releases`` if its table has one."""
+    found = features(root)
+    return found | {GITHUB_RELEASES} if section(GITHUB_RELEASES, root) else found
 
 
 def default_branch(root: Path = Path()) -> str:

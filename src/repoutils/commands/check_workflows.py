@@ -25,7 +25,8 @@ Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 ``bump-version.yml``, ``testpypi-comment.yml`` and ``attestations.yml``, and
 the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
-``post-screenshots`` action in ``ci.yml``, and ``downstreams`` adds
+``post-screenshots`` action and the ``screenshots`` and ``post-screenshots``
+jobs in ``ci.yml``, and ``downstreams`` adds
 ``bump-downstream.yml``. A project with a table in
 ``[tool.repoutils.github-releases]`` needs ``bump-github-releases.yml``, which
 bumps every table's pins. ``pypi-publication`` also adds the ``release`` job
@@ -53,7 +54,7 @@ from typing import Any
 from repoutils import config
 from repoutils.docstrings import summary
 from repoutils.workflows import WORKFLOWS, jobs, layout_problems, without_comment
-from repoutils.workflows_standard import BY_FILE, GITHUB_RELEASES, REPOSITORY, SOURCE, Workflow
+from repoutils.workflows_standard import BY_FILE, REPOSITORY, SOURCE, Workflow
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
 WHERE = "[tool.repoutils.workflows]"
@@ -91,10 +92,9 @@ class Settings:
         omit_jobs = _omit_table(
             table, "omit-jobs", "jobs", lambda workflow: workflow.jobs + _names(workflow.feature_jobs)
         )
-        features = config.features(root)
-        if config.section(GITHUB_RELEASES, root):
-            features |= {GITHUB_RELEASES}
-        return cls(features, frozenset(omit), omit_actions, omit_jobs, _project_name(root) == "repoutils")
+        return cls(
+            config.project_features(root), frozenset(omit), omit_actions, omit_jobs, _project_name(root) == "repoutils"
+        )
 
     def standard(self) -> list[Workflow]:
         """The standard workflows for the project's features, but for those it omits."""
@@ -238,8 +238,8 @@ def _why_not_standard(workflow: Workflow, settings: Settings) -> str:
     """Why a workflow of the standard isn't standard for the project, for the list of extras."""
     if workflow.file in settings.omit:
         return f", which {WHERE} omit lists"
-    if workflow.feature == GITHUB_RELEASES:
-        return f", standard only with a table in [tool.repoutils.{GITHUB_RELEASES}]"
+    if workflow.feature == config.GITHUB_RELEASES:
+        return f", standard only with a table in [tool.repoutils.{config.GITHUB_RELEASES}]"
     return f", standard only with the `{workflow.feature}` feature"
 
 

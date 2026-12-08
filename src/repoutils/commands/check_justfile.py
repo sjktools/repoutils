@@ -31,7 +31,9 @@ Which recipes are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``build``, ``check-attestations``,
 ``smoke`` and ``check-release`` (and ``ci``'s dependencies on ``build`` and
 ``smoke``), and ``screenshots`` adds ``screenshots-dir-check`` (and
-``check``'s dependency on it) and ``screenshots-post``.
+``check``'s dependency on it), ``screenshots-post`` and ``screenshots``. A
+table in ``[tool.repoutils.github-releases]`` adds ``github-releases-check``
+and ``github-releases-bump``.
 ``[tool.repoutils.justfile]`` lists the standard recipes (``omit``) and
 dependencies (``omit-dependencies``) the project leaves out on purpose.
 Omitting ``blame-ignore-revs-check`` also skips the checks of the eager
@@ -322,7 +324,9 @@ class Settings:
                     f"{where} {name} has {', '.join(map(repr, unknown))}, which aren't standard dependencies of {name}"
                 )
             omit_dependencies.append((name, frozenset(dependencies)))
-        return cls(config.features(root), frozenset(omit), tuple(omit_dependencies), config.default_branch(root))
+        return cls(
+            config.project_features(root), frozenset(omit), tuple(omit_dependencies), config.default_branch(root)
+        )
 
     def standard(self) -> list[Recipe]:
         """The standard recipes for the project's features, but for those it omits."""
@@ -430,6 +434,8 @@ def extras(justfile: Justfile, settings: Settings) -> list[str]:
             why = ""
         elif recipe.name in settings.omit:
             why = f", which {WHERE} omit lists"
+        elif recipe.feature == config.GITHUB_RELEASES:
+            why = f", standard only with a table in [tool.repoutils.{config.GITHUB_RELEASES}]"
         else:
             why = f", standard only with the `{recipe.feature}` feature"
         found.append(f"`{path}`{why}")

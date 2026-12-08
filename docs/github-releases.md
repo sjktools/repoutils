@@ -55,6 +55,9 @@ current = "4.20.0"
 - The file keeps the earlier releases, newest first, so that the project can go back to one.
 - An asset of a release downloads from `https://github.com/<repo>/releases/download/<tag>/<name>`.
 
+A project with a `[tool.repoutils.github-releases]` table has the standard recipes `github-releases-check` and `github-releases-bump`, which run `check` and `bump` with the arguments they are given.
+`github-releases-check` is not in the standard `check` recipe, because a new release would then make unrelated pull requests fail.
+
 ## Bumping pinned GitHub releases
 
 `github-releases bump --pr` can run on a schedule, so that the project follows the releases of the projects whose release assets it pins.

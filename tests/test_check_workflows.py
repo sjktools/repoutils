@@ -5,11 +5,11 @@ import pytest
 
 from repoutils import config
 from repoutils.commands.check_workflows import Settings, extras, main, problems, used_actions, workflow_name
+from repoutils.config import GITHUB_RELEASES
 from repoutils.workflows import workflow_jobs
 from repoutils.workflows_standard import (
     BY_FILE,
     DOWNSTREAMS_SOURCE,
-    GITHUB_RELEASES,
     GITHUB_RELEASES_SOURCE,
     PYPI_PUBLICATION,
     REPOSITORY,
@@ -188,6 +188,8 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
         "`.github/workflows/ci.yml` doesn't use the `release-tag` action.",
         "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
         "`.github/workflows/ci.yml` has no `release` job.",
+        "`.github/workflows/ci.yml` has no `screenshots` job.",
+        "`.github/workflows/ci.yml` has no `post-screenshots` job.",
         "There's no `.github/workflows/publish-pypi.yml` (Publish).",
         "There's no `.github/workflows/bump-version.yml` (Bump Version).",
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
@@ -198,12 +200,14 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
     ]
 
 
-def test_screenshots_feature_needs_post_screenshots_in_ci(tmp_path: Path) -> None:
+def test_screenshots_feature_needs_its_action_and_jobs_in_ci(tmp_path: Path) -> None:
     # repoutils takes no screenshots, so its own workflows can't show this feature.
     screenshots = frozenset({"screenshots"})
     write_standard(tmp_path, frozenset())
     assert problems(tmp_path, Settings(screenshots)) == [
-        "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action."
+        "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
+        "`.github/workflows/ci.yml` has no `screenshots` job.",
+        "`.github/workflows/ci.yml` has no `post-screenshots` job.",
     ]
     write_standard(tmp_path, screenshots)
     assert problems(tmp_path, Settings(screenshots)) == []

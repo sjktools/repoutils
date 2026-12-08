@@ -8,7 +8,8 @@ the command checks both. A workflow that lacks one of its actions is usually
 a copy of an older version of the workflow.
 
 The command checks that each standard job is there, by id, and with
-``--extras`` lists the jobs a project has beyond them.
+``--extras`` lists the jobs a project has beyond them. It also checks that
+``ci.yml`` cancels a pull request's superseded runs.
 
 A test checks that repoutils' own workflows meet the standard, and have
 exactly its jobs, so the standard and those workflows stay in step.
@@ -49,6 +50,8 @@ class Workflow:
     jobs: tuple[str, ...] = ()
     # Jobs that only the feature makes standard in this workflow.
     feature_jobs: tuple[tuple[str, str], ...] = ()
+    # Whether a push to a pull request must cancel the workflow's run of the earlier commit.
+    cancels_superseded_runs: bool = False
 
     def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
         """The actions the workflow must use in a project with features."""
@@ -88,6 +91,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "dependabot-push",
         ),
         feature_jobs=(("release", PYPI_PUBLICATION), ("screenshots", SCREENSHOTS), ("post-screenshots", SCREENSHOTS)),
+        cancels_superseded_runs=True,
     ),
     Workflow(
         "fix.yml",

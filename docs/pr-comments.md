@@ -233,8 +233,9 @@ With `--commit`, the command posts nothing unless that commit is still the head 
 An older commit's slow run then cannot overwrite newer screenshots.
 
 A project that posts screenshots lists `screenshots` in the `features` setting of `[tool.repoutils]`.
-With that feature, `repoutils check-justfile` requires the `screenshots-dir-check` and `screenshots-post` recipes, and `check` must depend on `screenshots-dir-check`.
-`repoutils check-workflows` requires `ci.yml` to use the `post-screenshots` action.
+With that feature, `repoutils check-justfile` requires the `screenshots`, `screenshots-dir-check` and `screenshots-post` recipes, and `check` must depend on `screenshots-dir-check`.
+The `screenshots` recipe takes the screenshots into the screenshots directory, in whatever way suits the project.
+`repoutils check-workflows` requires `ci.yml` to have the `screenshots` and `post-screenshots` jobs, and to use the `post-screenshots` action.
 
 Take the screenshots in a job without write permission, and upload them as an artifact.
 A second job posts that artifact with the `post-screenshots` action, which runs `repoutils` from the action's own commit and installs nothing.

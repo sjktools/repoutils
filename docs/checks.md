@@ -145,7 +145,16 @@ The command accepts the `repoutils` variable followed by a string that starts wi
 The command accepts an assignment of any name, though the standard name is `_`.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
-The `screenshots` feature adds the standard recipes `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
+The `screenshots` feature adds the standard recipes `screenshots`, `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
+The standard text of `screenshots` is a placeholder that fails, because each project takes its screenshots in its own way.
+A table in `[tool.repoutils.github-releases]` adds the standard recipes `github-releases-check` and `github-releases-bump` (see [GitHub releases](github-releases.md)), without an entry in `features`.
+
+Some standard recipes are not in any aggregate recipe, because they need a token that CI does not have:
+
+- `github-settings-check` and `github-settings-ensure` run `repoutils github-settings`, which needs an admin token (see [GitHub settings](github-settings.md)).
+- `inspect-secrets` and `export-secrets` run `repoutils secrets inspect-remote` and `repoutils secrets export-remote`, which need a token with the Actions `write` permission (see [Secrets](secrets.md)).
+
+They run the `repoutils` variable, so that a project can run them without installing the project itself next to that token.
 
 The `downstreams` feature adds no recipes, but adds a standard workflow (see [Standard workflows](#standard-workflows)).
 
@@ -189,7 +198,8 @@ It fails when a standard workflow breaks one of these rules:
 - It uses each composite action of `repoutils` that its jobs need, as `sjktools/repoutils/.github/actions/<action>@<ref>`.
   A workflow that does not use one of these actions is usually a copy of an older version of the standard workflow.
 - It has a job with the ID of each standard job of the workflow.
-  The standard jobs are the jobs of the same workflow in `repoutils` itself, and the `release` job of `ci.yml` is standard only with `pypi-publication`.
+  The standard jobs are the jobs of the same workflow in `repoutils` itself.
+  In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
 
 The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
 

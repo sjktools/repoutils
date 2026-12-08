@@ -16,6 +16,8 @@ exactly its jobs, so the standard and those workflows stay in step.
 
 from dataclasses import dataclass
 
+from repoutils.config import GITHUB_RELEASES
+
 # The repository whose composite actions the standard workflows use.
 REPOSITORY = "sjktools/repoutils"
 # Where the standard workflows are, to copy one that's missing.
@@ -25,9 +27,6 @@ SCREENSHOTS = "screenshots"
 DOWNSTREAMS = "downstreams"
 # How a package other than repoutils adapts its copy of bump-downstream.yml.
 DOWNSTREAMS_SOURCE = f"https://github.com/{REPOSITORY}/blob/main/docs/downstream.md#adopting-the-workflow"
-# Not one to list in [tool.repoutils] features: a project has it when
-# [tool.repoutils.github-releases] has a table.
-GITHUB_RELEASES = "github-releases"
 # Where the standard workflow of GITHUB_RELEASES is, as repoutils itself pins no releases.
 GITHUB_RELEASES_SOURCE = (
     f"https://github.com/{REPOSITORY}/blob/main/docs/github-releases.md#bumping-pinned-github-releases"
@@ -88,7 +87,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "dependabot-fix",
             "dependabot-push",
         ),
-        feature_jobs=(("release", PYPI_PUBLICATION),),
+        feature_jobs=(("release", PYPI_PUBLICATION), ("screenshots", SCREENSHOTS), ("post-screenshots", SCREENSHOTS)),
     ),
     Workflow(
         "fix.yml",

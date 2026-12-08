@@ -21,7 +21,7 @@ from repoutils.commands.check_justfile import (
 from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP
 
 ROOT = Path(__file__).resolve().parent.parent
-ALL_FEATURES = Settings(features=frozenset(config.FEATURES))
+ALL_FEATURES = Settings(features=frozenset({*config.FEATURES, config.GITHUB_RELEASES}))
 # How just --dump gives the standard eager assignment's value.
 SETUP_VALUE = ["call", "shell", ["concatenate", ["variable", "repoutils"], " git-config-setup"]]
 
@@ -68,7 +68,7 @@ def test_standard_justfile_passes() -> None:
 def test_standard_names_are_consistent() -> None:
     assert len(BY_NAME) == len(RECIPES)
     for recipe in RECIPES:
-        assert recipe.feature is None or recipe.feature in config.FEATURES
+        assert recipe.feature is None or recipe.feature in {*config.FEATURES, config.GITHUB_RELEASES}
         assert set(recipe.dependencies) <= set(BY_NAME)
     for fixer, checker in FIX_CHECK_PAIRS:
         assert {fixer, checker} <= set(BY_NAME)
@@ -250,7 +250,17 @@ def test_omitted_recipes_and_dependencies() -> None:
 
 def test_features_decide_the_standard() -> None:
     recipes = standard_recipes()
-    for name in ("build", "check-attestations", "smoke", "check-release", "screenshots-dir-check", "screenshots-post"):
+    for name in (
+        "build",
+        "check-attestations",
+        "smoke",
+        "check-release",
+        "screenshots",
+        "screenshots-dir-check",
+        "screenshots-post",
+        "github-releases-check",
+        "github-releases-bump",
+    ):
         del recipes[name]
     recipes["ci"] = ["lock-check", "sync", "check", "coverage"]
     recipes["check"].remove("screenshots-dir-check")
@@ -260,12 +270,21 @@ def test_features_decide_the_standard() -> None:
     assert [recipe.name for recipe in missing] == ["build", "check-attestations", "smoke", "check-release"]
     assert "`ci` doesn't reach `smoke`." in found
     found, missing = problems(justfile, Settings(features=frozenset({"screenshots"})))
-    assert [recipe.name for recipe in missing] == ["screenshots-dir-check", "screenshots-post"]
+    assert [recipe.name for recipe in missing] == ["screenshots", "screenshots-dir-check", "screenshots-post"]
     assert found == [
+        "There's no `screenshots` recipe or alias.",
         "There's no `screenshots-dir-check` recipe or alias.",
         "There's no `screenshots-post` recipe or alias.",
         "`check` doesn't reach `screenshots-dir-check`.",
     ]
+    found, missing = problems(justfile, Settings(features=frozenset({config.GITHUB_RELEASES})))
+    assert [recipe.name for recipe in missing] == ["github-releases-check", "github-releases-bump"]
+
+
+def test_github_releases_table_adds_its_recipes(tmp_path: Path) -> None:
+    assert Settings.from_config(tmp_path).features == frozenset()
+    (tmp_path / "pyproject.toml").write_text("[tool.repoutils.github-releases.tool]\nrepo = 'o/r'\n")
+    assert Settings.from_config(tmp_path).features == {config.GITHUB_RELEASES}
 
 
 def test_check_must_check_what_fix_fixes() -> None:
@@ -504,7 +523,10 @@ def test_extras() -> None:
         "`check-attestations`, standard only with the `pypi-publication` feature",
         "`check-release`, standard only with the `pypi-publication` feature",
         "`deploy`",
+        "`github-releases-bump`, standard only with a table in [tool.repoutils.github-releases]",
+        "`github-releases-check`, standard only with a table in [tool.repoutils.github-releases]",
         "`lint`, which [tool.repoutils.justfile] omit lists",
+        "`screenshots`, standard only with the `screenshots` feature",
         "`screenshots-dir-check`, standard only with the `screenshots` feature",
         "`screenshots-post`, standard only with the `screenshots` feature",
         "`smoke`, standard only with the `pypi-publication` feature",
@@ -557,7 +579,10 @@ def test_main_lists_extras(
     recipes = standard_recipes()
     (tmp_path / "dump.json").write_text(dump(recipes))
     just = fake_just(tmp_path, f"cat {tmp_path / 'dump.json'}")
-    (tmp_path / "pyproject.toml").write_text('[tool.repoutils]\nfeatures = ["pypi-publication", "screenshots"]\n')
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.repoutils]\nfeatures = ["pypi-publication", "screenshots"]\n'
+        "[tool.repoutils.github-releases.tool]\nrepo = 'o/r'\n"
+    )
     assert main(just, show_extras=True) == 0
     assert capsys.readouterr().out.endswith("\nThe justfile has nothing beyond the standard.\n")
     if missing:

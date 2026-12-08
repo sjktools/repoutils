@@ -180,7 +180,7 @@ It does not check a workflow that is not standard.
 
 | File | `name` | Actions |
 | --- | --- | --- |
-| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |

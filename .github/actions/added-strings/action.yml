@@ -1,0 +1,111 @@
+name: Added strings
+description: >-
+  Lists the lines a pull request adds that have a string that pyproject.toml
+  configures in the job summary with `repoutils added-strings`, and posts the
+  list as a comment, editing the one an earlier run posted.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. The action checks out the commit to search into path,
+# with full history for the merge base with the base branch, and reads that
+# checkout only as data: its pyproject.toml settings, its files and its Git
+# history. So the job needs no other checkout, and runs no code from the pull
+# request beside the token.
+#
+# Run it on a pull_request event, unless base, pr and commit are given. The
+# job needs contents read, and pull-requests write to post. Queue it per pull
+# request with concurrency, so two runs can't both find no earlier comment and
+# both post one. Upload $RUNNER_TEMP/step-summaries/ at the end of the job,
+# where the action copies its step summary as added-strings.md.
+inputs:
+  post:
+    description: >-
+      Whether to post the list to the pull request, as `true` or `false`. By
+      default, only on a pull request from the same repository that isn't
+      Dependabot's, as GITHUB_TOKEN is read-only on the others.
+    required: false
+    default: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+  pr:
+    description: The pull request's number, to post to.
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  commit:
+    description: >-
+      The commit to search. Nothing is posted unless it's still the pull
+      request's head, so an older commit's slow run can't overwrite a newer
+      report. By default, the pull request's head.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  base:
+    description: >-
+      The branch whose merge base with the commit the added lines are found
+      from. By default, the pull request's base branch.
+    required: false
+    default: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+  path:
+    description: The directory under the workspace to check out the commit into.
+    required: false
+    default: head
+  token:
+    description: The token to comment with.
+    required: false
+    default: ${{ github.token }}
+  author:
+    description: The login the token comments as, to find the earlier comment by.
+    required: false
+    default: github-actions[bot]
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+        POST: ${{ inputs.post }}
+        PR: ${{ inputs.pr }}
+      run: |
+        if [ -z "$COMMIT" ] || [ -z "$BASE" ]; then
+          echo "::error::commit or base is empty: give both, or run the action on a pull_request event."
+          exit 1
+        fi
+        if [ "$POST" = true ] && [ -z "$PR" ]; then
+          echo "::error::pr is empty: give the pull request's number, or run the action on a pull_request event."
+          exit 1
+        fi
+
+    - name: Check out the commit to search
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ${{ inputs.commit }}
+        path: ${{ inputs.path }}
+
+    - name: List added strings
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.path }}
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/added-strings.md"' EXIT
+        python3 -m repoutils added-strings --directory "$DIRECTORY" --base "$BASE" --commit "$COMMIT" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Post the list to the pull request
+      if: inputs.post == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        DIRECTORY: ${{ inputs.path }}
+        PR: ${{ inputs.pr }}
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+        AUTHOR: ${{ inputs.author }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        python3 -m repoutils added-strings --directory "$DIRECTORY" --base "$BASE" --commit "$COMMIT" \
+          --post "$PR" --author "$AUTHOR"

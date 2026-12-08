@@ -190,17 +190,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_TOKEN: ${{ github.token }}
 
-      # The long-files and added-strings jobs run the PR's base's repoutils, so
-      # they'd miss a PR that breaks either command. Run the PR's own here,
-      # where the token can't write, so a required check still fails on one.
-      - name: Run the PR's long-files and added-strings
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: origin/${{ github.base_ref }}
-        run: |
-          just long-files --base "$BASE" >/dev/null
-          just added-strings --base "$BASE" >/dev/null
-
       # GitHub's API doesn't serve step summaries, so each step that writes one
       # copies it to step-summaries/ for this artifact (see AGENTS.md).
       - name: Upload the step summaries
@@ -285,8 +274,10 @@ jobs:
   # place, with the files the PR changes first. The report is cheap to make and
   # repoutils needs only the standard library, so one job both makes and posts
   # it: only same-repo, non-Dependabot PRs post; queued per PR; posts only if
-  # HEAD_SHA is still the PR's head; installs nothing. On a PR, the justfile and
-  # repoutils come from the PR's base, and the PR's checkout is only data.
+  # the run's commit is still the PR's head; installs nothing. The long-files
+  # action runs repoutils from source with the runner's python3, and reads the
+  # PR's checkout only as data. The action comes from the same commit as this
+  # workflow, so it trusts the PR no more than the workflow file does.
   long-files:
     runs-on: ubuntu-latest
     permissions:
@@ -297,51 +288,10 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      # The code to run: on a PR its base, so nothing the PR changes runs
-      # beside the token, and on main the commit.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-
-      # The files to report on, in head/: the PR's head, so line counts and
-      # links match the PR's code. Full history for the merge base with the
-      # base branch.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          path: head
-
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
+      # $/ names the workflow's own commit, which on a PR is the PR's, like
+      # the workflow file itself. The lockfile can't cover a ./ action.
       - name: List long files
-        env:
-          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
-        run: |
-          trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/long-files.md"' EXIT
-          just long-files --directory head --base "$BASE" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Post report to the PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE: origin/${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        # GITHUB_TOKEN can't look up its own login, so name it.
-        run: just long-files --directory head --base "$BASE" --commit "$HEAD_SHA" --post "$PR_NUMBER" --author 'github-actions[bot]'
+        uses: $/.github/actions/long-files
 
       # GitHub's API doesn't serve step summaries, so each step that writes one
       # copies it to step-summaries/ for this artifact (see AGENTS.md).
@@ -356,9 +306,9 @@ jobs:
   # Lists the lines a PR adds that have a string pyproject.toml configures (such
   # as `# noqa:`), for information only, in the job summary and as a
   # github-actions[bot] comment edited in place. Like long-files: only
-  # same-repo, non-Dependabot PRs post; queued per PR; posts only if HEAD_SHA is
-  # still the PR's head; installs nothing; runs the base's justfile and
-  # repoutils, with the PR's checkout only as data.
+  # same-repo, non-Dependabot PRs post; queued per PR; posts only if the run's
+  # commit is still the PR's head; installs nothing; the added-strings action
+  # reads the PR's checkout only as data.
   added-strings:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -370,50 +320,8 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      # The code to run: the PR's base, so nothing the PR changes runs beside
-      # the token.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
-
-      # The files to search, in head/: the PR's head, so lines and links match
-      # the PR's code. Full history for the merge base with the base branch.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: head
-
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
       - name: List added strings
-        env:
-          BASE: origin/${{ github.base_ref }}
-        run: |
-          trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/added-strings.md"' EXIT
-          just added-strings --directory head --base "$BASE" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Post report to the PR
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE: origin/${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        # GITHUB_TOKEN can't look up its own login, so name it.
-        run: just added-strings --directory head --base "$BASE" --commit "$HEAD_SHA" --post "$PR_NUMBER" --author 'github-actions[bot]'
+        uses: $/.github/actions/added-strings
 
       # GitHub's API doesn't serve step summaries, so each step that writes one
       # copies it to step-summaries/ for this artifact (see AGENTS.md).

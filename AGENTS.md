@@ -185,11 +185,11 @@ That pin lives in the action's `install.sh`, which the `downstream-bump` and `do
 - The coverage report (patch, project and the change from the PR's base) and the long files report, posted as PR comments on PRs from this repository that aren't Dependabot's.
 - The project and patch coverage, posted as `coverage/project` and `coverage/patch` commit statuses on `main`'s commits and on PRs that get the comments.
 
-The jobs that post to a PR run the `justfile` and `src/repoutils` from the PR's base commit, as their `GITHUB_TOKEN` can write.
-The coverage jobs that post are the exception: they run the `post-patch-coverage` and `post-coverage-status` actions with `$/`, which on a PR names the PR's own commit, like the workflow file itself, as `actions.lock` can't cover a `./` action.
-They still read the base commit's `pyproject.toml`.
-`long-files` and `added-strings` read the PR's own checkout, in `head/`, with `--directory`.
-The `coverage` job runs the PR's own copies of both, where its token can't write, so a PR that breaks either still fails a required check.
+The jobs that post to a PR run no `justfile` and install nothing, as their `GITHUB_TOKEN` can write.
+Each runs the action of the same name (`post-patch-coverage`, `post-coverage-status`, `long-files` or `added-strings`) with `$/`, which on a PR names the PR's own commit, like the workflow file itself, as `actions.lock` can't cover a `./` action.
+So a PR that breaks one of these commands fails that job, which is a required check.
+The coverage jobs read the base commit's `pyproject.toml`.
+The `long-files` and `added-strings` actions check out the PR's head into `head/`, and read it only as data, with `--directory`.
 
 Windows isn't supported for development, as `[tool.uv] environments` leaves it out of `uv.lock`, though repoutils itself is pure Python.
 On Dependabot PRs, the `dependabot-fix` job re-locks with our uv and syncs the dependency minimums.

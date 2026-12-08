@@ -13,10 +13,14 @@ Instead, check out the base commit of the pull request (`github.event.pull_reque
 - `long-files` and `added-strings` read the files of the pull request.
   Check out the head of the pull request into a subdirectory, and pass that subdirectory with `--directory`.
   The command then reads that checkout only as data, and runs no code from it.
+  The [long files and added strings actions](#long-files-and-added-strings-actions) do both.
 
 On a `pull_request` run, the workflow file itself still comes from the pull request.
 These steps therefore do not protect against a pull request that changes the workflow.
 The `ci.yml` workflow in this repository shows these jobs.
+That workflow runs the actions of `repoutils` with `$/`, which on a pull request names the commit of the pull request, like the workflow file itself.
+A pull request to `repoutils` therefore runs its own `repoutils` source beside the token.
+In another project, refer to each action at a release tag of `repoutils`, so that the posting jobs run no code from the pull request.
 
 ## Added strings
 
@@ -148,6 +152,73 @@ In a project other than `repoutils`, the posting jobs look like this example:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
       - uses: sjktools/repoutils/.github/actions/post-coverage-status@v...
+```
+
+## Long files and added strings actions
+
+Two composite actions report on the files of a pull request, and `repoutils check-workflows` requires `ci.yml` to use both:
+
+- `long-files` runs `repoutils long-files` to list the files over the line limit.
+- `added-strings` runs `repoutils added-strings` to list the added lines that match the configured strings.
+
+Each action runs `repoutils` from the commit of the action with the `python3` of the runner, and installs nothing.
+Each action checks out the head of the pull request into `head/` with its full history, and passes that directory with `--directory`.
+The command reads the files, the Git history and the `pyproject.toml` settings of that checkout, and runs no code from it.
+The job therefore needs no other checkout.
+The `path` input changes the directory.
+
+Each action writes its list to the job summary, and copies the summary to `$RUNNER_TEMP/step-summaries/` as `long-files.md` or `added-strings.md`.
+When the `post` input is `true`, each action also posts the list to the pull request, or edits the comment that an earlier run posted.
+The action posts nothing in these cases:
+
+- The commit is no longer the head of the pull request.
+- The list is empty, and the pull request has no earlier comment.
+
+By default, `post` is `true` only on a `pull_request` run for a pull request from the same repository, when `github.actor` (the user that started the run) is not `dependabot[bot]`.
+On the other runs, `GITHUB_TOKEN` is read-only.
+By default, the actions read the pull request number, its head commit and its base branch from the `pull_request` event.
+On a push, `long-files` reports on the pushed commit, and compares no files with a base branch.
+`added-strings` needs a pull request, or the `commit` and `base` inputs.
+The `ci.yml` workflow in this repository shows both jobs.
+In a project other than `repoutils`, the jobs look like this example:
+
+```yaml
+  long-files:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: long-files-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: sjktools/repoutils/.github/actions/long-files@v...
+      - name: Upload the step summaries
+        if: always()
+        uses: actions/upload-artifact@...
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
+
+  added-strings:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: added-strings-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: sjktools/repoutils/.github/actions/added-strings@v...
+      - name: Upload the step summaries
+        if: always()
+        uses: actions/upload-artifact@...
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
 ```
 
 ## Screenshots

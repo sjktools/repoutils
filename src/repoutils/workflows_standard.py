@@ -47,6 +47,8 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "push-bundle",
             "post-patch-coverage",
             "post-coverage-status",
+            "long-files",
+            "added-strings",
         ),
         feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
     ),

@@ -10,9 +10,10 @@ Every setting is optional:
 comment-prefix = "repoutils"
 # The branch to compare with when there's no PR base.
 default-branch = "main"
-# The optional repoutils features this project uses: "pypi-publication" is the
-# only one. `repoutils check-justfile` and `repoutils check-workflows` use
-# them; see docs/checks.md.
+# The optional repoutils features this project uses: "pypi-publication" for a
+# package published to PyPI, and "screenshots" for a project whose CI posts
+# screenshots to pull requests. `repoutils check-justfile` and
+# `repoutils check-workflows` use them; see docs/checks.md.
 features = []
 
 # The names of the commit statuses `repoutils post-coverage-status` posts, and

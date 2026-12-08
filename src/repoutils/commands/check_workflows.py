@@ -18,7 +18,8 @@ branches, jobs and steps, and it doesn't check a workflow that isn't standard.
 Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 ``bump-version.yml``, ``testpypi-comment.yml`` and ``attestations.yml``, and
-the ``release-tag`` action in ``ci.yml``. ``[tool.repoutils.workflows]``
+the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
+``post-screenshots`` action in ``ci.yml``. ``[tool.repoutils.workflows]``
 lists the standard workflows (``omit``) and actions (``omit-actions``) that
 the project leaves out on purpose.
 

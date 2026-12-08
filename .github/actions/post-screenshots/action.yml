@@ -1,0 +1,93 @@
+name: Post screenshots
+description: >-
+  Posts the PNG screenshots in a workflow artifact to a pull request as a
+  comment, editing the one an earlier run posted, with
+  `repoutils post-screenshots`.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing. The job needs pull-requests write, and runs on a
+# pull_request event unless pr and commit are given. Check out the pull
+# request's base commit first (not its head, as the job holds tokens that can
+# write) if [tool.repoutils] sets comment-prefix, as the comment's marker uses
+# it. Queue the job per pull request with concurrency, so two runs can't both
+# find no earlier comment and both post one.
+inputs:
+  screenshots-token:
+    description: >-
+      A user token that can upload attachments to the repository, such as a
+      fine-grained personal access token, as GitHub takes no GITHUB_TOKEN for
+      attachment uploads. The action fails if it's empty.
+    required: true
+  artifact:
+    description: The name of the artifact that holds the screenshots, as PNG files at its top level.
+    required: false
+    default: screenshots
+  pr:
+    description: The pull request's number.
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  commit:
+    description: >-
+      The commit the screenshots are of. Nothing is posted unless it's still
+      the pull request's head, so an older commit's slow run can't overwrite
+      newer screenshots. Set it to an empty string to post whatever the head.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  run-url:
+    description: The page of the workflow run that took the screenshots, which the comment links to.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  token:
+    description: The token to comment with.
+    required: false
+    default: ${{ github.token }}
+  author:
+    description: The login the token comments as, to find the earlier comment by.
+    required: false
+    default: github-actions[bot]
+
+runs:
+  using: composite
+  steps:
+    - name: Check the screenshots token
+      shell: bash
+      env:
+        SCREENSHOTS_TOKEN: ${{ inputs.screenshots-token }}
+        PR: ${{ inputs.pr }}
+      run: |
+        if [ -z "$SCREENSHOTS_TOKEN" ]; then
+          echo "::error::screenshots-token is empty: set the secret it's given (such as SCREENSHOTS_TOKEN) to a user token that can upload attachments."
+          exit 1
+        fi
+        if [ -z "$PR" ]; then
+          echo "::error::pr is empty: give the pull request's number, or run the action on a pull_request event."
+          exit 1
+        fi
+
+    - name: Download the screenshots
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/post-screenshots
+
+    - name: Post the screenshots
+      shell: bash
+      env:
+        SCREENSHOTS_TOKEN: ${{ inputs.screenshots-token }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        COMMIT: ${{ inputs.commit }}
+        RUN_URL: ${{ inputs.run-url }}
+        AUTHOR: ${{ inputs.author }}
+        DIRECTORY: ${{ runner.temp }}/post-screenshots
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        args=()
+        if [ -n "$COMMIT" ]; then
+          args+=(--commit "$COMMIT")
+        fi
+        if [ -n "$RUN_URL" ]; then
+          args+=(--run-url "$RUN_URL")
+        fi
+        python3 -m repoutils post-screenshots "$PR" --dir "$DIRECTORY" --author "$AUTHOR" "${args[@]}"

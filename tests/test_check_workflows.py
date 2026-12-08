@@ -67,11 +67,23 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
     assert problems(tmp_path, Settings()) == []
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/ci.yml` doesn't use the `release-tag` action.",
+        "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
         "There's no `.github/workflows/publish-pypi.yml` (Publish).",
         "There's no `.github/workflows/bump-version.yml` (Bump Version).",
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
         "There's no `.github/workflows/attestations.yml` (Attestations).",
     ]
+
+
+def test_screenshots_feature_needs_post_screenshots_in_ci(tmp_path: Path) -> None:
+    # repoutils takes no screenshots, so its own workflows can't show this feature.
+    screenshots = frozenset({"screenshots"})
+    write_standard(tmp_path, frozenset())
+    assert problems(tmp_path, Settings(screenshots)) == [
+        "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action."
+    ]
+    write_standard(tmp_path, screenshots)
+    assert problems(tmp_path, Settings(screenshots)) == []
 
 
 def test_omit_and_omit_actions(tmp_path: Path) -> None:
@@ -192,3 +204,9 @@ def test_unsearchable_directory_fails_even_with_exit_zero(
     monkeypatch.setattr(Path, "read_text", refuse)
     assert main(exit_zero=True, root=tmp_path) == 1
     assert "Permission denied" in capsys.readouterr().err
+
+
+def test_standard_actions_exist() -> None:
+    for workflow in WORKFLOWS:
+        for action in workflow.standard_actions(frozenset(config.FEATURES)):
+            assert (ROOT / ".github" / "actions" / action / "action.yml").is_file(), action

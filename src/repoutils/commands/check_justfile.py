@@ -30,7 +30,8 @@ assignment.
 Which recipes are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``build``, ``check-attestations``,
 ``smoke`` and ``check-release`` (and ``ci``'s dependencies on ``build`` and
-``smoke``).
+``smoke``), and ``screenshots`` adds ``screenshots-dir-check`` (and
+``check``'s dependency on it) and ``screenshots-post``.
 ``[tool.repoutils.justfile]`` lists the standard recipes (``omit``) and
 dependencies (``omit-dependencies``) the project leaves out on purpose.
 Omitting ``blame-ignore-revs-check`` also skips the checks of the eager

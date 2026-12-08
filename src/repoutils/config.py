@@ -15,8 +15,9 @@ from typing import Any
 PYPROJECT = "pyproject.toml"
 DEFAULT_COMMENT_PREFIX = "repoutils"
 # The optional features a project can list in [tool.repoutils] features:
-# pypi-publication for a package published to PyPI.
-FEATURES = ("pypi-publication",)
+# pypi-publication for a package published to PyPI, and screenshots for a
+# project whose CI posts screenshots to its pull requests.
+FEATURES = ("pypi-publication", "screenshots")
 # A key TOML allows unquoted.
 _BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 

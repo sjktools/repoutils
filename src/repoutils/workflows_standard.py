@@ -19,6 +19,9 @@ REPOSITORY = "sjktools/repoutils"
 SOURCE = f"https://github.com/{REPOSITORY}/tree/main/.github/workflows"
 PYPI_PUBLICATION = "pypi-publication"
 SCREENSHOTS = "screenshots"
+DOWNSTREAMS = "downstreams"
+# How a package other than repoutils adapts its copy of bump-downstream.yml.
+DOWNSTREAMS_SOURCE = f"https://github.com/{REPOSITORY}/blob/main/docs/downstream.md#adopting-the-workflow"
 # Not one to list in [tool.repoutils] features: a project has it when
 # [tool.repoutils.github-releases] has a table.
 GITHUB_RELEASES = "github-releases"
@@ -38,7 +41,7 @@ class Workflow:
     feature: str | None = None
     # Actions that only the feature makes standard in this workflow.
     feature_actions: tuple[tuple[str, str], ...] = ()
-    # Where to copy the workflow from, if not from repoutils' own workflows.
+    # Where to copy the workflow from, or how to adapt it, if not just from repoutils' own workflows.
     source: str | None = None
 
     def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
@@ -75,6 +78,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION),
     Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION),
     Workflow("attestations.yml", "Attestations", ("build-dist", "prepare-publish"), PYPI_PUBLICATION),
+    Workflow(
+        "bump-downstream.yml",
+        "Bump downstream",
+        ("downstream-plan", "downstream-bump", "downstream-push", "downstream-finish"),
+        DOWNSTREAMS,
+        source=DOWNSTREAMS_SOURCE,
+    ),
     Workflow(
         "bump-github-releases.yml",
         "Bump GitHub releases",

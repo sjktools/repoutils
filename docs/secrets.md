@@ -226,6 +226,9 @@ The `GITHUB_TOKEN` provided by GitHub Actions cannot have those permissions.
 `repoutils variables dump` prints the name of every variable in the repository as a `[tool.repoutils.variables]` table.
 It reads the variables from the API but omits their values from the output.
 
+In a project with the `downstreams` feature in the `features` setting of `[tool.repoutils]`, `actions` must list `DOWNSTREAM_REPOS`, which `bump-downstream.yml` reads (see [Bumping downstream projects](downstream.md)).
+Otherwise `variables check` and `variables check-workflows` fail, even with `--exit-zero`.
+
 `repoutils variables check-workflows` requires no GitHub token, just like `secrets check-workflows`.
 It scans `.github/workflows` for variable references written as `vars.NAME` or `vars['NAME']`.
 It fails if a workflow references a variable that no configured list names, or if a configured list names a variable that no workflow references.

@@ -2,7 +2,8 @@ name: Bump downstream
 
 # After a release reaches PyPI, opens a PR in each downstream repository that
 # the DOWNSTREAM_REPOS variable names (space-separated owner/name), bumping its
-# pins of repoutils to the release with `repoutils downstream bump --pr`. It
+# pins of this repository's package to the release with
+# `repoutils downstream bump --pr`. It
 # does nothing for a downstream that already pins the release, or that already
 # has that release's PR open. Before it changes anything, it checks that PyPI's
 # provenance names this repository as the release's trusted publisher.
@@ -24,6 +25,9 @@ name: Bump downstream
 # downstream's CI would run that branch's unreviewed code with the
 # downstream's secrets. Run it by hand with a dev version, and the commit its
 # build came from, to make a test run again.
+#
+# Another package can use a copy of this workflow: see "Adopting the workflow"
+# in docs/downstream.md.
 #
 # Four jobs, one composite action each, so the code that re-locks never runs
 # alongside a token that can push:

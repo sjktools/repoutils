@@ -11,9 +11,12 @@ comment-prefix = "repoutils"
 # The branch to compare with when there's no PR base.
 default-branch = "main"
 # The optional repoutils features this project uses: "pypi-publication" for a
-# package published to PyPI, and "screenshots" for a project whose CI posts
-# screenshots to pull requests. `repoutils check-justfile` and
-# `repoutils check-workflows` use them; see docs/checks.md.
+# package published to PyPI, "screenshots" for a project whose CI posts
+# screenshots to pull requests, and "downstreams" for a package published to
+# PyPI that opens bump pull requests in the projects that depend on it (it
+# needs "pypi-publication" too). `repoutils check-justfile`,
+# `repoutils check-workflows` and `repoutils variables` use them; see
+# docs/checks.md and docs/downstream.md.
 features = []
 
 # The names of the commit statuses `repoutils post-coverage-status` posts, and

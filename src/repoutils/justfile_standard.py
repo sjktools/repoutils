@@ -433,14 +433,6 @@ requirements-fix:
     {{ repoutils }} requirements-min-versions fix
 """,
     ),
-    _recipe(
-        "dependabot-relock",
-        """
-# Re-lock a Dependabot branch's uv.lock with this uv, from the base ref's uv.lock
-dependabot-relock base:
-    {{ repoutils }} dependabot-relock {{ base }}
-""",
-    ),
     _aggregate(
         "check",
         "# Run all checks, without fixing anything or running tests",

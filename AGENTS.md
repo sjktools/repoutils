@@ -192,7 +192,7 @@ The coverage jobs read the base commit's `pyproject.toml`.
 The `long-files` and `added-strings` actions check out the PR's head into `head/`, and read it only as data, with `--directory`.
 
 Windows isn't supported for development, as `[tool.uv] environments` leaves it out of `uv.lock`, though repoutils itself is pure Python.
-On Dependabot PRs, the `dependabot-fix` job re-locks with our uv and syncs the dependency minimums.
+On Dependabot PRs, the `dependabot-fix` job re-locks with our uv and syncs the dependency minimums, with the `dependabot-fix` action.
 The `dependabot-push` job then pushes the result with the `DEPENDABOT_FIX_TOKEN` secret (a Dependabot secret with contents write), so the push triggers CI.
 A job that runs a branch's code never references a token that can push to the repository, as code from an earlier step could read it from a later one.
 It hands its commits, as a Git bundle artifact, to a separate push job that runs nothing from the branch (`/autofix` does the same).

@@ -109,6 +109,9 @@ description = "Something isn't working"
 [[tool.repoutils.labels]]
 name = "dependencies"
 
+[[tool.repoutils.labels]]
+name = "type:maintenance"
+
 # The repository settings that `repoutils repo-settings` checks or changes (see docs/github-settings.md).
 [tool.repoutils.repo-settings]
 description = "Repository tooling for Python projects"

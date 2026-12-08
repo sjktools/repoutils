@@ -4,22 +4,48 @@ It reads block mappings and block sequences, with flow sequences and flow
 mappings of scalars on one line, and block scalars (``|`` and ``>``), whose
 text it keeps only roughly. Every scalar is a string, quoted or not, as the
 commands that use it compare names and never need a number or a boolean.
-It refuses anchors, aliases, tags, multi-line plain or flow scalars, and more
-than one document, with a YamlError that names the line, rather than read
-them wrongly. Stdlib-only, like every repoutils module.
+It refuses anchors, aliases, tags, multi-line plain or flow scalars, invalid
+escapes and more than one document, with a YamlError that names the line,
+rather than read them wrongly. Stdlib-only, like every repoutils module.
 """
 
-import json
 import re
 from dataclasses import dataclass
 
-from repoutils.workflows import without_comment
-
-# A mapping's key, plain or quoted, and the value on the same line, if any.
+# A mapping's key and the value on the same line, if any. After a quoted key,
+# the value may follow the colon without a space, as in {"a":"b"}; after a
+# plain key it can't, as a:b is a plain scalar.
 _KEY_RE = re.compile(
-    r"""(?P<key>"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'"#\[\]{},-][^:]*?|-[^\s:][^:]*?)"""
-    r"\s*:(?:\s+(?P<value>.*))?"
+    r"""(?P<quoted>"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*:(?:\s*(?P<quoted_value>\S.*))?"""
+    r"""|(?P<plain>[^\s'"#\[\]{},-][^:]*?|-[^\s:][^:]*?)\s*:(?:\s+(?P<value>.*))?"""
 )
+# The escapes of a double-quoted scalar that stand for one character.
+_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "\t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+    "N": "\x85",
+    "_": "\xa0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
+# The escapes of a double-quoted scalar that give a code point in hex, with their number of digits.
+_HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
+# The characters after which a quote opens a quoted scalar (with spaces between), as at
+# the start of a value, a sequence entry or a flow entry. Anywhere else, as in team's,
+# a quote is part of a plain scalar.
+_SCALAR_STARTS = (":", "-", "?", "[", "{", ",")
 
 
 class YamlError(ValueError):
@@ -40,22 +66,96 @@ def _is_item(text: str) -> bool:
     return text == "-" or text.startswith("- ")
 
 
+def _key_value(text: str) -> tuple[str, str | None] | None:
+    """The key, as written, and the value of a mapping entry, or None if text isn't one."""
+    match = _KEY_RE.fullmatch(text)
+    if not match:
+        return None
+    if match.group("quoted") is not None:
+        return match.group("quoted"), match.group("quoted_value")
+    return match.group("plain"), match.group("value")
+
+
+def _opens_quote(text: str, i: int) -> bool:
+    """Whether the quote at text[i] opens a quoted scalar, rather than being part of a plain one."""
+    before = text[:i].rstrip()
+    # A quoted key's value may follow its colon without a space, as in {"a":"b"}.
+    return not before or (text[i - 1] in " \t[{,:" and before.endswith(_SCALAR_STARTS))
+
+
+def _quoted_end(text: str, i: int) -> int:
+    """The index just after the quoted scalar that opens at text[i], or -1 if it isn't closed."""
+    quote = text[i]
+    j = i + 1
+    while j < len(text):
+        if quote == '"' and text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == quote:
+            # In single quotes, '' is a quote.
+            if quote == "'" and text[j + 1 : j + 2] == "'":
+                j += 2
+                continue
+            return j + 1
+        j += 1
+    return -1
+
+
+def without_comment(line: str) -> str:
+    """line up to its comment: a # that starts the line or follows whitespace, outside a quoted scalar."""
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char in "'\"" and _opens_quote(line, i):
+            end = _quoted_end(line, i)
+            if end < 0:
+                return line
+            i = end
+            continue
+        if char == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+        i += 1
+    return line
+
+
+def _double_quoted(body: str, number: int) -> str:
+    """The value of a double-quoted scalar, from the text between its quotes."""
+    out: list[str] = []
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if char != "\\":
+            out.append(char)
+            i += 1
+            continue
+        code = body[i + 1 : i + 2]
+        if code in _ESCAPES:
+            out.append(_ESCAPES[code])
+            i += 2
+            continue
+        digits = body[i + 2 : i + 2 + _HEX_ESCAPES.get(code, 0)]
+        if code not in _HEX_ESCAPES or len(digits) != _HEX_ESCAPES[code] or not re.fullmatch(r"[0-9A-Fa-f]+", digits):
+            raise YamlError(f"line {number}: invalid escape {body[i : i + 2 + len(digits)]!r}")
+        value = int(digits, 16)
+        if value > 0x10FFFF:
+            raise YamlError(f"line {number}: invalid escape {body[i : i + 2 + len(digits)]!r}")
+        out.append(chr(value))
+        i += 2 + len(digits)
+    return "".join(out)
+
+
 def scalar(text: str, number: int = 0) -> str:
     """A scalar's value: a quoted one without its quotes, and a plain one as it is."""
     text = text.strip()
     if text[:1] in "&*!|>[{@`%":
         raise YamlError(f"line {number}: can't read {text!r} (anchors, aliases, tags and flow values aren't supported)")
     if text.startswith('"'):
-        if len(text) < 2 or not text.endswith('"'):
-            raise YamlError(f"line {number}: unterminated string {text!r}")
-        try:
-            value = json.loads(text)
-        except ValueError:
-            value = text[1:-1]
-        return value if isinstance(value, str) else text[1:-1]
+        if _quoted_end(text, 0) != len(text):
+            raise YamlError(f"line {number}: can't read {text!r} as one string")
+        return _double_quoted(text[1:-1], number)
     if text.startswith("'"):
-        if len(text) < 2 or not text.endswith("'"):
-            raise YamlError(f"line {number}: unterminated string {text!r}")
+        if _quoted_end(text, 0) != len(text):
+            raise YamlError(f"line {number}: can't read {text!r} as one string")
         return text[1:-1].replace("''", "'")
     return text
 
@@ -63,25 +163,23 @@ def scalar(text: str, number: int = 0) -> str:
 def _split(text: str, number: int) -> list[str]:
     """A one-line flow collection's entries, split at each comma outside quotes."""
     parts = [""]
-    quote = ""
-    escaped = False
-    for char in text:
-        if escaped:
-            escaped = False
-        elif quote == '"' and char == "\\":
-            escaped = True
-        elif quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char in "[]{}":
-            raise YamlError(f"line {number}: can't read a nested flow collection")
-        elif char == ",":
-            parts.append("")
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in "'\"" and _opens_quote(text, i):
+            end = _quoted_end(text, i)
+            if end < 0:
+                raise YamlError(f"line {number}: unterminated string")
+            parts[-1] += text[i:end]
+            i = end
             continue
-        parts[-1] += char
-    if quote:
-        raise YamlError(f"line {number}: unterminated string")
+        if char in "[]{}":
+            raise YamlError(f"line {number}: can't read a nested flow collection")
+        if char == ",":
+            parts.append("")
+        else:
+            parts[-1] += char
+        i += 1
     entries = [part.strip() for part in parts]
     # A trailing comma is allowed.
     if entries and not entries[-1]:
@@ -101,11 +199,13 @@ def _flow(text: str, number: int) -> Node:
         return [scalar(entry, number) for entry in entries]
     mapping: dict[str, Node] = {}
     for entry in entries:
-        match = _KEY_RE.fullmatch(entry)
-        if not match:
+        pair = _key_value(entry)
+        if pair is None:
             raise YamlError(f"line {number}: can't read {entry!r} as a key and value")
-        value = match.group("value")
-        mapping[scalar(match.group("key"), number)] = None if value is None else scalar(value, number)
+        key = scalar(pair[0], number)
+        if key in mapping:
+            raise YamlError(f"line {number}: {key!r} is given twice")
+        mapping[key] = None if pair[1] is None else scalar(pair[1], number)
     return mapping
 
 
@@ -122,7 +222,7 @@ class _Parser:
         line = self.lines[self.i]
         if _is_item(line.text):
             return self.sequence(indent)
-        if _KEY_RE.fullmatch(line.text):
+        if _key_value(line.text) is not None:
             return self.mapping(indent)
         self.i += 1
         return self.value(line.text, line.number, indent)
@@ -164,14 +264,14 @@ class _Parser:
     def mapping(self, indent: int) -> dict[str, Node]:
         result: dict[str, Node] = {}
         while (line := self._next()) is not None and line.indent == indent and not _is_item(line.text):
-            match = _KEY_RE.fullmatch(line.text)
-            if not match:
+            pair = _key_value(line.text)
+            if pair is None:
                 raise YamlError(f"line {line.number}: can't read {line.text!r} as a key and value")
-            key = scalar(match.group("key"), line.number)
+            key = scalar(pair[0], line.number)
             if key in result:
                 raise YamlError(f"line {line.number}: {key!r} is given twice")
             self.i += 1
-            text = match.group("value")
+            text = pair[1]
             if text is not None:
                 result[key] = self.value(text, line.number, indent)
                 continue
@@ -190,16 +290,21 @@ class _Parser:
 def parse(text: str) -> Node:
     """The YAML document text, as dicts, lists and strings (None for an empty value or document)."""
     lines: list[_Line] = []
+    # Whether a ... has ended the document, after which only comments may follow.
+    ended = False
     for number, raw in enumerate(text.splitlines(), 1):
         content = without_comment(raw).rstrip()
         if not content.strip():
             continue
         stripped = content.lstrip(" ")
+        if ended or (stripped == "---" and lines):
+            raise YamlError(f"line {number}: can't read more than one document")
         if stripped.startswith("\t"):
             raise YamlError(f"line {number}: a tab in the indent")
-        if stripped in ("---", "..."):
-            if lines:
-                raise YamlError(f"line {number}: can't read more than one document")
+        if stripped == "...":
+            ended = True
+            continue
+        if stripped == "---":
             continue
         lines.append(_Line(number, len(content) - len(stripped), stripped))
     if not lines:

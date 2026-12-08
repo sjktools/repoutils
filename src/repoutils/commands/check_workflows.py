@@ -15,10 +15,11 @@ parser, and checks that each standard workflow:
 
 It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
 a pull request's earlier run when a new commit is pushed to it, with
-``cancel-in-progress: true`` and a ``group`` of ``ci.yml-`` and the pull
-request's number, and of ``github.run_id`` for any other run. Every workflow
-of a repository shares its groups, so a group copied from another workflow
-would cancel that workflow's runs. A group keeps only one pending
+``cancel-in-progress: true`` and the standard ``group``: ``ci.yml-`` and the
+pull request's number, and ``github.run_id`` for any other run. Every
+workflow of a repository shares its groups, so a group copied from another
+workflow would cancel that workflow's runs. The command can't evaluate an
+expression, so it requires the standard group's text, up to its spacing. A group keeps only one pending
 run, so any other group (such as ``github.ref``) on the default branch would
 drop the runs of commits that merge close together.
 
@@ -78,9 +79,6 @@ _LOCAL_RE = re.compile(r"[$.]/\.github/actions/([^/@\s]+)/?")
 # A top-level concurrency key, and a key with its value in its block.
 _CONCURRENCY_RE = re.compile(r"(['\"]?)concurrency\1\s*:\s*(.*)")
 _KEY_RE = re.compile(r"(['\"]?)([A-Za-z_-]+)\1\s*:\s*(.*)")
-# What the group of a run must name: the pull request's number on a pull request, and the run's own ID otherwise.
-_PR_NUMBER = "github.event.pull_request.number"
-_RUN_ID = "github.run_id"
 
 
 @dataclass(frozen=True)
@@ -208,6 +206,15 @@ def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     return found
 
 
+def concurrency_group(file: str) -> str:
+    """The standard concurrency group of the workflow in file. On a pull request, it's the
+    pull request's number, so a push cancels the run of its earlier commit, after the
+    workflow's file name, as every workflow of a repository shares its groups. Any other
+    run gets its own group, as a group keeps only one pending run."""
+    pull_request = f"format('{file}-{{0}}', github.event.pull_request.number)"
+    return f"${{{{ github.event_name == 'pull_request' && {pull_request} || github.run_id }}}}"
+
+
 def concurrency_problems(lines: list[str], file: str) -> list[str]:
     """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
     request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
@@ -233,19 +240,10 @@ def concurrency_problems(lines: list[str], file: str) -> list[str]:
         if key:
             values.setdefault(key.group(2), _unquote(key.group(3)))
     found: list[str] = []
-    group = values.get("group", "")
-    if _PR_NUMBER not in group or _RUN_ID not in group:
-        found.append(
-            f"has a `concurrency` `group` that isn't `{_PR_NUMBER}` on a pull request and `{_RUN_ID}` otherwise,"
-            " so it either doesn't cancel a pull request's earlier run or can cancel or drop a run on another branch"
-        )
-    # Groups are shared by every workflow of the repository, so a group copied from
-    # another workflow would cancel that workflow's runs, or have its runs cancelled.
-    if not re.search(rf"['\"]{re.escape(file)}-", group):
-        found.append(
-            f"has a `concurrency` `group` that doesn't start with `{file}-` on a pull request,"
-            " so it can share its group with another workflow and cancel that workflow's runs"
-        )
+    # Only the standard group, up to its spacing, as the command can't evaluate an expression.
+    standard = concurrency_group(file)
+    if " ".join(values.get("group", "").split()) != standard:
+        found.append(f"has a `concurrency` `group` other than the standard `{standard}`")
     if values.get("cancel-in-progress") != "true":
         found.append("doesn't set `cancel-in-progress: true` in its top-level `concurrency`")
     return found

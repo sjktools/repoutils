@@ -213,16 +213,16 @@ concurrency:
   cancel-in-progress: true
 ```
 
-The command requires these settings in the block:
+The command cannot evaluate an expression, so it requires this `group` exactly, apart from quotes and spacing, and `cancel-in-progress: true`.
+Each part of the group has a reason:
 
-- `cancel-in-progress: true`.
-- a `group` that names both `github.event.pull_request.number` and `github.run_id`.
-- a `group` that starts with `ci.yml-` on a pull request.
-  Every workflow of a repository shares its concurrency groups, so a group copied from another workflow without its file name changed would cancel that workflow's runs.
-
-Any run that is not for a pull request, such as a run on the default branch, then has a group of its own, and always finishes.
-A group keeps only one pending run, even without `cancel-in-progress`.
-So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
+- On a pull request, the group is the number of the pull request, so a push cancels the run of the earlier commit.
+  A group that also names `github.run_id` would never match the earlier run's group, and would cancel nothing.
+- The group starts with `ci.yml-`, because every workflow of a repository shares its concurrency groups.
+  A group copied from another workflow without its file name changed would cancel that workflow's runs.
+- Any run that is not for a pull request, such as a run on the default branch, has a group of its own, and always finishes.
+  A group keeps only one pending run, even without `cancel-in-progress`.
+  So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
 
 The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
 

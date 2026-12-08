@@ -6,6 +6,7 @@ import pytest
 from repoutils import config
 from repoutils.commands.check_workflows import (
     Settings,
+    concurrency_group,
     concurrency_problems,
     extras,
     main,
@@ -311,12 +312,10 @@ def ci(lines: list[str]) -> list[str]:
 
 def test_concurrency_problems() -> None:
     assert ci(lines(CONCURRENCY)) == []
-    quoted = (
-        "'concurrency':\n"
-        '  "group": \'${{ github.event.pull_request.number && format("ci.yml-{0}", github.event.pull_request.number)'
-        " || github.run_id }}'\n"
-    )
-    assert ci(lines(quoted + "  cancel-in-progress: 'true'\n")) == []
+    assert CONCURRENCY == f"concurrency:\n  group: {concurrency_group('ci.yml')}\n  cancel-in-progress: true\n"
+    # Quotes and spacing don't count.
+    spaced = CONCURRENCY.replace("group: ", "'group':   \"").replace("}}\n", '  }}"\n', 1)
+    assert ci(lines(spaced.replace("cancel-in-progress: true", "\"cancel-in-progress\": 'true'"))) == []
     # A job's own concurrency isn't the workflow's.
     assert ci(lines("jobs:\n  test:\n" + "".join(f"    {line}\n" for line in lines(CONCURRENCY)))) == [
         "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
@@ -324,32 +323,25 @@ def test_concurrency_problems() -> None:
     assert ci(lines("concurrency: ci-${{ github.ref }}\n")) == [
         "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
     ]
-    group = (
-        "has a `concurrency` `group` that isn't `github.event.pull_request.number` on a pull request and"
-        " `github.run_id` otherwise, so it either doesn't cancel a pull request's earlier run or can cancel"
-        " or drop a run on another branch"
-    )
-    name = (
-        "has a `concurrency` `group` that doesn't start with `ci.yml-` on a pull request,"
-        " so it can share its group with another workflow and cancel that workflow's runs"
-    )
+    group = f"has a `concurrency` `group` other than the standard `{concurrency_group('ci.yml')}`"
     cancel = "doesn't set `cancel-in-progress: true` in its top-level `concurrency`"
+    true = "  cancel-in-progress: true\n"
     # A group copied from another workflow, without its file name changed.
-    assert ci(lines(CONCURRENCY.replace("ci.yml-", "attestations.yml-"))) == [name]
-    assert concurrency_problems(lines(CONCURRENCY), "other.yml") == [name.replace("ci.yml", "other.yml")]
+    assert ci(lines(CONCURRENCY.replace("ci.yml-", "attestations.yml-"))) == [group]
+    assert concurrency_problems(lines(CONCURRENCY), "other.yml") == [group.replace("ci.yml", "other.yml")]
+    # A group by ref drops runs on main; one with the run ID on a pull request cancels nothing.
     by_ref = "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n"
-    assert ci(lines(by_ref + "  cancel-in-progress: true\n")) == [group, name]
-    by_run = "concurrency:\n  group: ${{ github.run_id }}\n"
-    assert ci(lines(by_run + "  cancel-in-progress: true\n")) == [group, name]
+    assert ci(lines(by_ref + true)) == [group]
+    with_run = "format('ci.yml-{0}-{1}', github.event.pull_request.number, github.run_id)"
+    assert ci(lines(CONCURRENCY.replace("format('ci.yml-{0}', github.event.pull_request.number)", with_run))) == [group]
+    # The command reads no folded scalar, so its group isn't the standard text.
+    folded = f"concurrency:\n  group: >-\n    {concurrency_group('ci.yml')}\n"
+    assert ci(lines(folded + true)) == [group]
     assert ci(lines(CONCURRENCY.replace("true", "false"))) == [cancel]
     expression = "${{ github.event_name == 'pull_request' }}"
-    assert ci(lines(CONCURRENCY.replace("true", expression))) == [cancel]
+    assert ci(lines(CONCURRENCY.replace("cancel-in-progress: true", f"cancel-in-progress: {expression}"))) == [cancel]
     # The block ends at the next top-level key, and a line in it that isn't a key counts for nothing.
-    assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [
-        group,
-        name,
-        cancel,
-    ]
+    assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
 
 
 def test_workflow_name() -> None:

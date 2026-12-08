@@ -13,6 +13,13 @@ parser, and checks that each standard workflow:
   copy of an older version of the workflow.
 - has each of its standard jobs, by id.
 
+It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
+a pull request's earlier run when a new commit is pushed to it, with
+``cancel-in-progress: true`` and a ``group`` of the pull request's number,
+and of ``github.run_id`` for any other run. A group keeps only one pending
+run, so any other group (such as ``github.ref``) on the default branch would
+drop the runs of commits that merge close together.
+
 It also checks that every workflow, standard or not, lays out its jobs in
 YAML's block style: a top-level ``jobs:`` on a line of its own, with no job
 written as a flow mapping on one line. repoutils reads workflows without a
@@ -66,6 +73,12 @@ _BLOCK_SCALAR_RE = re.compile(r"(\s*(?:-\s+)?)\S[^:]*:\s*[|>][0-9+-]*\s*")
 _REMOTE_RE = re.compile(rf"{re.escape(REPOSITORY)}/\.github/actions/([^/@\s]+)@\S+", re.IGNORECASE)
 # How repoutils' own workflows use its actions.
 _LOCAL_RE = re.compile(r"[$.]/\.github/actions/([^/@\s]+)/?")
+# A top-level concurrency key, and a key with its value in its block.
+_CONCURRENCY_RE = re.compile(r"(['\"]?)concurrency\1\s*:\s*(.*)")
+_KEY_RE = re.compile(r"(['\"]?)([A-Za-z_-]+)\1\s*:\s*(.*)")
+# What the group of a run must name: the pull request's number on a pull request, and the run's own ID otherwise.
+_PR_NUMBER = "github.event.pull_request.number"
+_RUN_ID = "github.run_id"
 
 
 @dataclass(frozen=True)
@@ -193,6 +206,42 @@ def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     return found
 
 
+def concurrency_problems(lines: list[str]) -> list[str]:
+    """What in the workflow's top-level ``concurrency`` keeps a push to a pull request
+    from cancelling the run of its earlier commit, or lets any other run be cancelled."""
+    for index, line in enumerate(lines):
+        match = _CONCURRENCY_RE.fullmatch(line.rstrip())
+        if match:
+            break
+    else:
+        return [
+            "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
+        ]
+    if match.group(2):
+        return [
+            "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
+        ]
+    values: dict[str, str] = {}
+    for line in lines[index + 1 :]:
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            break
+        key = _KEY_RE.fullmatch(line.strip())
+        if key:
+            values.setdefault(key.group(2), _unquote(key.group(3)))
+    found: list[str] = []
+    group = values.get("group", "")
+    if _PR_NUMBER not in group or _RUN_ID not in group:
+        found.append(
+            f"has a `concurrency` `group` that isn't `{_PR_NUMBER}` on a pull request and `{_RUN_ID}` otherwise,"
+            " so it either doesn't cancel a pull request's earlier run or can cancel or drop a run on another branch"
+        )
+    if values.get("cancel-in-progress") != "true":
+        found.append("doesn't set `cancel-in-progress: true` in its top-level `concurrency`")
+    return found
+
+
 def _lines(path: Path) -> list[str]:
     return [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
@@ -228,6 +277,8 @@ def problems(root: Path, settings: Settings) -> list[str]:
         for action in settings.actions(workflow):
             if action not in used:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
+        if workflow.cancels_superseded_runs:
+            found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines)]
         if workflow.file not in unreadable:
             ids = {job.id for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]

@@ -203,6 +203,21 @@ It fails when a standard workflow breaks one of these rules:
   In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
   `repoutils` takes no screenshots, so its `ci.yml` has neither job: copy them from the example in [Screenshots](pr-comments.md#screenshots).
 
+The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
+A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.
+`ci.yml` needs this top-level `concurrency` block:
+
+```yaml
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+```
+
+The command requires `cancel-in-progress: true`, and a `group` that names both `github.event.pull_request.number` and `github.run_id`.
+Any run that is not for a pull request, such as a run on the default branch, then has a group of its own, and always finishes.
+A group keeps only one pending run, even without `cancel-in-progress`.
+So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
+
 The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
 
 - The workflow has no top-level `jobs:` on a line of its own, such as `jobs: {build: {runs-on: ubuntu-latest}}`.

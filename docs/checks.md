@@ -189,10 +189,10 @@ It does not check a workflow that is not standard.
 | `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
 | `inspect-secrets.yml` | `Inspect Secrets` | `secrets-environments`, `inspect-secrets` |
 | `export-secrets.yml` | `Export Secrets` | `secrets-environments`, `export-secrets` |
-| `publish-pypi.yml` (with `pypi-publication`) | `Publish` | `prepare-publish` |
+| `publish-pypi.yml` (with `pypi-publication`) | `Publish` | `build-dist`, `prepare-publish` |
 | `bump-version.yml` (with `pypi-publication`) | `Bump Version` | `bump-version` |
 | `testpypi-comment.yml` (with `pypi-publication`) | `TestPyPI comment` | `testpypi-dispatch` |
-| `attestations.yml` (with `pypi-publication`) | `Attestations` | `prepare-publish` |
+| `attestations.yml` (with `pypi-publication`) | `Attestations` | `build-dist`, `prepare-publish` |
 | `bump-github-releases.yml` (with a table in `[tool.repoutils.github-releases]`) | `Bump GitHub releases` | `github-releases-bump` |
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
@@ -221,6 +221,7 @@ It reads the version from these steps:
 - A step that uses `astral-sh/setup-uv` gives the version of uv as its `version` input.
 - A step that uses `extractions/setup-just` gives the version of just as its `just-version` input.
 - A step that uses the `prepare-publish` or `setup-uv-just` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
+- A step that uses the `build-dist` action of this repository gives the version of uv as its `uv-version` input.
   If the step does not set an input, the action installs the version that repoutils pins, and `check-pins` fails.
 
 In a composite action, a step can take the version from an input of the action, as `${{ inputs.<name> }}`.

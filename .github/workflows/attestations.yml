@@ -11,10 +11,11 @@ name: Attestations
 # everything but the upload. Each run adds an entry to Sigstore's public
 # transparency log.
 #
-# Keep its build job in step with publish-pypi.yml's.
+# Its build job runs the build-dist action, as publish-pypi.yml's does.
 on:
   pull_request:
     paths:
+      - .github/actions/build-dist/**
       - .github/actions/prepare-publish/**
       - .github/workflows/attestations.yml
       - .github/workflows/publish-*.yml
@@ -49,22 +50,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # No cache, as in the publish job this mirrors.
-      - name: Set up uv and just
-        uses: $/.github/actions/setup-uv-just
-        with:
-          enable-cache: "false"
-
-      - name: Build package
-        run: just build
-
-      - name: Upload distributions
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
-          overwrite: true
+      # The same action publish-pypi.yml's build job runs.
+      - name: Build distributions
+        uses: $/.github/actions/build-dist
 
   attest:
     needs: build

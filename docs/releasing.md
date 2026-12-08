@@ -105,3 +105,48 @@ Each subcommand does nothing if its work is already done, so a rerun of a failed
 A push with a deploy key starts workflow runs, so the tag can trigger a workflow that publishes the release.
 Keep the deploy key in an environment that only the default branch can deploy to.
 A tag ruleset that lets only a deploy key create `v*` tags, and lets nobody update or delete them, then stops any other branch or token from tagging a release (see [Rulesets](github-settings.md#rulesets) and [Deploy keys](github-settings.md#deploy-keys)).
+
+## Building the distributions
+
+The build job of a Publish workflow (`publish-pypi.yml`) builds the sdist and wheel, which its publish jobs then publish.
+The `build-dist` composite action does the work of that job, so that every project builds the same way:
+
+```yaml
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build distributions
+        id: build
+        uses: sjktools/repoutils/.github/actions/build-dist@v<version>
+        with:
+          uv-version: "0.13.7"
+```
+
+The action takes these steps:
+
+1. It installs uv at the version of its `uv-version` input, which `check-pins` checks.
+   It uses no cache, so that nothing in a cache entry can reach what the job publishes.
+2. For a push of a tag, it fails unless the tag is `v<version>`, with the version from `pyproject.toml`.
+   The `check-tag` input changes when it checks, with `true` or `false`.
+3. For a run that someone starts by hand, it sets a dev version of the next patch release, numbered by the ID of the run, such as `0.4.1.dev123`.
+   It sets the version with `repoutils bump-version patch --dev <run ID>`, from its own commit with the `python3` of the runner.
+   The `dev-number` input gives another number, and an empty `dev-number` builds the version in `pyproject.toml`.
+4. It builds with `uv build`, and uploads `dist/` as the artifact `dist`.
+   The `prepare-publish` action of each publish job downloads that artifact.
+
+The action gives the version that it built as its `version` output.
+The ID of a run is unique in the repository, so each run that someone starts by hand gets its own version.
+TestPyPI never accepts the same version twice.
+A re-run of a run keeps the ID of the run.
+So once a dev version is on TestPyPI, re-run only the failed jobs, or start a new run.
+The test run of `bump-downstream.yml` works out the same dev version with `repoutils downstream plan`, which uses the same code (see [Bumping downstream projects](downstream.md)).
+
+Give the job no `id-token: write` permission, so that the build cannot get a token to publish or sign with.
+The Attestations workflow (`attestations.yml`) runs the same action in its build job, and `repoutils check-workflows` requires both workflows to use it.

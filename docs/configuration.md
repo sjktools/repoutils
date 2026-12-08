@@ -11,7 +11,8 @@ comment-prefix = "repoutils"
 # The branch to compare with when there's no PR base.
 default-branch = "main"
 # The optional repoutils features this project uses: "pypi-publication" is the
-# only one. `repoutils check-justfile` uses them; see docs/checks.md.
+# only one. `repoutils check-justfile` and `repoutils check-workflows` use
+# them; see docs/checks.md.
 features = []
 
 # The names of the commit statuses `repoutils post-coverage-status` posts, and
@@ -54,6 +55,11 @@ memory = "8G"
 [tool.repoutils.justfile]
 omit = ["prose-check"]
 omit-dependencies = { check = ["pyright"] }
+
+# The standard workflows and actions the project leaves out on purpose; see docs/checks.md.
+[tool.repoutils.workflows]
+omit = ["claude-code-review.yml"]
+omit-actions = { "ci.yml" = ["export-secrets-test"] }
 
 [tool.repoutils.lock-platforms]
 # "os" allows any arch, and "os:arch" allows one arch ("*" for any).

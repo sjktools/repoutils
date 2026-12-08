@@ -1,0 +1,59 @@
+"""The standard GitHub Actions workflows that ``repoutils check-workflows`` checks for.
+
+Each workflow has its file name in ``.github/workflows``, its ``name``, and
+the composite actions of repoutils that its jobs use. Commands find some of
+these workflows by file name (``repoutils autofix`` starts ``fix.yml``), and
+workflows find others by name (``fix-push.yml`` runs after ``PR Fixes``), so
+the command checks both. A workflow that lacks one of its actions is usually
+a copy of an older version of the workflow.
+
+A test checks that repoutils' own workflows meet the standard, so the
+standard and those workflows stay in step.
+"""
+
+from dataclasses import dataclass
+
+# The repository whose composite actions the standard workflows use.
+REPOSITORY = "sjktools/repoutils"
+# Where the standard workflows are, to copy one that's missing.
+SOURCE = f"https://github.com/{REPOSITORY}/tree/main/.github/workflows"
+PYPI_PUBLICATION = "pypi-publication"
+
+
+@dataclass(frozen=True)
+class Workflow:
+    file: str
+    name: str
+    # The composite actions of repoutils that the workflow must use.
+    actions: tuple[str, ...]
+    # The feature in [tool.repoutils] features that makes the workflow standard, or None if it always is.
+    feature: str | None = None
+    # Actions that only the feature makes standard in this workflow.
+    feature_actions: tuple[tuple[str, str], ...] = ()
+
+    def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
+        """The actions the workflow must use in a project with features."""
+        return self.actions + tuple(action for action, feature in self.feature_actions if feature in features)
+
+
+WORKFLOWS: tuple[Workflow, ...] = (
+    Workflow(
+        "ci.yml",
+        "CI",
+        ("install-gh-actions-lock", "export-secrets-test", "push-bundle"),
+        feature_actions=(("release-tag", PYPI_PUBLICATION),),
+    ),
+    Workflow("fix.yml", "PR Fixes", ("autofix-check", "autofix-merge", "install-gh-actions-lock")),
+    Workflow("fix-push.yml", "PR Fixes Push", ("autofix-resolve", "push-bundle", "post-comment")),
+    Workflow("autofix-comment.yml", "PR Fixes on comment", ("autofix-start", "autofix-relock")),
+    Workflow("claude.yml", "Claude Code", ("claude-route", "post-comment")),
+    Workflow("claude-code-review.yml", "Claude Code Review", ("claude-route", "post-comment")),
+    Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push")),
+    Workflow("inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets")),
+    Workflow("export-secrets.yml", "Export Secrets", ("secrets-environments", "export-secrets")),
+    Workflow("publish-pypi.yml", "Publish", ("prepare-publish",), PYPI_PUBLICATION),
+    Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION),
+    Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION),
+    Workflow("attestations.yml", "Attestations", ("prepare-publish",), PYPI_PUBLICATION),
+)
+BY_FILE = {workflow.file: workflow for workflow in WORKFLOWS}

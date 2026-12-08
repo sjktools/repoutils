@@ -48,6 +48,7 @@ GROUPS: dict[str, list[Command]] = {
         Command("git-config-setup", "git_config_setup", "Set the repo's local Git config (blame.ignoreRevsFile)"),
         Command("long-files", "long_files", "List files over the line limit, or post that to a PR"),
         Command("check-justfile", "check_justfile", "Check the justfile has the standard recipes and dependencies"),
+        Command("check-workflows", "check_workflows", "Check the project has the standard GitHub Actions workflows"),
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
     ],
     "GitHub Actions workflows": [

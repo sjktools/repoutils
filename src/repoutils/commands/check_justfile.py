@@ -41,8 +41,8 @@ points ``git blame`` at that file.
 With ``--extras``, it also lists what the justfile has beyond the standard:
 each recipe that isn't standard for the project (a module's by its path, such
 as ``tools::list``), and each alias whose own name isn't standard. A recipe
-that a standard alias names counts as standard. The list never fails the
-command.
+that a standard alias surely names counts as standard, and one that it may
+name is listed as such. The list never fails the command.
 
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
 still exits 1 if it can't run ``just`` or read its output, or if a setting is
@@ -90,6 +90,8 @@ class Justfile:
     eager: tuple[Any, ...] = ()
     path: Path = Path("justfile")
     bodies: dict[str, Any] = field(default_factory=dict)
+    # The aliases of modules, by path (such as ``tools::d``), each with its target's path.
+    module_aliases: dict[str, str] = field(default_factory=dict)
 
     def resolve(self, name: str) -> frozenset[str]:
         """The recipes that name may be, as a recipe or an alias, which is none if it's neither.
@@ -199,8 +201,27 @@ def _table(dump: dict[str, Any], key: str, default: dict[str, Any] | None = None
     return value
 
 
-def _add_recipes(module: Any, prefix: str, recipes: dict[str, tuple[str, ...]], bodies: dict[str, Any]) -> None:
-    """Add the recipes of module, and of the modules it has, to recipes and bodies, by path.
+def _aliases(module: dict[str, Any], prefix: str = "") -> dict[str, str]:
+    """The aliases of module, by name, each with its target, raising ValueError if one has none."""
+    aliases: dict[str, str] = {}
+    # The justfile itself always has the table, and only a module may leave it out.
+    for name, alias in _table(module, "aliases", {} if prefix else None).items():
+        target = alias.get("target") if isinstance(alias, dict) else None
+        if not isinstance(target, str):
+            raise ValueError(f"alias {prefix + name!r} has no target")
+        aliases[name] = target
+    return aliases
+
+
+def _add_recipes(
+    module: Any,
+    prefix: str,
+    recipes: dict[str, tuple[str, ...]],
+    bodies: dict[str, Any],
+    module_aliases: dict[str, str] | None = None,
+) -> None:
+    """Add the recipes of module, and of the modules it has, to recipes and bodies, by path,
+    and the aliases of the modules it has to module_aliases.
 
     prefix is the module's path and ``::``, or empty for the justfile itself.
     """
@@ -215,8 +236,11 @@ def _add_recipes(module: Any, prefix: str, recipes: dict[str, tuple[str, ...]], 
         # A dependency's path is relative to the module the recipe is in.
         recipes[prefix + name] = tuple(prefix + dependency["recipe"] for dependency in dependencies)
         bodies[prefix + name] = recipe.get("body", [])
+    if prefix and module_aliases is not None:
+        # An alias's target is relative to the module the alias is in.
+        module_aliases.update({prefix + name: prefix + target for name, target in _aliases(module, prefix).items()})
     for name, submodule in _table(module, "modules", {}).items():
-        _add_recipes(submodule, f"{prefix}{name}::", recipes, bodies)
+        _add_recipes(submodule, f"{prefix}{name}::", recipes, bodies, module_aliases)
 
 
 def parse_dump(text: str) -> Justfile:
@@ -229,13 +253,9 @@ def parse_dump(text: str) -> Justfile:
         raise ValueError("not a JSON object")
     recipes: dict[str, tuple[str, ...]] = {}
     bodies: dict[str, Any] = {}
-    _add_recipes(dump, "", recipes, bodies)
-    aliases: dict[str, str] = {}
-    for name, alias in _table(dump, "aliases").items():
-        target = alias.get("target") if isinstance(alias, dict) else None
-        if not isinstance(target, str):
-            raise ValueError(f"alias {name!r} has no target")
-        aliases[name] = target
+    module_aliases: dict[str, str] = {}
+    _add_recipes(dump, "", recipes, bodies, module_aliases)
+    aliases = _aliases(dump)
     assignments = _table(dump, "assignments")
     eager = tuple(
         assignment.get("value")
@@ -245,7 +265,7 @@ def parse_dump(text: str) -> Justfile:
     source = dump.get("source")
     if not isinstance(source, str):
         raise ValueError("'source' isn't a string")
-    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source), bodies)
+    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source), bodies, module_aliases)
 
 
 def read_justfile(just: str, path: str | None = None) -> Justfile:
@@ -387,21 +407,35 @@ def setup_problems(justfile: Justfile, settings: Settings) -> tuple[list[str], b
 
 def extras(justfile: Justfile, settings: Settings) -> list[str]:
     """What the justfile has beyond the standard: the recipes that aren't standard for the
-    project, and the aliases whose own names aren't standard."""
+    project, and the aliases whose own names aren't standard, a module's by path.
+
+    A recipe that a standard name's alias surely names is standard. One that such an alias
+    may name, as just gives an alias's target without its module's path, is listed as such.
+    """
     standard = {recipe.name for recipe in settings.standard()}
-    covered = {path for name in standard for path in justfile.resolve(name)}
+    covered: set[str] = set()
+    maybe: dict[str, str] = {}
+    for name in standard:
+        recipes = justfile.resolve(name)
+        if len(recipes) == 1:
+            covered |= recipes
+        else:
+            maybe.update({path: name for path in recipes})
     found: list[str] = []
     for path in sorted(set(justfile.recipes) - covered):
         recipe = BY_NAME.get(path)
-        if recipe is None:
+        if path in maybe:
+            why = f", which the alias `{maybe[path]}` may name"
+        elif recipe is None:
             why = ""
         elif recipe.name in settings.omit:
             why = f", which {WHERE} omit lists"
         else:
             why = f", standard only with the `{recipe.feature}` feature"
         found.append(f"`{path}`{why}")
+    aliases = {name: target for name, target in justfile.aliases.items() if name not in standard}
     found += [
-        f"alias `{name}` of `{target}`" for name, target in sorted(justfile.aliases.items()) if name not in standard
+        f"alias `{name}` of `{target}`" for name, target in sorted({**aliases, **justfile.module_aliases}.items())
     ]
     return found
 

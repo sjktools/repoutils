@@ -132,9 +132,11 @@ Pass `--extras` to also list what the justfile has beyond the standard:
 
 - each recipe that is not standard for the project, with the path of its module, such as `tools::list`, when it is in a module.
   The list says when the recipe is standard only with a feature that the project does not have, or when `omit` lists it.
-- each alias whose own name is not the name of a standard recipe.
+- each alias whose own name is not the name of a standard recipe, with the path of its module when it is in a module.
 
 A recipe that an alias with a standard name points to counts as standard.
+The output of `just` gives the target of an alias without the path of its module, so an alias can point to more than one recipe of the same name.
+The list then gives each of those recipes, and names the alias that may point to it.
 The list is for information, so it never changes the exit code.
 For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.

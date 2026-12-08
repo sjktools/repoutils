@@ -213,7 +213,7 @@ def extras(root: Path, settings: Settings) -> list[str]:
             named = f" ({name})" if name else ""
             other = BY_FILE.get(path.name)
             why = _why_not_standard(other, settings) if other else ""
-            listed = f": {_ids(ids)}" if ids else ", with no jobs"
+            listed = f": {_ids(ids)}" if ids else ", with no jobs that the command can read"
             found.append(f"{shown}{named}{why}{listed}")
             continue
         more = [job for job in ids if job not in workflow.standard_jobs(settings.features)]

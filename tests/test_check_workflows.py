@@ -76,7 +76,7 @@ def test_extras(tmp_path: Path) -> None:
         "`.github/workflows/bump-uv.yml` (Bump uv), which [tool.repoutils.workflows] omit lists: `bump`, `push`",
         "`.github/workflows/ci.yml` (CI) has more jobs than the standard: `deploy`, `lint`",
         "`.github/workflows/deploy.yaml` (Deploy): `ship`",
-        "`.github/workflows/empty.yml`, with no jobs",
+        "`.github/workflows/empty.yml`, with no jobs that the command can read",
     ]
     # The release job is standard only with pypi-publication.
     assert "`.github/workflows/ci.yml` (CI) has more jobs than the standard: `release`, `deploy`, `lint`" in extras(

@@ -514,6 +514,37 @@ def test_extras() -> None:
     assert extras(justfile, ALL_FEATURES) == ["`deploy`", "`tools::list`", "alias `d` of `deploy`"]
 
 
+def test_extras_with_ambiguous_and_module_aliases() -> None:
+    recipes = standard_recipes()
+    del recipes["sync"]
+    recipes |= {"tools::install": [], "other::install": [], "tools::deploy": []}
+    module = {
+        "recipes": {"deploy": {"dependencies": []}},
+        "aliases": {"d": {"target": "deploy"}},
+    }
+    data = json.loads(dump(recipes, {"sync": "install"}))
+    data["modules"] = {"tools": module, "other": {"recipes": {}}}
+    data["recipes"] = {name: recipe for name, recipe in data["recipes"].items() if "::" not in name}
+    data["modules"]["tools"]["recipes"]["install"] = {"dependencies": []}
+    data["modules"]["other"]["recipes"]["install"] = {"dependencies": []}
+    justfile = parse_dump(json.dumps(data))
+    assert justfile.module_aliases == {"tools::d": "tools::deploy"}
+    assert extras(justfile, ALL_FEATURES) == [
+        "`other::install`, which the alias `sync` may name",
+        "`tools::deploy`",
+        "`tools::install`, which the alias `sync` may name",
+        "alias `tools::d` of `tools::deploy`",
+    ]
+
+
+@pytest.mark.parametrize("module", [{"recipes": {}, "aliases": {"d": {}}}, {"recipes": {}, "aliases": []}])
+def test_bad_module_alias(module: dict[str, object]) -> None:
+    data = json.loads(dump(standard_recipes()))
+    data["modules"] = {"tools": module}
+    with pytest.raises(ValueError, match="alias"):
+        parse_dump(json.dumps(data))
+
+
 def test_repoutils_own_justfile_has_nothing_beyond_the_standard() -> None:
     assert extras(read_justfile("just", str(ROOT / "justfile")), Settings.from_config(ROOT)) == []
 

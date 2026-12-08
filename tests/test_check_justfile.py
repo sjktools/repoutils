@@ -260,10 +260,15 @@ def test_features_decide_the_standard() -> None:
         "screenshots-post",
         "github-releases-check",
         "github-releases-bump",
+        "templates-lint",
+        "templates-fmt",
+        "templates-fmt-check",
     ):
         del recipes[name]
     recipes["ci"] = ["lock-check", "sync", "check", "coverage"]
-    recipes["check"].remove("screenshots-dir-check")
+    for name in ("screenshots-dir-check", "templates-lint", "templates-fmt-check"):
+        recipes["check"].remove(name)
+    recipes["fix"].remove("templates-fmt")
     justfile = parse_dump(dump(recipes))
     assert problems(justfile, Settings()) == ([], [])
     found, missing = problems(justfile, Settings(features=frozenset({"pypi-publication"})))
@@ -279,6 +284,23 @@ def test_features_decide_the_standard() -> None:
     ]
     found, missing = problems(justfile, Settings(features=frozenset({config.GITHUB_RELEASES})))
     assert [recipe.name for recipe in missing] == ["github-releases-check", "github-releases-bump"]
+    found, missing = problems(justfile, Settings(features=frozenset({"djlint"})))
+    assert [recipe.name for recipe in missing] == ["templates-lint", "templates-fmt", "templates-fmt-check"]
+    assert found == [
+        "There's no `templates-lint` recipe or alias.",
+        "There's no `templates-fmt` recipe or alias.",
+        "There's no `templates-fmt-check` recipe or alias.",
+        "`check` doesn't reach `templates-lint`.",
+        "`check` doesn't reach `templates-fmt-check`.",
+        "`fix` doesn't reach `templates-fmt`.",
+    ]
+
+
+def test_djlint_fix_needs_its_check() -> None:
+    recipes = standard_recipes()
+    recipes["check"].remove("templates-fmt-check")
+    found, _ = problems(parse_dump(dump(recipes)), Settings())
+    assert found == ["`fix` reaches `templates-fmt`, so `check` must reach `templates-fmt-check`."]
 
 
 def test_github_releases_table_adds_its_recipes(tmp_path: Path) -> None:
@@ -530,6 +552,9 @@ def test_extras() -> None:
         "`screenshots-dir-check`, standard only with the `screenshots` feature",
         "`screenshots-post`, standard only with the `screenshots` feature",
         "`smoke`, standard only with the `pypi-publication` feature",
+        "`templates-fmt`, standard only with the `djlint` feature",
+        "`templates-fmt-check`, standard only with the `djlint` feature",
+        "`templates-lint`, standard only with the `djlint` feature",
         "`tools::list`",
         "alias `d` of `deploy`",
     ]
@@ -580,7 +605,7 @@ def test_main_lists_extras(
     (tmp_path / "dump.json").write_text(dump(recipes))
     just = fake_just(tmp_path, f"cat {tmp_path / 'dump.json'}")
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.repoutils]\nfeatures = ["pypi-publication", "screenshots"]\n'
+        '[tool.repoutils]\nfeatures = ["pypi-publication", "screenshots", "djlint"]\n'
         "[tool.repoutils.github-releases.tool]\nrepo = 'o/r'\n"
     )
     assert main(just, show_extras=True) == 0

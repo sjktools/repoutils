@@ -31,7 +31,9 @@ Which recipes are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``build``, ``check-attestations``,
 ``smoke`` and ``check-release`` (and ``ci``'s dependencies on ``build`` and
 ``smoke``), and ``screenshots`` adds ``screenshots-dir-check`` (and
-``check``'s dependency on it), ``screenshots-post`` and ``screenshots``. A
+``check``'s dependency on it), ``screenshots-post`` and ``screenshots``, and
+``djlint`` adds ``templates-lint`` and ``templates-fmt-check`` (and ``check``'s
+dependencies on them) and ``templates-fmt`` (and ``fix``'s dependency on it). A
 table in ``[tool.repoutils.github-releases]`` adds ``github-releases-check``
 and ``github-releases-bump``.
 ``[tool.repoutils.justfile]`` lists the standard recipes (``omit``) and

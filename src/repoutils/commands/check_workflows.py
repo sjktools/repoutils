@@ -42,7 +42,8 @@ WHERE = "[tool.repoutils.workflows]"
 _NAME_RE = re.compile(r"(['\"]?)name\1\s*:\s*(.*)")
 _USES_RE = re.compile(r"\s*(?:-\s+)?(['\"]?)uses\1\s*:\s*(.*)")
 # A key whose value is a block scalar (| or >, with any indicators), such as a step's `run: |`.
-_BLOCK_SCALAR_RE = re.compile(r"(\s*)(?:-\s+)?\S[^:]*:\s*[|>][0-9+-]*\s*")
+# Group 1 runs up to the key, so its length is the key's indent, even after a sequence's dash.
+_BLOCK_SCALAR_RE = re.compile(r"(\s*(?:-\s+)?)\S[^:]*:\s*[|>][0-9+-]*\s*")
 _REMOTE_RE = re.compile(rf"{re.escape(REPOSITORY)}/\.github/actions/([^/@\s]+)@\S+", re.IGNORECASE)
 # How repoutils' own workflows use its actions.
 _LOCAL_RE = re.compile(r"[$.]/\.github/actions/([^/@\s]+)/?")

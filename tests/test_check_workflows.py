@@ -106,13 +106,17 @@ def test_used_actions() -> None:
         "          script: >-",
         f"            uses: {REPOSITORY}/.github/actions/uv-bump@v1",
         f"      - 'uses': \"{REPOSITORY}/.github/actions/uv-bump-push@v1\"",
+        "      - name: |",
+        "          Release",
+        f"        uses: {REPOSITORY}/.github/actions/release-tag@v1",
     ]
-    assert used_actions(lines) == {"push-bundle", "post-comment", "uv-bump-push"}
+    assert used_actions(lines) == {"push-bundle", "post-comment", "uv-bump-push", "release-tag"}
     # Only repoutils' own workflows use its actions by path.
     assert used_actions(lines, upstream=True) == {
         "push-bundle",
         "post-comment",
         "uv-bump-push",
+        "release-tag",
         "autofix-check",
         "autofix-merge",
     }

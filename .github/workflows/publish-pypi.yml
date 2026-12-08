@@ -141,19 +141,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
       # No cache, so nothing a cache entry holds can reach what this publishes.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
         with:
-          version: "0.13.7"
-          enable-cache: false
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
+          enable-cache: "false"
 
       - name: Check release installs from TestPyPI
         env:
@@ -201,19 +193,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
       # No cache, so nothing a cache entry holds can reach what this publishes.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
         with:
-          version: "0.13.7"
-          enable-cache: false
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
+          enable-cache: "false"
 
       - name: Check release installs from PyPI
         env:

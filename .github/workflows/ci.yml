@@ -26,21 +26,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+      # Installs the uv and just that the project pins, and runs `just sync`.
+      # $/ names the workflow's own commit, which on a PR is the PR's, like
+      # the workflow file itself. The lockfile can't cover a ./ action.
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
         with:
-          version: "0.13.7"
           python-version: ${{ matrix.python-version }}
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
-      - name: Install dependencies
-        run: just sync
+          sync: "true"
 
       - name: Run tests
         run: just test
@@ -61,17 +54,9 @@ jobs:
           # Full history, for `just check`'s blame-ignore-revs-check.
           fetch-depth: 0
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
+      # `just sync` comes after lock-check, as it would update uv.lock.
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
 
       - name: Check lockfile is up to date
         run: just lock-check
@@ -120,20 +105,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Keep version in step with pyproject.toml's [tool.uv] required-version.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
         with:
-          version: "0.13.7"
-
-      # Keep just-version in step with the justfile's minimum-version.
-      - name: Install just
-        uses: extractions/setup-just@v4.0.0
-        with:
-          just-version: "1.58.0"
-
-      - name: Install dependencies
-        run: just sync
+          sync: "true"
 
       - name: Report coverage
         run: |

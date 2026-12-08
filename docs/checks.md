@@ -180,8 +180,8 @@ It does not check a workflow that is not standard.
 
 | File | `name` | Actions |
 | --- | --- | --- |
-| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
-| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock` |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `setup-uv-just`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
+| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
 | `claude.yml` | `Claude Code` | `claude-route`, `post-comment` |
@@ -218,7 +218,7 @@ It reads the version from these steps:
 
 - A step that uses `astral-sh/setup-uv` gives the version of uv as its `version` input.
 - A step that uses `extractions/setup-just` gives the version of just as its `just-version` input.
-- A step that uses the `prepare-publish` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
+- A step that uses the `prepare-publish` or `setup-uv-just` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
   If the step does not set an input, the action installs the version that repoutils pins, and `check-pins` fails.
 
 In a composite action, a step can take the version from an input of the action, as `${{ inputs.<name> }}`.
@@ -226,6 +226,38 @@ In a composite action, a step can take the version from an input of the action, 
 A step that uses that local action and sets the input must give the same version.
 
 `dependabot-uv bump` changes the version of uv in each of these places.
+
+### Setting up uv and just
+
+The `setup-uv-just` composite action installs uv and just at the versions that the project pins.
+The standard `ci.yml` and `fix.yml` use it in each job that runs the justfile, and `repoutils check-workflows` requires both workflows to use it.
+The job checks out the project before this step.
+The action takes these inputs:
+
+- `uv-version`: the version of uv, which `check-pins` checks.
+- `just-version`: the version of just, which `check-pins` checks.
+- `python-version`: the version of Python for uv to use, passed to `astral-sh/setup-uv`.
+  Leave it empty to use the `.python-version` file of the project.
+- `enable-cache`: `auto` (the default), `true` or `false`, passed to `astral-sh/setup-uv`.
+  Pass `false` in a job that builds or checks what the project publishes, so that nothing in a cache entry can reach it.
+- `sync`: `true` to run `just sync` after installing the tools.
+  The default is `false`, as a job such as `check-and-build` runs `just lock-check` before `just sync`.
+
+```yaml
+      - uses: actions/checkout@v<version>
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@v<version>
+        with:
+          uv-version: "0.13.7"
+          just-version: "1.58.0"
+          python-version: ${{ matrix.python-version }}
+          sync: "true"
+```
+
+A job that needs more setup, such as another tool, adds its own steps after this step.
 
 ## Checking actions against a locked package
 

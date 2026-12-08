@@ -3,7 +3,17 @@ from pathlib import Path
 
 import pytest
 
-from repoutils.commands.check_pins import PREPARE_PUBLISH, UV, just_minimum, main, minimums, pins, set_pins, steps
+from repoutils.commands.check_pins import (
+    PREPARE_PUBLISH,
+    SETUP_UV_JUST,
+    UV,
+    just_minimum,
+    main,
+    minimums,
+    pins,
+    set_pins,
+    steps,
+)
 from repoutils.config import ConfigError
 
 WORKFLOW = """\
@@ -356,35 +366,37 @@ def test_main_checks_callers_of_wrappers_of_a_checked_action(repo: Path, capsys:
     ]
 
 
-PUBLISH_WORKFLOW = f"""\
+PUBLISH_WORKFLOW = """\
 jobs:
   publish:
     steps:
-      - uses: {PREPARE_PUBLISH}@v1.0.0
+      - uses: {action}@v1.0.0
         with:
           uv-version: "0.13.6"
           just-version: "1.58.0"
-      - uses: {PREPARE_PUBLISH}@v1.0.0
+      - uses: {action}@v1.0.0
         with:
           just-version: "1.57.0"
-      - uses: other/repo/.github/actions/prepare-publish@v1.0.0
+      - uses: other/repo/.github/actions/{name}@v1.0.0
 """
 
 
-def test_main_checks_prepare_publish_inputs(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("action", [PREPARE_PUBLISH, SETUP_UV_JUST])
+def test_main_checks_repoutils_action_inputs(repo: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
+    workflow = PUBLISH_WORKFLOW.format(action=action, name=action.rsplit("/", 1)[1])
     # Its inputs count as steps pinning uv and just, so a project with no
     # setup-uv or setup-just step of its own passes.
-    passing = "\n".join(PUBLISH_WORKFLOW.splitlines()[:7]) + "\n"
+    passing = "\n".join(workflow.splitlines()[:7]) + "\n"
     (repo / ".github/workflows/publish.yml").write_text(passing)
     assert main(repo) == 0
     assert capsys.readouterr().out.startswith(
         "workflows and actions pin uv 0.13.6 in 1 steps and just 1.58.0 in 1 steps"
     )
-    (repo / ".github/workflows/publish.yml").write_text(PUBLISH_WORKFLOW)
+    (repo / ".github/workflows/publish.yml").write_text(workflow)
     assert main(repo) == 1
     assert capsys.readouterr().err.splitlines() == [
-        f".github/workflows/publish.yml: a {PREPARE_PUBLISH} step has no uv-version, not 0.13.6",
-        f".github/workflows/publish.yml: a {PREPARE_PUBLISH} step has just-version: 1.57.0, not 1.58.0",
+        f".github/workflows/publish.yml: a {action} step has no uv-version, not 0.13.6",
+        f".github/workflows/publish.yml: a {action} step has just-version: 1.57.0, not 1.58.0",
     ]
 
 

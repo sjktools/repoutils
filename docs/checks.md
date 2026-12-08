@@ -127,6 +127,15 @@ The command fails in these cases:
 
 The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
 It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
+
+Pass `--extras` to also list what the justfile has beyond the standard:
+
+- each recipe that is not standard for the project, with the path of its module, such as `tools::list`, when it is in a module.
+  The list says when the recipe is standard only with a feature that the project does not have, or when `omit` lists it.
+- each alias whose own name is not the name of a standard recipe.
+
+A recipe that an alias with a standard name points to counts as standard.
+The list is for information, so it never changes the exit code.
 For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.
 The command matches that assignment loosely, because projects run `repoutils` in different ways.
@@ -180,6 +189,16 @@ It fails when a standard workflow breaks one of these rules:
 
 The command does not compare anything else in a workflow, because projects differ in their branches, jobs and steps.
 It does not check a workflow that is not standard.
+
+Pass `--extras` to also list what the workflows have beyond the standard:
+
+- each workflow that is not standard for the project, with the IDs of its jobs.
+  The list says when the workflow is standard only with a feature that the project does not have, or when `omit` lists it.
+- each job of a standard workflow whose ID is not the ID of a standard job of that workflow.
+
+The standard jobs are the jobs of the same workflow in `repoutils` itself, and the `release` job of `ci.yml` is standard only with `pypi-publication`.
+The list is for information, so it never changes the exit code.
+With `--extras`, the command also reads each workflow that is not standard, and exits with code `1` even with `--exit-zero` when it cannot read one.
 
 | File | `name` | Actions |
 | --- | --- | --- |

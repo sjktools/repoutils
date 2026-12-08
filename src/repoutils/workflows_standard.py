@@ -1,14 +1,17 @@
 """The standard GitHub Actions workflows that ``repoutils check-workflows`` checks for.
 
-Each workflow has its file name in ``.github/workflows``, its ``name``, and
-the composite actions of repoutils that its jobs use. Commands find some of
+Each workflow has its file name in ``.github/workflows``, its ``name``, the
+composite actions of repoutils that its jobs use, and the ids of its jobs. Commands find some of
 these workflows by file name (``repoutils autofix`` starts ``fix.yml``), and
 workflows find others by name (``fix-push.yml`` runs after ``PR Fixes``), so
 the command checks both. A workflow that lacks one of its actions is usually
 a copy of an older version of the workflow.
 
-A test checks that repoutils' own workflows meet the standard, so the
-standard and those workflows stay in step.
+The command checks no job, as projects differ in their jobs: it reads the
+ids only to list, with ``--extras``, the jobs a project has beyond them.
+
+A test checks that repoutils' own workflows meet the standard, and have
+exactly its jobs, so the standard and those workflows stay in step.
 """
 
 from dataclasses import dataclass
@@ -43,10 +46,18 @@ class Workflow:
     feature_actions: tuple[tuple[str, str], ...] = ()
     # Where to copy the workflow from, or how to adapt it, if not just from repoutils' own workflows.
     source: str | None = None
+    # The ids of its standard jobs.
+    jobs: tuple[str, ...] = ()
+    # Jobs that only the feature makes standard in this workflow.
+    feature_jobs: tuple[tuple[str, str], ...] = ()
 
     def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
         """The actions the workflow must use in a project with features."""
         return self.actions + tuple(action for action, feature in self.feature_actions if feature in features)
+
+    def standard_jobs(self, features: frozenset[str]) -> tuple[str, ...]:
+        """The ids of the workflow's standard jobs in a project with features."""
+        return self.jobs + tuple(job for job, feature in self.feature_jobs if feature in features)
 
 
 WORKFLOWS: tuple[Workflow, ...] = (
@@ -65,25 +76,77 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "setup-uv-just",
         ),
         feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
+        jobs=(
+            "test",
+            "build",
+            "coverage",
+            "post-patch-coverage",
+            "post-coverage-status",
+            "long-files",
+            "added-strings",
+            "secrets-export",
+            "dependabot-fix",
+            "dependabot-push",
+        ),
+        feature_jobs=(("release", PYPI_PUBLICATION),),
     ),
-    Workflow("fix.yml", "PR Fixes", ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just")),
-    Workflow("fix-push.yml", "PR Fixes Push", ("autofix-resolve", "push-bundle", "post-comment")),
-    Workflow("autofix-comment.yml", "PR Fixes on comment", ("autofix-start", "autofix-relock")),
-    Workflow("claude.yml", "Claude Code", ("claude-route", "post-comment")),
-    Workflow("claude-code-review.yml", "Claude Code Review", ("claude-route", "post-comment")),
-    Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push")),
-    Workflow("inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets")),
-    Workflow("export-secrets.yml", "Export Secrets", ("secrets-environments", "export-secrets")),
-    Workflow("publish-pypi.yml", "Publish", ("build-dist", "prepare-publish"), PYPI_PUBLICATION),
-    Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION),
-    Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION),
-    Workflow("attestations.yml", "Attestations", ("build-dist", "prepare-publish"), PYPI_PUBLICATION),
+    Workflow(
+        "fix.yml",
+        "PR Fixes",
+        ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just"),
+        jobs=("fix",),
+    ),
+    Workflow(
+        "fix-push.yml",
+        "PR Fixes Push",
+        ("autofix-resolve", "push-bundle", "post-comment"),
+        jobs=("resolve", "push", "report"),
+    ),
+    Workflow(
+        "autofix-comment.yml",
+        "PR Fixes on comment",
+        ("autofix-start", "autofix-relock"),
+        jobs=("dispatch", "relock", "retry"),
+    ),
+    Workflow(
+        "claude.yml", "Claude Code", ("claude-route", "post-comment"), jobs=("route", "claude", "self-test-report")
+    ),
+    Workflow(
+        "claude-code-review.yml",
+        "Claude Code Review",
+        ("claude-route", "post-comment"),
+        jobs=("route", "claude-review"),
+    ),
+    Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),
+    Workflow(
+        "inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets"), jobs=("plan", "inspect")
+    ),
+    Workflow(
+        "export-secrets.yml", "Export Secrets", ("secrets-environments", "export-secrets"), jobs=("plan", "export")
+    ),
+    Workflow(
+        "publish-pypi.yml",
+        "Publish",
+        ("build-dist", "prepare-publish"),
+        PYPI_PUBLICATION,
+        jobs=("build", "publish-testpypi", "verify-testpypi", "publish-pypi", "verify-pypi"),
+    ),
+    Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION, jobs=("bump-version",)),
+    Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION, jobs=("dispatch",)),
+    Workflow(
+        "attestations.yml",
+        "Attestations",
+        ("build-dist", "prepare-publish"),
+        PYPI_PUBLICATION,
+        jobs=("build", "attest"),
+    ),
     Workflow(
         "bump-downstream.yml",
         "Bump downstream",
         ("downstream-plan", "downstream-bump", "downstream-push", "downstream-finish"),
         DOWNSTREAMS,
         source=DOWNSTREAMS_SOURCE,
+        jobs=("plan", "bump", "push", "finish"),
     ),
     Workflow(
         "bump-github-releases.yml",
@@ -91,6 +154,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         ("github-releases-bump",),
         GITHUB_RELEASES,
         source=GITHUB_RELEASES_SOURCE,
+        jobs=("bump",),
     ),
 )
 BY_FILE = {workflow.file: workflow for workflow in WORKFLOWS}

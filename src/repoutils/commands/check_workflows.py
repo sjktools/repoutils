@@ -26,6 +26,11 @@ bumps every table's pins. ``[tool.repoutils.workflows]``
 lists the standard workflows (``omit``) and actions (``omit-actions``) that
 the project leaves out on purpose.
 
+With ``--extras``, it also lists what the project's workflows have beyond
+the standard: each workflow that isn't standard, with its jobs, and each job
+of a standard workflow that isn't one of its standard jobs. The list never
+fails the command.
+
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
 still exits 1 if it can't read a workflow, or if a setting is bad.
 """
@@ -38,7 +43,7 @@ from pathlib import Path
 
 from repoutils import config
 from repoutils.docstrings import summary
-from repoutils.workflows import WORKFLOWS, without_comment
+from repoutils.workflows import WORKFLOWS, jobs, without_comment
 from repoutils.workflows_standard import BY_FILE, GITHUB_RELEASES, REPOSITORY, SOURCE, Workflow
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
@@ -183,15 +188,65 @@ def problems(root: Path, settings: Settings) -> list[str]:
     return found
 
 
-def main(exit_zero: bool = False, root: Path = Path()) -> int:
+def _why_not_standard(workflow: Workflow, settings: Settings) -> str:
+    """Why a workflow of the standard isn't standard for the project, for the list of extras."""
+    if workflow.file in settings.omit:
+        return f", which {WHERE} omit lists"
+    if workflow.feature == GITHUB_RELEASES:
+        return f", standard only with a table in [tool.repoutils.{GITHUB_RELEASES}]"
+    return f", standard only with the `{workflow.feature}` feature"
+
+
+def extras(root: Path, settings: Settings) -> list[str]:
+    """What root's workflows have beyond the standard: each workflow that isn't standard
+    for the project, with its jobs, and each standard workflow's jobs that aren't standard.
+    Raises OSError or UnicodeDecodeError if a workflow can't be read."""
+    standard = {workflow.file: workflow for workflow in settings.standard()}
+    found: list[str] = []
+    for path in sorted((root / WORKFLOWS).glob("*.y*ml")):
+        lines = [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        ids = [job.id for job in jobs(path.name, lines)]
+        shown = f"`{WORKFLOWS.as_posix()}/{path.name}`"
+        workflow = standard.get(path.name)
+        if workflow is None:
+            name = workflow_name(lines)
+            named = f" ({name})" if name else ""
+            other = BY_FILE.get(path.name)
+            why = _why_not_standard(other, settings) if other else ""
+            listed = f": {_ids(ids)}" if ids else ", with no jobs"
+            found.append(f"{shown}{named}{why}{listed}")
+            continue
+        more = [job for job in ids if job not in workflow.standard_jobs(settings.features)]
+        if more:
+            found.append(f"{shown} ({workflow.name}) has more jobs than the standard: {_ids(more)}")
+    return found
+
+
+def _ids(ids: list[str]) -> str:
+    return ", ".join(f"`{job}`" for job in ids)
+
+
+def _print_extras(found: list[str]) -> None:
+    if not found:
+        print("\nThe workflows have nothing beyond the standard.")
+        return
+    print("\nThe workflows have more than the standard:")
+    for extra in found:
+        print(f"- {extra}")
+
+
+def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False) -> int:
     settings = Settings.from_config(root)
     try:
         found = problems(root, settings)
+        more = extras(root, settings) if show_extras else None
     except (OSError, UnicodeDecodeError) as error:
         print(f"repoutils check-workflows: {error}", file=sys.stderr)
         return 1
     if not found:
         print("The project has the standard workflows, with their names and actions.")
+        if more is not None:
+            _print_extras(more)
         return 0
     print("The workflows break the standard:")
     for problem in found:
@@ -202,6 +257,8 @@ def main(exit_zero: bool = False, root: Path = Path()) -> int:
         f"\nList a standard workflow the project leaves out on purpose in {WHERE} omit,"
         " and a standard action in omit-actions."
     )
+    if more is not None:
+        _print_extras(more)
     return 0 if exit_zero else 1
 
 
@@ -212,5 +269,10 @@ def run(argv: list[str]) -> int:
         action="store_true",
         help="report, but exit 0 even if the workflows break the standard (not if one can't be read)",
     )
+    parser.add_argument(
+        "--extras",
+        action="store_true",
+        help="also list the workflows, and the jobs of standard workflows, that the project has beyond the standard",
+    )
     args = parser.parse_args(argv)
-    return main(args.exit_zero)
+    return main(args.exit_zero, show_extras=args.extras)

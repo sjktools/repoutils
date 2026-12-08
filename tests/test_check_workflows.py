@@ -4,12 +4,14 @@ from pathlib import Path
 import pytest
 
 from repoutils import config
-from repoutils.commands.check_workflows import Settings, main, problems, used_actions, workflow_name
+from repoutils.commands.check_workflows import Settings, extras, main, problems, used_actions, workflow_name
+from repoutils.workflows import workflow_jobs
 from repoutils.workflows_standard import (
     BY_FILE,
     DOWNSTREAMS_SOURCE,
     GITHUB_RELEASES,
     GITHUB_RELEASES_SOURCE,
+    PYPI_PUBLICATION,
     REPOSITORY,
     WORKFLOWS,
     Workflow,
@@ -20,8 +22,11 @@ FEATURES = frozenset(config.FEATURES) | {GITHUB_RELEASES}
 ALL_FEATURES = Settings(features=FEATURES)
 
 
-def write_workflow(root: Path, workflow: Workflow, features: frozenset[str], skip: str = "") -> None:
-    """Write a minimal copy of workflow that meets the standard, but without the action skip."""
+def write_workflow(
+    root: Path, workflow: Workflow, features: frozenset[str], skip: str = "", jobs: tuple[str, ...] = ()
+) -> None:
+    """Write a minimal copy of workflow that meets the standard, but without the action skip,
+    with the standard jobs and jobs (the first job has the steps)."""
     steps = "".join(
         f"      - uses: {REPOSITORY}/.github/actions/{action}@v1.0.0\n"
         for action in workflow.standard_actions(features)
@@ -29,7 +34,9 @@ def write_workflow(root: Path, workflow: Workflow, features: frozenset[str], ski
     )
     path = root / ".github" / "workflows" / workflow.file
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"name: {workflow.name}\non: push\njobs:\n  job:\n    steps:\n{steps}")
+    first, *rest = (*workflow.standard_jobs(features), *jobs) or ("job",)
+    others = "".join(f"  {job}:\n    runs-on: ubuntu-latest\n" for job in rest)
+    path.write_text(f"name: {workflow.name}\non: push\njobs:\n  {first}:\n    steps:\n{steps}{others}")
 
 
 def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
@@ -40,6 +47,74 @@ def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
 
 def test_repoutils_own_workflows_meet_the_standard() -> None:
     assert problems(ROOT, Settings.from_config(ROOT)) == []
+
+
+def test_repoutils_own_workflows_have_the_standard_jobs() -> None:
+    settings = Settings.from_config(ROOT)
+    found: dict[str, list[str]] = {}
+    for job in workflow_jobs(ROOT):
+        found.setdefault(job.file, []).append(job.id)
+    assert found == {workflow.file: list(workflow.standard_jobs(settings.features)) for workflow in settings.standard()}
+    assert extras(ROOT, settings) == []
+
+
+def test_extras(tmp_path: Path) -> None:
+    settings = Settings(features=frozenset({PYPI_PUBLICATION}), omit=frozenset({"bump-uv.yml"}))
+    write_standard(tmp_path, settings.features)
+    write_workflow(tmp_path, BY_FILE["ci.yml"], settings.features, jobs=("deploy", "lint"))
+    workflows = tmp_path / ".github" / "workflows"
+    (workflows / "deploy.yaml").write_text("name: Deploy\non: push\njobs:\n  ship:\n    runs-on: x\n")
+    (workflows / "empty.yml").write_text("on: push\n")
+    (workflows / "actions.lock").write_text("not a workflow\n")
+    write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], FEATURES)
+    write_workflow(tmp_path, BY_FILE["bump-github-releases.yml"], FEATURES)
+    assert extras(tmp_path, settings) == [
+        "`.github/workflows/bump-downstream.yml` (Bump downstream), standard only with the `downstreams`"
+        " feature: `plan`, `bump`, `push`, `finish`",
+        "`.github/workflows/bump-github-releases.yml` (Bump GitHub releases), standard only with a table in"
+        " [tool.repoutils.github-releases]: `bump`",
+        "`.github/workflows/bump-uv.yml` (Bump uv), which [tool.repoutils.workflows] omit lists: `bump`, `push`",
+        "`.github/workflows/ci.yml` (CI) has more jobs than the standard: `deploy`, `lint`",
+        "`.github/workflows/deploy.yaml` (Deploy): `ship`",
+        "`.github/workflows/empty.yml`, with no jobs",
+    ]
+    # The release job is standard only with pypi-publication.
+    assert "`.github/workflows/ci.yml` (CI) has more jobs than the standard: `release`, `deploy`, `lint`" in extras(
+        tmp_path, Settings()
+    )
+
+
+def test_main_lists_extras(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_standard(tmp_path, frozenset())
+    assert main(root=tmp_path, show_extras=True) == 0
+    assert capsys.readouterr().out.endswith("\nThe workflows have nothing beyond the standard.\n")
+    (tmp_path / ".github" / "workflows" / "deploy.yml").write_text("name: Deploy\njobs:\n  ship:\n    a: b\n")
+    assert main(root=tmp_path) == 0
+    assert "Deploy" not in capsys.readouterr().out
+    assert main(root=tmp_path, show_extras=True) == 0
+    assert capsys.readouterr().out.endswith(
+        "\nThe workflows have more than the standard:\n- `.github/workflows/deploy.yml` (Deploy): `ship`\n"
+    )
+    # The extras never change the exit code, which the problems decide.
+    (tmp_path / ".github" / "workflows" / "bump-uv.yml").unlink()
+    assert main(root=tmp_path, show_extras=True) == 1
+    out = capsys.readouterr().out
+    assert "- There's no `.github/workflows/bump-uv.yml` (Bump uv)." in out
+    assert out.endswith("- `.github/workflows/deploy.yml` (Deploy): `ship`\n")
+    assert main(exit_zero=True, root=tmp_path, show_extras=True) == 0
+
+
+def test_unreadable_extra_workflow_fails_even_with_exit_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_standard(tmp_path, frozenset())
+    (tmp_path / ".github" / "workflows" / "deploy.yml").write_bytes(b"name: \xff\n")
+    assert main(exit_zero=True, root=tmp_path) == 0
+    capsys.readouterr()
+    assert main(exit_zero=True, root=tmp_path, show_extras=True) == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("repoutils check-workflows: ")
+    assert captured.out == ""
 
 
 def test_standard_workflows_pass(tmp_path: Path) -> None:

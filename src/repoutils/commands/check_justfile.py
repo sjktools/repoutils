@@ -38,6 +38,12 @@ Omitting ``blame-ignore-revs-check`` also skips the checks of the eager
 assignment and of ``.git-blame-ignore-revs``, as ``git-config-setup`` only
 points ``git blame`` at that file.
 
+With ``--extras``, it also lists what the justfile has beyond the standard:
+each recipe that isn't standard for the project (a module's by its path, such
+as ``tools::list``), and each alias whose own name isn't standard. A recipe
+that a standard alias names counts as standard. The list never fails the
+command.
+
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
 still exits 1 if it can't run ``just`` or read its output, or if a setting is
 bad.
@@ -379,7 +385,39 @@ def setup_problems(justfile: Justfile, settings: Settings) -> tuple[list[str], b
     return found, no_setup
 
 
-def main(just: str = "just", exit_zero: bool = False, justfile_path: str | None = None) -> int:
+def extras(justfile: Justfile, settings: Settings) -> list[str]:
+    """What the justfile has beyond the standard: the recipes that aren't standard for the
+    project, and the aliases whose own names aren't standard."""
+    standard = {recipe.name for recipe in settings.standard()}
+    covered = {path for name in standard for path in justfile.resolve(name)}
+    found: list[str] = []
+    for path in sorted(set(justfile.recipes) - covered):
+        recipe = BY_NAME.get(path)
+        if recipe is None:
+            why = ""
+        elif recipe.name in settings.omit:
+            why = f", which {WHERE} omit lists"
+        else:
+            why = f", standard only with the `{recipe.feature}` feature"
+        found.append(f"`{path}`{why}")
+    found += [
+        f"alias `{name}` of `{target}`" for name, target in sorted(justfile.aliases.items()) if name not in standard
+    ]
+    return found
+
+
+def _print_extras(found: list[str]) -> None:
+    if not found:
+        print("\nThe justfile has nothing beyond the standard.")
+        return
+    print("\nThe justfile has more than the standard:")
+    for extra in found:
+        print(f"- {extra}")
+
+
+def main(
+    just: str = "just", exit_zero: bool = False, justfile_path: str | None = None, show_extras: bool = False
+) -> int:
     settings = Settings.from_config()
     try:
         justfile = read_justfile(just, justfile_path)
@@ -391,6 +429,8 @@ def main(just: str = "just", exit_zero: bool = False, justfile_path: str | None 
     found += more
     if not found:
         print("The justfile has the standard recipes, dependencies and Git setup.")
+        if show_extras:
+            _print_extras(extras(justfile, settings))
         return 0
     print("The justfile breaks the standard:")
     for problem in found:
@@ -405,6 +445,8 @@ def main(just: str = "just", exit_zero: bool = False, justfile_path: str | None 
         f"\nList a standard recipe the project leaves out on purpose in {WHERE} omit,"
         " and a standard dependency in omit-dependencies."
     )
+    if show_extras:
+        _print_extras(extras(justfile, settings))
     return 0 if exit_zero else 1
 
 
@@ -419,5 +461,10 @@ def run(argv: list[str]) -> int:
         action="store_true",
         help="report, but exit 0 even if the justfile breaks the standard (not if it can't be read)",
     )
+    parser.add_argument(
+        "--extras",
+        action="store_true",
+        help="also list the recipes and aliases that the justfile has beyond the standard",
+    )
     args = parser.parse_args(argv)
-    return main(args.just, args.exit_zero, args.justfile)
+    return main(args.just, args.exit_zero, args.justfile, args.extras)

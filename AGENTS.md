@@ -99,7 +99,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/workflows_standard.py` is the standard workflows that `check-workflows` checks for: each one's file name, `name` and the composite actions it uses.
-  A test checks that this repository's workflows meet it, so change the two together.
+  It also gives each one's job IDs, which `check-workflows --extras` reads to list the jobs beyond them.
+  A test checks that this repository's workflows meet it and have exactly its jobs, so change the two together.
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.

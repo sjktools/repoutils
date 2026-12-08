@@ -1,9 +1,10 @@
 """Check that every workflow or local composite action step that installs uv
 or just pins the version the project requires: pyproject.toml's [tool.uv]
 required-version minimum and the justfile's minimum-version. That covers a
-step that uses repoutils' prepare-publish action, which installs both, and a
-local composite action's input that a step's version comes from, through its
-default and any step that uses the action and sets the input. A
+step that uses repoutils' prepare-publish or setup-uv-just action, which
+install both, and a local composite action's input that a step's version comes
+from, through its default and any step that uses the action and sets the
+input. A
 Dockerfile's ghcr.io/astral-sh/uv stage, if there is one, must use that uv
 too.
 
@@ -28,14 +29,15 @@ from repoutils.docstrings import summary
 UV = ("astral-sh/setup-uv", "version")
 JUST = ("extractions/setup-just", "just-version")
 
-# repoutils' own action that installs uv and just, at the versions its inputs give.
+# repoutils' own actions that install uv and just, at the versions their inputs give.
 PREPARE_PUBLISH = "sjktools/repoutils/.github/actions/prepare-publish"
+SETUP_UV_JUST = "sjktools/repoutils/.github/actions/setup-uv-just"
 # Every step that pins uv's or just's version, by the action it uses and that
-# action's input. A step that uses PREPARE_PUBLISH without the input installs
-# repoutils' own pin, which only matches the project's by chance.
+# action's input. A step that uses PREPARE_PUBLISH or SETUP_UV_JUST without the
+# input installs repoutils' own pin, which only matches the project's by chance.
 PINS: dict[tuple[str, str], list[tuple[str, str]]] = {
-    UV: [UV, (PREPARE_PUBLISH, "uv-version")],
-    JUST: [JUST, (PREPARE_PUBLISH, "just-version")],
+    UV: [UV, (PREPARE_PUBLISH, "uv-version"), (SETUP_UV_JUST, "uv-version")],
+    JUST: [JUST, (PREPARE_PUBLISH, "just-version"), (SETUP_UV_JUST, "just-version")],
 }
 
 _STEP_RE = re.compile(r"^(?P<indent>\s*)- ")

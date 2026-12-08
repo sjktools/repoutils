@@ -1,0 +1,65 @@
+name: Set up uv and just
+description: >-
+  Installs uv and just at the versions the project pins, and optionally runs
+  `just sync`.
+
+# Most jobs of the standard workflows start with these steps. The calling job
+# checks out the project first, as `just sync` reads its justfile.
+#
+# Another project that uses this action passes its own pins as uv-version and
+# just-version, which its `repoutils check-pins` checks as it checks its
+# setup-uv and setup-just steps. A job that needs more setup, such as another
+# tool, adds its own steps after this one.
+inputs:
+  uv-version:
+    description: The uv to install, the minimum in the project's [tool.uv] required-version.
+    required: false
+    # Keep in step with pyproject.toml's [tool.uv] required-version, which
+    # check-pins checks.
+    default: "0.13.7"
+  just-version:
+    description: The just to install, the project's justfile's minimum-version.
+    required: false
+    # Keep in step with the justfile's minimum-version, which check-pins checks.
+    default: "1.58.0"
+  python-version:
+    description: The Python for uv to use, as setup-uv's python-version, or empty for the project's .python-version.
+    required: false
+    default: ""
+  enable-cache:
+    description: setup-uv's enable-cache, `auto`, `true` or `false`. Pass `false` in a job whose output is published.
+    required: false
+    default: "auto"
+  sync:
+    description: "`true` to run `just sync` after installing uv and just."
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      if: inputs.sync != 'true' && inputs.sync != 'false'
+      shell: bash
+      env:
+        SYNC: ${{ inputs.sync }}
+      run: |
+        echo "::error::sync must be true or false, not $SYNC"
+        exit 1
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.0
+      with:
+        version: ${{ inputs.uv-version }}
+        python-version: ${{ inputs.python-version }}
+        enable-cache: ${{ inputs.enable-cache }}
+
+    - name: Install just
+      uses: extractions/setup-just@v4.0.0
+      with:
+        just-version: ${{ inputs.just-version }}
+
+    - name: Install dependencies
+      if: inputs.sync == 'true'
+      shell: bash
+      run: just sync

@@ -213,7 +213,13 @@ concurrency:
   cancel-in-progress: true
 ```
 
-The command requires `cancel-in-progress: true`, and a `group` that names both `github.event.pull_request.number` and `github.run_id`.
+The command requires these settings in the block:
+
+- `cancel-in-progress: true`.
+- a `group` that names both `github.event.pull_request.number` and `github.run_id`.
+- a `group` that starts with `ci.yml-` on a pull request.
+  Every workflow of a repository shares its concurrency groups, so a group copied from another workflow without its file name changed would cancel that workflow's runs.
+
 Any run that is not for a pull request, such as a run on the default branch, then has a group of its own, and always finishes.
 A group keeps only one pending run, even without `cancel-in-progress`.
 So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.

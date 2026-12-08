@@ -15,8 +15,10 @@ parser, and checks that each standard workflow:
 
 It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
 a pull request's earlier run when a new commit is pushed to it, with
-``cancel-in-progress: true`` and a ``group`` of the pull request's number,
-and of ``github.run_id`` for any other run. A group keeps only one pending
+``cancel-in-progress: true`` and a ``group`` of ``ci.yml-`` and the pull
+request's number, and of ``github.run_id`` for any other run. Every workflow
+of a repository shares its groups, so a group copied from another workflow
+would cancel that workflow's runs. A group keeps only one pending
 run, so any other group (such as ``github.ref``) on the default branch would
 drop the runs of commits that merge close together.
 
@@ -206,9 +208,9 @@ def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     return found
 
 
-def concurrency_problems(lines: list[str]) -> list[str]:
-    """What in the workflow's top-level ``concurrency`` keeps a push to a pull request
-    from cancelling the run of its earlier commit, or lets any other run be cancelled."""
+def concurrency_problems(lines: list[str], file: str) -> list[str]:
+    """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
+    request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
     for index, line in enumerate(lines):
         match = _CONCURRENCY_RE.fullmatch(line.rstrip())
         if match:
@@ -236,6 +238,13 @@ def concurrency_problems(lines: list[str]) -> list[str]:
         found.append(
             f"has a `concurrency` `group` that isn't `{_PR_NUMBER}` on a pull request and `{_RUN_ID}` otherwise,"
             " so it either doesn't cancel a pull request's earlier run or can cancel or drop a run on another branch"
+        )
+    # Groups are shared by every workflow of the repository, so a group copied from
+    # another workflow would cancel that workflow's runs, or have its runs cancelled.
+    if not re.search(rf"['\"]{re.escape(file)}-", group):
+        found.append(
+            f"has a `concurrency` `group` that doesn't start with `{file}-` on a pull request,"
+            " so it can share its group with another workflow and cancel that workflow's runs"
         )
     if values.get("cancel-in-progress") != "true":
         found.append("doesn't set `cancel-in-progress: true` in its top-level `concurrency`")
@@ -278,7 +287,7 @@ def problems(root: Path, settings: Settings) -> list[str]:
             if action not in used:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
         if workflow.cancels_superseded_runs:
-            found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines)]
+            found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
         if workflow.file not in unreadable:
             ids = {job.id for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]

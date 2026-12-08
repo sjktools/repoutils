@@ -84,6 +84,76 @@ jobs:
 Do not run `dependabot-uv check` in pull request CI.
 A new `uv` version for Dependabot would then make unrelated pull requests fail.
 
+## Fixing Dependabot pull requests
+
+The `dependabot-fix` composite action fixes the lock file of a Dependabot pull request, and `repoutils check-workflows` requires `ci.yml` to use it.
+The action makes these changes on the head of the pull request:
+
+1. `dependabot-relock` re-locks `uv.lock` with the `uv` of the project, because the newer `uv` of Dependabot can change lines that the bump does not need.
+2. `requirements-min-versions fix` sets the dependency minimums in `pyproject.toml` to the versions in `uv.lock`.
+3. `uv lock` updates `uv.lock` for the new minimums.
+
+If these steps change `pyproject.toml` or `uv.lock`, the action commits the change, uploads the commit as a Git bundle in the artifact `dependabot-fix`, and sets the output `head` to the commit.
+A second job pushes the bundle with the `push-bundle` action:
+
+```yaml
+  dependabot-fix:
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      head: ${{ steps.fix.outputs.head }}
+    steps:
+      - uses: actions/checkout@...
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The minimum in pyproject.toml's [tool.uv] required-version.
+      - uses: astral-sh/setup-uv@...
+        with:
+          version: "0.13.7"
+
+      - id: fix
+        uses: sjktools/repoutils/.github/actions/dependabot-fix@v<version>
+
+  dependabot-push:
+    needs: dependabot-fix
+    if: needs.dependabot-fix.outputs.head
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@...
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: sjktools/repoutils/.github/actions/push-bundle@v<version>
+        with:
+          token: ${{ secrets.DEPENDABOT_FIX_TOKEN }}
+          artifact: dependabot-fix
+          branch: ${{ github.head_ref }}
+          start: ${{ github.event.pull_request.head.sha }}
+          expected-head: ${{ needs.dependabot-fix.outputs.head }}
+          single-commit: "true"
+          allow-paths: |
+            pyproject.toml
+            uv.lock
+```
+
+- `uv lock` can build the source distribution of a bumped dependency, which runs code from that dependency.
+  So the `dependabot-fix` job must not use a token that can write, and the action takes no token.
+- Check out the head of the pull request with its full history, because `dependabot-relock` reads `uv.lock` at the merge base with the base branch.
+  The action fails if the checkout is not at the `commit` input, or if the `base` input is not fetched.
+- By default, the action reads the head commit and the base branch of the pull request from the `pull_request` event.
+- The action runs `repoutils` from its own commit with the `python3` of the runner, so the project needs no `repoutils` installed, and no `just`.
+- The `push-bundle` action pushes only one commit on the head of the pull request, which changes only `pyproject.toml` and `uv.lock`.
+- `DEPENDABOT_FIX_TOKEN` is a Dependabot secret with the Contents `write` permission.
+  A push with `GITHUB_TOKEN` would start no CI run for the fixed commit.
+
 ## Merging Dependabot pull requests
 
 `dependabot-merge` merges the open Dependabot pull requests one at a time.

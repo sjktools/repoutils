@@ -1,0 +1,106 @@
+name: Dependabot fix
+description: >-
+  On a Dependabot branch, re-locks uv.lock with the project's uv
+  (`repoutils dependabot-relock`), syncs the dependency minimums in
+  pyproject.toml with uv.lock (`repoutils requirements-min-versions fix`), and
+  commits the result. If that changed anything, it uploads the commit as a Git
+  bundle for the push-bundle action, and outputs the commit as head.
+
+# The dependabot-fix job of ci.yml (see docs/dependabot.md). Re-locking can
+# build a bumped dependency's sdist, which runs its code, so the job must hold
+# no token that can write, and this action takes none. A separate job pushes
+# the bundle with the push-bundle action. The action runs repoutils from its
+# own commit, with the runner's python3, so the project needs no repoutils
+# installed. The caller checks out the pull request's head with full history
+# (actions/checkout with fetch-depth 0 and persist-credentials false), for the
+# merge base with the base branch, and installs the project's uv with setup-uv.
+inputs:
+  commit:
+    description: >-
+      The commit to fix, which must be checked out. By default, the pull
+      request's head from the event, which the push job pushes onto.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  base:
+    description: >-
+      The branch whose uv.lock, at its merge base with the commit, Dependabot
+      started from. By default, the pull request's base branch.
+    required: false
+    default: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+  artifact:
+    description: >-
+      The name of the artifact to upload the bundle as, in the file
+      <artifact>.bundle. Pass the same name to the push-bundle action.
+    required: false
+    default: dependabot-fix
+outputs:
+  head:
+    description: The commit the action made, or empty if nothing changed.
+    value: ${{ steps.commit.outputs.head }}
+
+runs:
+  using: composite
+  steps:
+    # The push job pushes the bundle onto the commit it was given, so this
+    # must have fixed that commit.
+    - name: Check the checkout
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        BASE: ${{ inputs.base }}
+      run: |
+        if [ -z "$COMMIT" ] || [ -z "$BASE" ]; then
+          echo "::error::commit and base must be set: give them, or run the action on a pull_request event."
+          exit 1
+        fi
+        if [ "$(git rev-parse HEAD)" != "$(git rev-parse --verify --quiet "$COMMIT^{commit}")" ]; then
+          echo "::error::The checkout isn't at $COMMIT: check it out with actions/checkout and that ref."
+          exit 1
+        fi
+        if ! git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null; then
+          echo "::error::$BASE isn't fetched: check out with actions/checkout and fetch-depth 0."
+          exit 1
+        fi
+
+    # Dependabot's uv may write uv.lock in a newer format than the project's,
+    # changing lines unrelated to the bump, so redo its version changes with
+    # the project's uv. Then re-lock, as syncing the minimums changes
+    # pyproject.toml.
+    - name: Re-lock and sync the dependency minimums
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        python3 -m repoutils dependabot-relock "$BASE"
+        python3 -m repoutils requirements-min-versions fix
+        uv lock
+
+    - name: Commit if needed
+      id: commit
+      shell: bash
+      env:
+        ARTIFACT: ${{ inputs.artifact }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        start="$(git rev-parse HEAD)"
+        git add pyproject.toml uv.lock
+        if git diff --staged --quiet; then
+          echo "No changes to commit"
+        else
+          git commit -m "chore: re-lock with pinned uv and sync dependency minimum versions"
+          mkdir -p "$RUNNER_TEMP/dependabot-fix"
+          git bundle create "$RUNNER_TEMP/dependabot-fix/$ARTIFACT.bundle" "$start..HEAD"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload the fix
+      if: steps.commit.outputs.head
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/dependabot-fix/${{ inputs.artifact }}.bundle
+        retention-days: 1
+        if-no-files-found: error

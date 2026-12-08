@@ -202,10 +202,6 @@ requirements-check:
 requirements-fix:
     {{ repoutils }} requirements-min-versions fix
 
-# Re-lock a Dependabot branch's uv.lock with this uv, from the base ref's uv.lock
-dependabot-relock base:
-    {{ repoutils }} dependabot-relock {{ base }}
-
 # Run all checks, without fixing anything or running tests
 check: lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check
 

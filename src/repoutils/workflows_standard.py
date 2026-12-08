@@ -49,6 +49,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "post-coverage-status",
             "long-files",
             "added-strings",
+            "dependabot-fix",
         ),
         feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
     ),

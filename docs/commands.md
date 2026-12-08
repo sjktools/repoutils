@@ -39,7 +39,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | Command | What it does |
 | --- | --- |
 | <a id="requirements-min-versions"></a>`requirements-min-versions` | Checks or updates the `>=` minimum versions in `pyproject.toml` to match the versions in `uv.lock`. |
-| <a id="dependabot-relock"></a>`dependabot-relock` | Re-locks `uv.lock` on a Dependabot branch with the current `uv` version, using the exact package versions from Dependabot. |
+| <a id="dependabot-relock"></a>`dependabot-relock` | Re-locks `uv.lock` on a Dependabot branch with the current `uv` version, using the exact package versions from Dependabot (see [Fixing Dependabot pull requests](dependabot.md#fixing-dependabot-pull-requests)). |
 | <a id="check-lock-platforms"></a>`check-lock-platforms` | Fails if `uv.lock` contains wheels for platforms that the project does not allow. |
 | <a id="dependabot-uv"></a>`dependabot-uv` | `show` prints the `uv` version from the newest successful Dependabot `uv` update run, `check` fails unless the minimum in `[tool.uv] required-version` is that version, and `bump` changes the project to that `uv` version (with `--pr`, in a new pull request, unless one for that version is already open). |
 | <a id="dependabot-merge"></a>`dependabot-merge` | Syncs the open Dependabot pull requests with the default branch and squash-merges them, one at a time, oldest first, but only a pull request that has no conflicts, no unresolved review thread, and no failed check (see [Merging Dependabot pull requests](dependabot.md#merging-dependabot-pull-requests)). |

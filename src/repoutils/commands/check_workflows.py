@@ -39,8 +39,10 @@ from repoutils.workflows_standard import BY_FILE, REPOSITORY, SOURCE, Workflow
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
 WHERE = "[tool.repoutils.workflows]"
-_NAME_RE = re.compile(r"name\s*:\s*(.*)")
-_USES_RE = re.compile(r"\s*(?:-\s+)?uses\s*:\s*(.*)")
+_NAME_RE = re.compile(r"(['\"]?)name\1\s*:\s*(.*)")
+_USES_RE = re.compile(r"\s*(?:-\s+)?(['\"]?)uses\1\s*:\s*(.*)")
+# A key whose value is a block scalar (| or >, with any indicators), such as a step's `run: |`.
+_BLOCK_SCALAR_RE = re.compile(r"(\s*)(?:-\s+)?\S[^:]*:\s*[|>][0-9+-]*\s*")
 _REMOTE_RE = re.compile(rf"{re.escape(REPOSITORY)}/\.github/actions/([^/@\s]+)@\S+", re.IGNORECASE)
 # How repoutils' own workflows use its actions.
 _LOCAL_RE = re.compile(r"[$.]/\.github/actions/([^/@\s]+)/?")
@@ -117,18 +119,29 @@ def workflow_name(lines: list[str]) -> str | None:
     for line in lines:
         match = _NAME_RE.fullmatch(line.rstrip())
         if match:
-            return _unquote(match.group(1))
+            return _unquote(match.group(2))
     return None
 
 
 def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     """The composite actions of repoutils that the lines use, by name."""
     found: set[str] = set()
+    # The indent of the key whose block scalar the lines are in, whose text is no use of an action.
+    block: int | None = None
     for line in lines:
+        indent = len(line) - len(line.lstrip(" "))
+        if block is not None:
+            if not line.strip() or indent > block:
+                continue
+            block = None
+        scalar = _BLOCK_SCALAR_RE.fullmatch(line.rstrip())
+        if scalar:
+            block = len(scalar.group(1))
+            continue
         match = _USES_RE.fullmatch(line.rstrip())
         if not match:
             continue
-        target = _unquote(match.group(1))
+        target = _unquote(match.group(2))
         action = _REMOTE_RE.fullmatch(target) or (_LOCAL_RE.fullmatch(target) if upstream else None)
         if action:
             found.add(action.group(1))
@@ -142,10 +155,14 @@ def problems(root: Path, settings: Settings) -> list[str]:
     for workflow in settings.standard():
         path = root / WORKFLOWS / workflow.file
         shown = f"{WORKFLOWS.as_posix()}/{workflow.file}"
-        if not path.is_file():
+        # Only a missing file breaks the standard: any other error, such as a
+        # directory that can't be searched, means the command can't tell.
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             found.append(f"There's no `{shown}` ({workflow.name}).")
             continue
-        lines = [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        lines = [without_comment(line) for line in text.splitlines()]
         name = workflow_name(lines)
         if name != workflow.name:
             has = "has no `name`" if name is None else f"is named `{name}`"

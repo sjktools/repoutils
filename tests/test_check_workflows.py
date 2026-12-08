@@ -84,6 +84,7 @@ def test_omit_and_omit_actions(tmp_path: Path) -> None:
 
 def test_workflow_name() -> None:
     assert workflow_name(["on: push", 'name: "PR Fixes"']) == "PR Fixes"
+    assert workflow_name(['"name": CI']) == "CI"
     # An indented name is a job's or a step's, not the workflow's.
     assert workflow_name(["jobs:", "  job:", "    name: CI"]) is None
 
@@ -97,10 +98,24 @@ def test_used_actions() -> None:
         "      - uses: other/repo/.github/actions/autofix-start@v1",
         f"      - uses: {REPOSITORY}/.github/actions/no-ref",
         f"      - run: echo uses: {REPOSITORY}/.github/actions/release-tag@v1",
+        "      - run: |",
+        f"          uses: {REPOSITORY}/.github/actions/autofix-resolve@v1",
+        "",
+        f"          uses: {REPOSITORY}/.github/actions/autofix-relock@v1",
+        "        with:",
+        "          script: >-",
+        f"            uses: {REPOSITORY}/.github/actions/uv-bump@v1",
+        f"      - 'uses': \"{REPOSITORY}/.github/actions/uv-bump-push@v1\"",
     ]
-    assert used_actions(lines) == {"push-bundle", "post-comment"}
+    assert used_actions(lines) == {"push-bundle", "post-comment", "uv-bump-push"}
     # Only repoutils' own workflows use its actions by path.
-    assert used_actions(lines, upstream=True) == {"push-bundle", "post-comment", "autofix-check", "autofix-merge"}
+    assert used_actions(lines, upstream=True) == {
+        "push-bundle",
+        "post-comment",
+        "uv-bump-push",
+        "autofix-check",
+        "autofix-merge",
+    }
 
 
 def test_upstream_from_project_name(tmp_path: Path) -> None:
@@ -160,3 +175,16 @@ def test_unreadable_workflow_fails_even_with_exit_zero(tmp_path: Path, capsys: p
     (tmp_path / ".github" / "workflows" / "ci.yml").write_bytes(b"name: \xff\n")
     assert main(exit_zero=True, root=tmp_path) == 1
     assert capsys.readouterr().err.startswith("repoutils check-workflows: ")
+
+
+def test_unsearchable_directory_fails_even_with_exit_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_standard(tmp_path, frozenset())
+
+    def refuse(self: Path, encoding: str) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert main(exit_zero=True, root=tmp_path) == 1
+    assert "Permission denied" in capsys.readouterr().err

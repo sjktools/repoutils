@@ -76,7 +76,7 @@ runs:
         PYTHONPATH: ${{ github.action_path }}/../../../src
         PYTHONSAFEPATH: "1"
       run: |
-        matched=$(printf '%s' "$BODY" | python3 -m repoutils.comment_command /autofix)
+        matched=$(printf '%s' "$BODY" | python3 -m repoutils comment-command /autofix)
         if [ "$matched" = true ]; then
           echo "matched=true" >> "$GITHUB_OUTPUT"
         else

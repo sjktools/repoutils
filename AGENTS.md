@@ -50,7 +50,6 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   The `autofix-resolve` and `autofix-check` actions run them.
 - `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed lock files (`uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
   The `autofix-merge` action runs it in `fix.yml`.
-- `src/repoutils/comment_command.py` checks whether a PR comment body is an exact command (allowing surrounding whitespace and an optional `---` footer), shared by the `autofix-start` and `testpypi-dispatch` actions.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
@@ -122,6 +121,10 @@ To add a command:
 3. Add its tests, and a case in `tests/test_cli.py` if it needs one.
 4. Add it to the table of its group in `README.md` with a one-line summary, and to the same table in `docs/commands.md` with its full description.
    Describe it in more detail in another file in `docs/` if it needs more than the table gives.
+
+Run repoutils' code as a command, `repoutils <command>` or `python -m repoutils <command>`, even from a workflow or action.
+Don't give a module its own entry point, such as `if __name__ == "__main__":` or a new `[project.scripts]` entry, when a command will do.
+The hatchling hooks are the exception, as hatchling loads them by path.
 
 A command that enforces a rule can take `--exit-zero`, which makes it report what breaks the rule but exit 0.
 The option forgives a broken rule and nothing else.

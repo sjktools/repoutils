@@ -21,7 +21,7 @@ In GitHub Actions, the command prints its errors and warnings as annotations.
 
 The `testpypi-dispatch` composite action is the job of `testpypi-comment.yml`.
 It does nothing unless the first non-blank line of the comment is `/testpypi` (ignoring whitespace), followed only by blank lines or by a `---` line and an optional footer.
-Otherwise, it runs `repoutils testpypi` with `--comment-id`, from its own commit with the `python3` of the runner.
+If it is, it runs `repoutils testpypi` with `--comment-id`, from its own commit with the `python3` of the runner.
 
 ## Bumping the version
 

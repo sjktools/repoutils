@@ -500,6 +500,12 @@ def test_claude_route(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
     assert capsys.readouterr().out == "review\n"
 
 
+def test_comment_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("/autofix\n\n---\nfooter"))
+    assert cli.main(["comment-command", "/autofix"]) == 0
+    assert capsys.readouterr().out == "true\n"
+
+
 def test_recreate_pr(capsys: pytest.CaptureFixture[str]) -> None:
     # An invalid URL fails before anything runs gh.
     with pytest.raises(SystemExit) as exit_info:

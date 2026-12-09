@@ -57,6 +57,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`autofix`](docs/commands.md#autofix) | Starts the PR Fixes workflow on a pull request, and waits for the workflow that pushes its fixes. |
 | [`testpypi`](docs/commands.md#testpypi) | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI. |
 | [`claude-route`](docs/commands.md#claude-route) | Reads a comment from standard input and prints `review`, `other` or `none` to route between the Claude workflows. |
+| [`comment-command`](docs/commands.md#comment-command) | Reads a comment from standard input and prints `true` or `false` for whether it is a given command, such as `/autofix`. |
 | [`push-bundle`](docs/commands.md#push-bundle) | Checks that a Git bundle adds commits to a start commit, and pushes it to a branch with a lease. |
 | [`bump-version`](docs/commands.md#bump-version) | Bumps the version of the project in `pyproject.toml` and `uv.lock`, or opens a pull request that bumps it. |
 | [`release-tag`](docs/commands.md#release-tag) | Tags the version of the project, pushes the tag over SSH with a deploy key, and creates the GitHub release. |

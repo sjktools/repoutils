@@ -14,16 +14,18 @@ current directory, without a YAML parser, and checks that:
   and its actions together.
 - each ``docker`` update ignores ``astral-sh/uv``, as the uv image's tag must
   match the project's uv, which Bump uv bumps.
-- each update that covers more than one directory, with ``directories`` that
-  list more than one or use a glob, has a group whose only setting is
+- each update that covers more than one directory (``directories`` lists more
+  than one, or a glob) has one group, whose only setting is
   ``group-by: dependency-name``. Without it, Dependabot opens a pull request
   for each directory, so the directories use different versions of a
-  dependency until every one of those pull requests merges.
+  dependency until every one of those pull requests merges. Another group, or
+  another setting such as ``patterns``, could take some dependencies out of
+  it, as Dependabot puts a dependency in the first group that matches.
 
 An ignore counts only if it names the dependency exactly and ignores all of
 its updates, with no ``versions`` or ``update-types``. The command checks
-nothing else, such as schedules, cooldowns, other groups or directories, as
-each project chooses its own.
+nothing else, such as schedules, cooldowns or directories, as each project
+chooses its own.
 
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
 still exits 1 if it can't read the file or list the tracked files, or if a
@@ -148,11 +150,11 @@ def _group_problem(update: dict[str, Node]) -> str | None:
     if not _several_directories(update):
         return None
     groups = update.get("groups")
-    if isinstance(groups, dict) and any(group == {"group-by": "dependency-name"} for group in groups.values()):
+    if isinstance(groups, dict) and list(groups.values()) == [{"group-by": "dependency-name"}]:
         return None
     return (
-        f"{_where(update)} has no group whose only setting is `group-by: dependency-name`,"
-        " so Dependabot opens a pull request for each directory that a bump changes."
+        f"{_where(update)} must have one group, whose only setting is `group-by: dependency-name`,"
+        " or Dependabot can open a pull request for each directory that a bump changes."
     )
 
 

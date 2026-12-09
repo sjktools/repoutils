@@ -142,14 +142,14 @@ GROUPED = STANDARD.replace(
     '    directories: {directories}\n{groups}    ignore:\n      - dependency-name: "sjktools',
 )
 UNGROUPED = (
-    "The `github-actions` update for {shown} has no group whose only setting is"
-    " `group-by: dependency-name`, so Dependabot opens a pull request for each directory that a bump changes."
+    "The `github-actions` update for {shown} must have one group, whose only setting is"
+    " `group-by: dependency-name`, or Dependabot can open a pull request for each directory that a bump changes."
 )
 
 
 @pytest.mark.parametrize("directories", ["[/]", "[/, /.github/actions/a]", '["/", "/.github/actions/*"]'])
 def test_several_directories_need_a_group_by_dependency_name(directories: str) -> None:
-    by_name = "    groups:\n      other:\n        patterns: [x]\n      actions:\n        group-by: dependency-name\n"
+    by_name = "    groups:\n      actions:\n        group-by: dependency-name\n"
     assert check(GROUPED.format(directories=directories, groups=by_name)) == []
 
 
@@ -165,6 +165,9 @@ def test_several_directories_need_a_group_by_dependency_name(directories: str) -
         "    groups:\n      actions:\n        patterns: ['*']\n",
         "    groups:\n      actions:\n        group-by: dependency-name\n        patterns: [a*]\n",
         "    groups:\n      actions:\n        group-by: other\n",
+        # Dependabot puts a dependency in the first group that matches it.
+        "    groups:\n      all:\n        patterns: ['*']\n      actions:\n        group-by: dependency-name\n",
+        "    groups:\n      actions:\n        group-by: dependency-name\n      some:\n        patterns: [a*]\n",
     ],
 )
 def test_several_directories_without_a_group_by_dependency_name(directories: str, shown: str, groups: str) -> None:

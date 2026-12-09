@@ -15,7 +15,9 @@ updates:
     cooldown:
       default-days: 7
     # One pull request bumps an action in every directory, rather than one
-    # for each directory, which `repoutils check-dependabot` requires.
+    # for each directory, which `repoutils check-dependabot` requires. This
+    # covers version updates only, and Dependabot still splits a bump whose
+    # directories have incompatible constraints.
     groups:
       actions:
         group-by: dependency-name

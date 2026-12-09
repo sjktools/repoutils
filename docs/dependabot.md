@@ -169,14 +169,19 @@ It fails unless the file meets these rules:
 - Each `uv` update ignores `repoutils`, because `downstream bump` bumps the package and its actions together.
 - Each `docker` update ignores `astral-sh/uv`, because `check-pins` needs the tag of the `uv` image to match the `uv` of the project, and the Bump uv workflow bumps all of them together.
   Dependabot names a Docker image without its registry, so `ghcr.io/astral-sh/uv` matches nothing.
-- Each update that covers more than one directory has a group whose only setting is `group-by: dependency-name`.
-  An update covers more than one directory when its `directories` list more than one directory, or use a glob such as `/.github/actions/*`.
+- Each update that covers more than one directory has one group, and that group's only setting is `group-by: dependency-name`.
+  An update covers more than one directory when either of these holds:
+  - Its `directories` setting lists more than one directory.
+  - An entry in its `directories` setting is a glob, such as `/.github/actions/*`.
+
   Without the group, Dependabot opens a pull request for each directory that a bump changes, and the directories use different versions of the dependency until every one of those pull requests merges.
-  With the group, Dependabot opens one pull request for each dependency, which bumps it in every directory.
-  The group must have no other setting, such as `patterns`, because another setting could leave some dependencies out of it.
+  With the group, Dependabot opens one pull request for each version update of a dependency, which bumps it in every directory.
+  It still opens a pull request for each directory for a security update, or when the directories have incompatible version constraints.
+  The update must have no other group, and the group no other setting, such as `patterns`.
+  Dependabot puts a dependency in the first group that matches it, so another group could take some dependencies out of the grouping by dependency name.
 
 An ignore counts only when its `dependency-name` is exactly the name above, and it sets no `versions` or `update-types`, so that it ignores every update.
-The command checks nothing else, such as the schedule, the cooldown, the other groups or the directories, because each project chooses them.
+The command checks nothing else, such as the schedule, the cooldown or the directories, because each project chooses them.
 
 Each required label must be a label that `[[tool.repoutils.labels]]` defines.
 If it is not, the command exits with code `1`, and you either define the label or list other labels in `[tool.repoutils.dependabot]`:

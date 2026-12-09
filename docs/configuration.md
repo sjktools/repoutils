@@ -67,6 +67,11 @@ omit = ["claude-code-review.yml"]
 omit-actions = { "ci.yml" = ["export-secrets-test"] }
 omit-jobs = { "ci.yml" = ["secrets-export"] }
 
+# The labels that `repoutils check-dependabot` requires every Dependabot update
+# to apply, each of which [[tool.repoutils.labels]] must define; see docs/dependabot.md.
+[tool.repoutils.dependabot]
+labels = ["dependencies", "type:maintenance"]
+
 [tool.repoutils.lock-platforms]
 # "os" allows any arch, and "os:arch" allows one arch ("*" for any).
 # "linux" matches manylinux and musllinux.
@@ -104,6 +109,9 @@ description = "Something isn't working"
 
 [[tool.repoutils.labels]]
 name = "dependencies"
+
+[[tool.repoutils.labels]]
+name = "type:maintenance"
 
 # The repository settings that `repoutils repo-settings` checks or changes (see docs/github-settings.md).
 [tool.repoutils.repo-settings]

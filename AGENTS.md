@@ -84,6 +84,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
   It also refuses a change over a size limit.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
+- `src/repoutils/block_yaml.py` reads a small YAML file, such as `.github/dependabot.yml`, for `check-dependabot`, without a YAML parser.
+  It reads only block mappings and sequences, one-line flow collections and plain or quoted scalars, and refuses anything else, such as an anchor, with a `YamlError`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces`, `check-links` and `check-prose` share.
   It skips code fences, and splits a document's prose into sentences or gives its prose lines.
 - `src/repoutils/checkout.py` gives the environment for the Git commands that `long-files` and `added-strings` run.

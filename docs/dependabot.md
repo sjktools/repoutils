@@ -154,6 +154,72 @@ A second job pushes the bundle with the `push-bundle` action:
 - `DEPENDABOT_FIX_TOKEN` is a Dependabot secret with the Contents `write` permission.
   A push with `GITHUB_TOKEN` would start no CI run for the fixed commit.
 
+## Checking the Dependabot configuration
+
+Every project that uses `repoutils` has a `.github/dependabot.yml`, and `repoutils check-dependabot` checks it.
+The standard `check` recipe of the justfile runs it as `check-dependabot`.
+The command reads `.github/dependabot.yml`, or `.github/dependabot.yaml`, without a YAML parser.
+It fails unless the file meets these rules:
+
+- It has an update for the `github-actions` ecosystem and an update for the `uv` ecosystem.
+- It has an update for the `docker` ecosystem when Git tracks a file whose name starts with `Dockerfile`, in any directory.
+- Every update applies each required label.
+  By default, the required labels are `dependencies` and `type:maintenance`.
+- Each `github-actions` update ignores `sjktools/repoutils*`, because `downstream bump` moves the actions of `repoutils` to the tag of each release, along with the package.
+- Each `uv` update ignores `repoutils`, because `downstream bump` bumps the package and its actions together.
+- Each `docker` update ignores `astral-sh/uv`, because `check-pins` needs the tag of the `uv` image to match the `uv` of the project, and the Bump uv workflow bumps all of them together.
+  Dependabot names a Docker image without its registry, so `ghcr.io/astral-sh/uv` matches nothing.
+
+An ignore counts only when its `dependency-name` is exactly the name above, and it sets no `versions` or `update-types`, so that it ignores every update.
+The command checks nothing else, such as the schedule, the cooldown, the groups or the directories, because each project chooses them.
+
+Each required label must be a label that `[[tool.repoutils.labels]]` defines.
+If it is not, the command exits with code `1`, and you either define the label or list other labels in `[tool.repoutils.dependabot]`:
+
+```toml
+[tool.repoutils.dependabot]
+labels = ["dependencies", "type:maintenance"]
+```
+
+This is a minimal configuration that meets the rules, for a project with a `Dockerfile`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "sjktools/repoutils*"
+    labels:
+      - "dependencies"
+      - "type:maintenance"
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "repoutils"
+    labels:
+      - "dependencies"
+      - "type:maintenance"
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "astral-sh/uv"
+    labels:
+      - "dependencies"
+      - "type:maintenance"
+```
+
+Pass `--exit-zero` to print the same output and exit with code `0`.
+The command exits with code `1` even with `--exit-zero` when it cannot read the file, when `git ls-files` fails, or when a setting is not valid.
+
 ## Merging Dependabot pull requests
 
 `dependabot-merge` merges the open Dependabot pull requests one at a time.

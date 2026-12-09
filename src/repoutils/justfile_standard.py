@@ -440,6 +440,14 @@ check-workflows:
 """,
     ),
     _recipe(
+        "check-dependabot",
+        """
+# Check that .github/dependabot.yml has the standard updates, with their labels and ignores
+check-dependabot:
+    uv run repoutils check-dependabot
+""",
+    ),
+    _recipe(
         "secrets-export-test",
         """
 # Check `secrets export` round-trips made-up secrets through age (on the PATH), also encrypting to the GitHub key given as USER/SHA256:FINGERPRINT
@@ -532,8 +540,8 @@ requirements-fix:
         "# Run all checks, without fixing anything or running tests",
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
-        " secrets-workflows-check variables-workflows-check check-justfile check-workflows lock-platforms-check requirements-check"
-        " screenshots-dir-check templates-lint templates-fmt-check",
+        " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot lock-platforms-check"
+        " requirements-check screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(
         "actions-lock-check",

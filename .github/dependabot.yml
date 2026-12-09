@@ -14,6 +14,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # `repoutils check-dependabot` requires this ignore, as `downstream bump`
+    # moves repoutils' actions along with the package. repoutils uses its own
+    # actions by path, so here it only keeps this file a copy of the standard.
+    ignore:
+      - dependency-name: "sjktools/repoutils*"
     labels:
       - dependencies
       - type:maintenance
@@ -32,6 +37,10 @@ updates:
       dev:
         patterns:
           - "*"
+    # As above, `downstream bump` bumps repoutils with its actions, which
+    # repoutils doesn't depend on.
+    ignore:
+      - dependency-name: "repoutils"
     labels:
       - dependencies
       - type:maintenance

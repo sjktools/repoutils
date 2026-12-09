@@ -34,19 +34,23 @@ Two options are for a workflow that runs the command for a `/autofix` comment:
 GitHub does not start a workflow whose `uses:` are not all in `.github/workflows/actions.lock`.
 So a branch that changes the `uses:` of `fix.yml`, for example to move to a new release of the actions of repoutils, can stop `fix.yml` from starting.
 The command and the comment of `--report` recognise this error, and say how to fix it: run `gh actions-lock` on the branch where `gh` is logged in to GitHub, then commit and push `actions.lock`.
+A composite action that `fix.yml` uses can also reference an action missing from `actions.lock`.
+GitHub then starts `fix.yml`, and its job fails at `Set up job` with `lockfile missing pin`.
+The command also says how to fix it: run `repoutils actions-lock` on the branch, then commit and push `actions.lock`.
+A plain `gh actions-lock` can't add a pin missing from an action's existing lock entry, but `repoutils actions-lock` relocks when it has to.
 
 A `/autofix` comment updates `actions.lock` on the branch itself, because `autofix-comment.yml` runs from the default branch, with the `actions.lock` of the default branch.
 Two more options are for this:
 
-- `--relock <file>` makes the command exit `0` when GitHub refuses to start `fix.yml` for this error.
+- `--relock <file>` makes the command exit `0` when GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, or when `fix.yml` fails at `Set up job` with `lockfile missing pin`.
   The command then appends `relock=true` and `head_sha=<head commit>` to the file, such as `$GITHUB_OUTPUT`, for a later job that updates `actions.lock`.
 - `--relocked <run ID>` is for a job after that later job, in the same run.
   The command starts `fix-push.yml` with that run ID, which pushes the commit of the `relock` job of the run, and then starts `fix.yml` on the new head commit.
   If the `relock` job failed or changed nothing, the command starts `fix.yml` without a push.
-  If GitHub refuses again, the comment says so, and nothing updates `actions.lock` a second time.
+  If `fix.yml` is refused or fails again, the comment says so, and nothing updates `actions.lock` a second time.
 
 In `autofix-comment.yml`, the `dispatch` job runs the command with `--relock`.
-If GitHub refuses to start `fix.yml` for this error, the `relock` job runs the `autofix-relock` composite action:
+When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, or `fix.yml` fails at `Set up job` with `lockfile missing pin`, the `relock` job runs the `autofix-relock` composite action:
 
 - The action checks out the head commit of the pull request, and runs `repoutils actions-lock` with the read-only `GITHUB_TOKEN` of the job.
 - If `actions.lock` changed, it commits the file, and uploads the commit as a Git bundle in the `fixes-<head commit>` artifact.

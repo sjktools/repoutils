@@ -13,6 +13,7 @@ from repoutils.commands import autofix
 API = github.API_URL
 REPO = f"{API}/repos/o/r"
 FIX_RUN = f"{REPO}/actions/runs/7"
+FIX_JOBS = f"{FIX_RUN}/jobs?per_page=100"
 PUSH_RUN = f"{REPO}/actions/runs/8"
 PUSH_RUNS = f"{REPO}/actions/workflows/fix-push.yml/runs?per_page=100&page=1"
 PUSH_JOBS = f"{PUSH_RUN}/jobs?per_page=100"
@@ -54,11 +55,16 @@ class FakeGitHub:
         report: str | None = "success",
         refused: dict[str, bytes] | None = None,
         push_ids: list[int] | None = None,
+        fix_jobs: list[dict[str, Any]] | None = None,
+        job_logs: dict[int, bytes | Exception] | None = None,
     ) -> None:
         # The workflows whose dispatch GitHub refuses with a 422, and the body it answers with.
         self.refused = refused or {}
         # The IDs of the push runs dispatched, in turn.
         self.push_ids = push_ids or [8]
+        self.job_logs: dict[str, bytes | Exception] = {
+            f"{REPO}/actions/jobs/{job_id}/logs": value for job_id, value in (job_logs or {}).items()
+        }
         self.answers: dict[str, list[Any]] = {
             f"{REPO}/pulls/5": prs,
             FIX_RUN: fix_runs,
@@ -74,6 +80,7 @@ class FakeGitHub:
                 }
             ],
         }
+        self.answers[FIX_JOBS] = [{"jobs": fix_jobs or []}]
         self.calls: list[tuple[str, str, object]] = []
 
     def request(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
@@ -90,6 +97,14 @@ class FakeGitHub:
             return {"workflow_run_id": self.push_ids.pop(0) if len(self.push_ids) > 1 else self.push_ids[0]}
         answers = self.answers[url]
         return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    def request_bytes(self, method: str, url: str, token: str) -> bytes:
+        self.calls.append((method, url, None))
+        assert token == "tok"
+        value = self.job_logs[url]
+        if isinstance(value, Exception):
+            raise value
+        return value
 
     def posts(self) -> list[tuple[str, object]]:
         return [(url.removeprefix(REPO), body) for method, url, body in self.calls if method == "POST"]
@@ -119,6 +134,7 @@ def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 def _install(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
     monkeypatch.setattr(github, "request", fake.request)
+    monkeypatch.setattr(github, "request_bytes", fake.request_bytes)
 
 
 def _run() -> int:
@@ -652,6 +668,231 @@ def test_asks_for_a_relock_when_github_refuses_for_the_lockfile(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.endswith("Relocking actions.lock on feature at aaa first.\n")
+
+
+def _setup_failed_job(job_id: int = 70) -> dict[str, Any]:
+    return {
+        "id": job_id,
+        "conclusion": "failure",
+        "steps": [{"name": "Set up job", "conclusion": "failure"}],
+    }
+
+
+def test_asks_for_a_relock_when_fix_run_fails_at_set_up_job_on_missing_pin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[],
+        fix_jobs=[_setup_failed_job(70)],
+        job_logs={70: b"2026-12-09T08:00:00Z ##[error]lockfile missing pin for astral-sh/setup-uv@v10.4.1\r\n"},
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    output.write_text("earlier=1\n")
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--comment-id", "99", "--report", str(report), "--relock", str(output)]) == 0
+    assert output.read_text() == "earlier=1\nrelock=true\nhead_sha=aaa\n"
+    assert not report.exists()
+    assert [url for url, _ in fake.posts()] == [
+        "/actions/workflows/fix.yml/dispatches",
+        "/issues/comments/99/reactions",
+    ]
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"Started fix.yml on feature: {FIX_PAGE}\n"
+        "fix.yml run 7 failed at Set up job: lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"
+        "Relocking actions.lock on feature at aaa first.\n"
+    )
+
+
+def test_does_not_relock_when_a_later_step_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[_done(8)],
+        fix_jobs=[
+            {
+                "id": 70,
+                "conclusion": "failure",
+                "steps": [
+                    {"name": "Set up job", "conclusion": "success"},
+                    {"name": "Run fixes", "conclusion": "failure"},
+                ],
+            }
+        ],
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 1
+    assert not output.exists()
+    assert f"{REPO}/actions/jobs/70/logs" not in [url for _, url, _ in fake.calls]
+    assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
+
+
+def test_does_not_relock_when_set_up_job_fails_for_another_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[_done(8)],
+        fix_jobs=[_setup_failed_job(70)],
+        job_logs={70: b"2026-12-09T08:00:00Z ##[error]Unable to resolve action\n"},
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 1
+    assert not output.exists()
+    assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "timed_out"])
+def test_does_not_relock_on_non_failure_conclusion(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    slept: list[float],
+    conclusion: str,
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, conclusion, actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[_done(8)],
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 1
+    assert not output.exists()
+    assert FIX_JOBS not in [url for _, url, _ in fake.calls]
+    assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
+
+
+def test_does_not_relock_a_second_time_when_retry_fails_at_set_up_job(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = _relocked(
+        FakeGitHub(
+            prs=[_pr(), _moved("rrr")],
+            fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+            push_lists=[],
+            push_runs=[_done(8)],
+            push_ids=[6, 8],
+            fix_jobs=[_setup_failed_job(70)],
+            job_logs={70: b"##[error]lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"},
+        )
+    )
+    _install(monkeypatch, fake)
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relocked", "3"]) == 1
+    err = capsys.readouterr().err
+    assert (
+        "fix.yml run 7 failed at Set up job: lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"
+        + autofix.SETUP_LOCKFILE_FIX
+    ) in err
+    assert "Relocking" not in err
+    assert [url for url, _ in fake.posts()] == [
+        "/actions/workflows/fix-push.yml/dispatches",
+        "/actions/workflows/fix.yml/dispatches",
+        "/actions/workflows/fix-push.yml/dispatches",
+    ]
+
+
+def test_warns_and_reports_when_reading_fix_run_jobs_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[_done(8)],
+    )
+    err_body = io.BytesIO(b"{}")
+
+    def request(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if url == FIX_JOBS:
+            raise urllib.error.HTTPError(url, 502, "Bad Gateway", Message(), err_body)
+        return fake.request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", request)
+    monkeypatch.setattr(github, "request_bytes", fake.request_bytes)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 1
+    assert err_body.closed
+    assert not output.exists()
+    assert "::warning::Couldn't read jobs for run 7: HTTP Error 502: Bad Gateway\n" in capsys.readouterr().err
+    assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
+
+
+def test_warns_and_reports_when_reading_job_log_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    err_body = io.BytesIO(b"")
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[_done(8)],
+        fix_jobs=[_setup_failed_job(70)],
+        job_logs={70: urllib.error.HTTPError(f"{REPO}/actions/jobs/70/logs", 410, "Gone", Message(), err_body)},
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 1
+    assert err_body.closed
+    assert not output.exists()
+    assert "::warning::Couldn't read log for job 70 of run 7: HTTP Error 410: Gone\n" in capsys.readouterr().err
+    assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
+
+
+def test_checks_multiple_jobs_for_set_up_job_lockfile_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, slept: list[float]
+) -> None:
+    _actions_env(monkeypatch)
+    fake = FakeGitHub(
+        prs=[_pr()],
+        fix_runs=[_done(7, "failure", actor="github-actions[bot]")],
+        push_lists=[],
+        push_runs=[],
+        fix_jobs=[
+            {"id": 70, "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}]},
+            _setup_failed_job(71),
+            _setup_failed_job(72),
+        ],
+        job_logs={
+            71: OSError("temporary network error"),
+            72: b"##[error]lockfile missing pin for actions/checkout@v7.0.1\n",
+        },
+    )
+    _install(monkeypatch, fake)
+    output = tmp_path / "output"
+    report = tmp_path / "report.md"
+    assert autofix.main(["5", "--report", str(report), "--relock", str(output)]) == 0
+    assert output.read_text() == "relock=true\nhead_sha=aaa\n"
+    assert not report.exists()
+    err = capsys.readouterr().err
+    assert "::warning::Couldn't read log for job 71 of run 7: temporary network error\n" in err
+    assert "fix.yml run 7 failed at Set up job: lockfile missing pin for actions/checkout@v7.0.1\n" in err
 
 
 def test_reports_another_refusal_even_with_relock(

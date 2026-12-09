@@ -22,11 +22,12 @@ the report gives GitHub's reason. When the reason is an ``actions.lock`` that
 doesn't list every action ``fix.yml`` uses, the report also says how to fix
 it, as PR Fixes, which would relock it, can't start until it does.
 
-In ``autofix-comment.yml``, ``--relock`` hands that refusal to a later job,
-which relocks the branch with no write token (the ``autofix-relock`` action).
-The job after that runs this again with ``--relocked``: it has the push
-workflow push the relock's commit, then starts PR Fixes on the new head. If
-GitHub refuses again, the report says so, and nothing relocks a second time.
+In ``autofix-comment.yml``, ``--relock`` hands that refusal, or a fix run that
+fails at ``Set up job`` on a missing lockfile pin, to a later job, which
+relocks the branch with no write token (the ``autofix-relock`` action). The job
+after that runs this again with ``--relocked``: it has the push workflow push
+the relock's commit, then starts PR Fixes on the new head. If GitHub refuses or
+fails again, the report says so, and nothing relocks a second time.
 
 ``autofix resolve`` and ``autofix check-branch`` are the checks the two
 workflows make of the fix run and its PR (see ``repoutils.autofix_runs``), and
@@ -110,10 +111,66 @@ def lockfile_refused(reason: str) -> bool:
     return "Invalid dependency lockfile" in reason or "not present in the lockfile" in reason
 
 
+SETUP_JOB_STEP = "Set up job"
+# GitHub's runner logs this when a composite action references an action not
+# pinned in .github/workflows/actions.lock.
+_LOCKFILE_MISSING_PIN = re.compile(r"##\[error\](lockfile missing pin[^\r\n]*)")
+
+
+def _failed_at_setup(job: dict[str, Any]) -> bool:
+    """Whether job failed at its Set up job step, before any step from the
+    branch ran."""
+    if job.get("conclusion") != "failure":
+        return False
+    return any(
+        step.get("name") == SETUP_JOB_STEP and step.get("conclusion") == "failure" for step in (job.get("steps") or ())
+    )
+
+
+def setup_lockfile_error(repo: str, run_id: int, token: str) -> str | None:
+    """The lockfile error from a job in run_id that failed at Set up job
+    because actions.lock is missing a pin, or None if no job failed that way.
+    A failure to read the run's jobs or logs only warns and returns None, so
+    the caller still reports the failed run."""
+    try:
+        jobs = autofix_runs.run_jobs(repo, run_id, token)
+    except (OSError, RuntimeError) as e:
+        github.close_error(e)
+        print(
+            f"{github.annotation('warning')}Couldn't read jobs for run {run_id}: {e}",
+            file=sys.stderr,
+        )
+        return None
+    for job in jobs:
+        if not _failed_at_setup(job):
+            continue
+        job_id = job["id"]
+        try:
+            # The API redirects to blob storage, which request_bytes() sends no token to.
+            log = github.request_bytes("GET", f"{github.API_URL}/repos/{repo}/actions/jobs/{job_id}/logs", token)
+        except (OSError, RuntimeError) as e:
+            github.close_error(e)
+            print(
+                f"{github.annotation('warning')}Couldn't read log for job {job_id} of run {run_id}: {e}",
+                file=sys.stderr,
+            )
+            continue
+        match = _LOCKFILE_MISSING_PIN.search(log.decode(errors="replace"))
+        if match is not None:
+            return match.group(1).strip()
+    return None
+
+
 LOCKFILE_FIX = (
     "GitHub won't start a workflow until `.github/workflows/actions.lock` lists every action it uses. "
     "Run `gh actions-lock` (the github/gh-actions-lock extension) on the branch, "
     "wherever `gh` is logged in to GitHub, then commit and push `actions.lock`.\n"
+)
+# A plain `gh actions-lock` can't add a pin missing from an action's existing
+# lock entry, but `repoutils actions-lock` relocks when it has to.
+SETUP_LOCKFILE_FIX = (
+    "Run `repoutils actions-lock` on the branch, wherever `gh` is logged in to GitHub "
+    "with the github/gh-actions-lock extension, then commit and push `actions.lock`.\n"
 )
 
 
@@ -297,10 +354,10 @@ def autofix(
     and records how far it got in progress if given.
 
     If GitHub refuses to start PR Fixes because actions.lock is incomplete,
-    and relock is given, gives relock=true and head_sha (the commit to
-    relock) to relock and exits 0, for a later job to relock the branch.
-    With relocked_run, the run whose relock job did that, it pushes the
-    relock's commit first."""
+    or PR Fixes fails at Set up job on a missing lockfile pin, and relock is
+    given, gives relock=true and head_sha (the commit to relock) to relock
+    and exits 0, for a later job to relock the branch. With relocked_run,
+    the run whose relock job did that, it pushes the relock's commit first."""
     progress = progress or Progress()
     deadline = monotonic() + timeout
     branch, head_sha = check_pr(repo, pr, token)
@@ -343,6 +400,16 @@ def autofix(
     )
     fixed = fix_run.get("conclusion") == "success"
     if not fixed:
+        reason = setup_lockfile_error(repo, fix_run_id, token) if fix_run.get("conclusion") == "failure" else None
+        if reason is not None:
+            print(f"{workflow} run {fix_run_id} failed at {SETUP_JOB_STEP}: {reason}", file=sys.stderr)
+            if relock is not None:
+                print(f"Relocking actions.lock on {branch} at {head_sha} first.", file=sys.stderr)
+                relock("relock", "true")
+                relock("head_sha", head_sha)
+                return 0
+            # Without --relock, or on --relocked's retry, nothing relocks it.
+            print(SETUP_LOCKFILE_FIX, end="", file=sys.stderr)
         print(
             f"{workflow} run {fix_run_id} finished with conclusion {fix_run.get('conclusion')}, "
             f"so it has nothing to push: {fix_run.get('html_url')}",
@@ -491,6 +558,7 @@ def _autofix_parser() -> argparse.ArgumentParser:
         "The workflows must be repoutils' own, or work as they do: "
         "the push workflow's run-name must be 'PR Fixes Push for run <fix run ID>'. "
         "With --relock, it exits 0 if GitHub refuses to start the fix workflow for actions.lock, "
+        "or the fix run fails at Set up job on a missing lockfile pin, "
         "and a later job's --relocked pushes the relock: "
         "the relock job must be named relock, and upload its commit as fixes.bundle in the artifact "
         "fixes-<the commit it relocked>. "
@@ -533,6 +601,7 @@ def _autofix_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="if GitHub refuses to start the fix workflow because actions.lock doesn't list every action it uses, "
+        "or the fix run fails at Set up job on a missing lockfile pin, "
         "append relock=true and head_sha=<the pull request's head commit> to FILE, such as $GITHUB_OUTPUT, "
         "and exit 0, for a later job to relock the branch (for a GitHub Actions job)",
     )

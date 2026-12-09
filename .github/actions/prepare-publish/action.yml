@@ -35,7 +35,7 @@ runs:
   steps:
     # No cache, so nothing a cache entry holds can reach what this publishes.
     - name: Install uv
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.1
       with:
         version: ${{ inputs.uv-version }}
         enable-cache: false

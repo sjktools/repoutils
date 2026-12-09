@@ -255,6 +255,7 @@ The list is for information, so it never changes the exit code.
 | `claude.yml` | `Claude Code` | `claude-route`, `post-comment` |
 | `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `post-comment` |
 | `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
+| `dependabot-merge.yml` | `Dependabot merge` | `dependabot-merge` |
 | `inspect-secrets.yml` | `Inspect Secrets` | `secrets-environments`, `inspect-secrets` |
 | `export-secrets.yml` | `Export Secrets` | `secrets-environments`, `export-secrets` |
 | `publish-pypi.yml` (with `pypi-publication`) | `Publish` | `build-dist`, `prepare-publish` |

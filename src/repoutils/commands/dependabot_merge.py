@@ -6,7 +6,9 @@ GitHub's own auto-merge neither syncs a branch nor waits for checks that
 aren't required. It repeats these steps:
 
 1. Wait until every check on the default branch's latest commit has
-   finished, and stop if any of them fails.
+   finished, and stop if any of them fails. In a GitHub Actions run in the
+   same repository, it leaves out the run's own jobs, as a run started on
+   the default branch is a check on that commit.
 2. Take the oldest open, non-draft pull request by --author into the default
    branch that it hasn't found unclean at its current head.
 3. Skip it if it conflicts, or if a review thread is unresolved (outdated
@@ -78,6 +80,8 @@ class Merger:
     ask_rebase: bool
     rebase_grace: float
     dry_run: bool
+    # The check suite of the workflow run it runs in, whose jobs it doesn't wait for.
+    own_suite: int | None = None
     # The repository, from GET /repos/{repo}.
     settings: dict[str, Any] = field(default_factory=dict[str, Any])
     required: list[pr_checks.Required] = field(default_factory=list[pr_checks.Required])
@@ -95,7 +99,7 @@ class Merger:
         return commit
 
     def _names(self, sha: str) -> set[str]:
-        return {c.name for c in pr_checks.checks(self.repo, self.token, sha)}
+        return {c.name for c in pr_checks.checks(self.repo, self.token, sha, self.own_suite)}
 
     def _settle(
         self,
@@ -116,6 +120,7 @@ class Merger:
             interval=self.poll,
             quiet=self.quiet,
             deadline=deadline,
+            ignore_suite=self.own_suite,
             **options,
         )
 
@@ -294,8 +299,19 @@ class Merger:
         sleep(self.rebase_grace)
         return True
 
+    def _find_own_suite(self) -> int | None:
+        """The ID of the check suite of the GitHub Actions run it runs in, if
+        that run is in repo, else None."""
+        run_id = os.environ.get("GITHUB_RUN_ID")
+        if not run_id or os.environ.get("GITHUB_REPOSITORY", "").lower() != self.repo.lower():
+            return None
+        url = f"{github.API_URL}/repos/{self.repo}/actions/runs/{urllib.parse.quote(run_id, safe='')}"
+        suite: int = github.request("GET", url, self.token)["check_suite_id"]
+        return suite
+
     def run(self) -> int:
         self.settings = github.request("GET", f"{github.API_URL}/repos/{self.repo}", self.token)
+        self.own_suite = self._find_own_suite()
         rules = pr_checks.branch_rules(self.repo, self.token, self.branch)
         if any(r.get("type") == "merge_queue" for r in rules):
             raise RuntimeError(f"{self.branch} requires a merge queue, which dependabot-merge doesn't use")
@@ -357,7 +373,8 @@ def _parser() -> argparse.ArgumentParser:
             "and Workflows write to sync or merge a pull request that changes a file in .github/workflows. "
             "gh's token has that only with the workflow scope, which `gh auth refresh --scopes workflow` adds. "
             "A GITHUB_TOKEN in Actions can't have it, and a merge made with one starts no workflow on the default "
-            "branch. With --retries, it also needs Actions write. A token that can bypass the rulesets may merge "
+            "branch. With --retries, it also needs Actions write, and in a GitHub Actions run, Actions read, to find "
+            "the run's own jobs. A token that can bypass the rulesets may merge "
             "despite unmet rules, so the command's own checks are the gate."
         ),
     )

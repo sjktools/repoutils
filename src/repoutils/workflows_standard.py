@@ -121,6 +121,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         jobs=("route", "claude-review"),
     ),
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),
+    Workflow("dependabot-merge.yml", "Dependabot merge", ("dependabot-merge",), jobs=("merge",)),
     Workflow(
         "inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets"), jobs=("plan", "inspect")
     ),

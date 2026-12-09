@@ -35,6 +35,9 @@ updates:
 DOCKER = """\
   - package-ecosystem: docker
     directories: [/, /deploy]
+    groups:
+      images:
+        group-by: dependency-name
     ignore:
       - dependency-name: "astral-sh/uv"
     labels: [dependencies, type:maintenance]
@@ -134,6 +137,41 @@ def test_every_update_of_an_ecosystem_is_checked() -> None:
     ]
 
 
+GROUPED = STANDARD.replace(
+    '    directory: /\n    ignore:\n      - dependency-name: "sjktools',
+    '    directories: {directories}\n{groups}    ignore:\n      - dependency-name: "sjktools',
+)
+UNGROUPED = (
+    "The `github-actions` update for {shown} has no group whose only setting is"
+    " `group-by: dependency-name`, so Dependabot opens a pull request for each directory that a bump changes."
+)
+
+
+@pytest.mark.parametrize("directories", ["[/]", "[/, /.github/actions/a]", '["/", "/.github/actions/*"]'])
+def test_several_directories_need_a_group_by_dependency_name(directories: str) -> None:
+    by_name = "    groups:\n      other:\n        patterns: [x]\n      actions:\n        group-by: dependency-name\n"
+    assert check(GROUPED.format(directories=directories, groups=by_name)) == []
+
+
+@pytest.mark.parametrize(
+    ("directories", "shown"),
+    [("[/, /a]", "`/`, `/a`"), ("[/.github/actions/*]", "`/.github/actions/*`"), ("[/a?]", "`/a?`")],
+)
+@pytest.mark.parametrize(
+    "groups",
+    [
+        "",
+        "    groups: x\n",
+        "    groups:\n      actions:\n        patterns: ['*']\n",
+        "    groups:\n      actions:\n        group-by: dependency-name\n        patterns: [a*]\n",
+        "    groups:\n      actions:\n        group-by: other\n",
+    ],
+)
+def test_several_directories_without_a_group_by_dependency_name(directories: str, shown: str, groups: str) -> None:
+    text = GROUPED.format(directories=directories, groups=groups)
+    assert check(text) == [UNGROUPED.format(shown=shown)]
+
+
 def test_labels_setting(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(PYPROJECT)
     assert labels(tmp_path) == LABELS
@@ -175,7 +213,7 @@ def test_bad_labels_setting(tmp_path: Path, text: str, message: str) -> None:
 def test_main_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = git_repo(tmp_path)
     assert main(root=root) == 0
-    assert capsys.readouterr().out == "`.github/dependabot.yml` has the standard updates, labels and ignores.\n"
+    assert capsys.readouterr().out == "`.github/dependabot.yml` has the standard updates, labels, ignores and groups.\n"
 
 
 def test_main_reads_the_yaml_extension(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

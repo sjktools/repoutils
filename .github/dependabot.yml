@@ -14,6 +14,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # One pull request bumps an action in every directory, rather than one
+    # for each directory, which `repoutils check-dependabot` requires.
+    groups:
+      actions:
+        group-by: dependency-name
     # `repoutils check-dependabot` requires this ignore, as `downstream bump`
     # moves repoutils' actions along with the package. repoutils uses its own
     # actions by path, so here it only keeps this file a copy of the standard.

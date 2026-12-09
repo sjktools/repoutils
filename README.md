@@ -69,7 +69,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`dependabot-relock`](docs/commands.md#dependabot-relock) | Re-locks `uv.lock` on a Dependabot branch with the current `uv` version, using the exact package versions from Dependabot. |
 | [`check-lock-platforms`](docs/commands.md#check-lock-platforms) | Fails if `uv.lock` contains wheels for platforms that the project does not allow. |
 | [`dependabot-uv`](docs/commands.md#dependabot-uv) | Prints the `uv` version of Dependabot, checks the project against it, or bumps the project to it. |
-| [`check-dependabot`](docs/commands.md#check-dependabot) | Fails unless `.github/dependabot.yml` has the standard updates, each with the required labels and ignores. |
+| [`check-dependabot`](docs/commands.md#check-dependabot) | Fails unless `.github/dependabot.yml` has the standard updates, each with the required labels, ignores and groups. |
 | [`dependabot-merge`](docs/commands.md#dependabot-merge) | Syncs the open Dependabot pull requests with the default branch and squash-merges the ready ones, one at a time. |
 | [`downstream`](docs/commands.md#downstream) | Lists the downstream repositories of this package, or bumps one downstream project to a release of this package (with `--pr`, in a pull request). |
 

@@ -169,9 +169,14 @@ It fails unless the file meets these rules:
 - Each `uv` update ignores `repoutils`, because `downstream bump` bumps the package and its actions together.
 - Each `docker` update ignores `astral-sh/uv`, because `check-pins` needs the tag of the `uv` image to match the `uv` of the project, and the Bump uv workflow bumps all of them together.
   Dependabot names a Docker image without its registry, so `ghcr.io/astral-sh/uv` matches nothing.
+- Each update that covers more than one directory has a group whose only setting is `group-by: dependency-name`.
+  An update covers more than one directory when its `directories` list more than one directory, or use a glob such as `/.github/actions/*`.
+  Without the group, Dependabot opens a pull request for each directory that a bump changes, and the directories use different versions of the dependency until every one of those pull requests merges.
+  With the group, Dependabot opens one pull request for each dependency, which bumps it in every directory.
+  The group must have no other setting, such as `patterns`, because another setting could leave some dependencies out of it.
 
 An ignore counts only when its `dependency-name` is exactly the name above, and it sets no `versions` or `update-types`, so that it ignores every update.
-The command checks nothing else, such as the schedule, the cooldown, the groups or the directories, because each project chooses them.
+The command checks nothing else, such as the schedule, the cooldown, the other groups or the directories, because each project chooses them.
 
 Each required label must be a label that `[[tool.repoutils.labels]]` defines.
 If it is not, the command exits with code `1`, and you either define the label or list other labels in `[tool.repoutils.dependabot]`:
@@ -181,15 +186,20 @@ If it is not, the command exits with code `1`, and you either define the label o
 labels = ["dependencies", "type:maintenance"]
 ```
 
-This is a minimal configuration that meets the rules, for a project with a `Dockerfile`:
+This is a minimal configuration that meets the rules, for a project with a `Dockerfile` and composite actions in `.github/actions`:
 
 ```yaml
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
+    groups:
+      actions:
+        group-by: dependency-name
     ignore:
       - dependency-name: "sjktools/repoutils*"
     labels:

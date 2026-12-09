@@ -14,11 +14,18 @@ current directory, without a YAML parser, and checks that:
   and its actions together.
 - each ``docker`` update ignores ``astral-sh/uv``, as the uv image's tag must
   match the project's uv, which Bump uv bumps.
+- each update that covers more than one directory (``directories`` lists more
+  than one, or a glob) has one group, whose only setting is
+  ``group-by: dependency-name``. Without it, Dependabot opens a pull request
+  for each directory, so the directories use different versions of a
+  dependency until every one of those pull requests merges. Another group, or
+  another setting such as ``patterns``, could take some dependencies out of
+  it, as Dependabot puts a dependency in the first group that matches.
 
 An ignore counts only if it names the dependency exactly and ignores all of
 its updates, with no ``versions`` or ``update-types``. The command checks
-nothing else, such as schedules, cooldowns, groups or directories, as each
-project chooses its own.
+nothing else, such as schedules, cooldowns or directories, as each project
+chooses its own.
 
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
 still exits 1 if it can't read the file or list the tracked files, or if a
@@ -129,6 +136,28 @@ def _ignore_problem(update: dict[str, Node], ecosystem: Ecosystem) -> str | None
     return f"{_where(update)} doesn't ignore {name}, as {ecosystem.why}."
 
 
+def _several_directories(update: dict[str, Node]) -> bool:
+    """Whether the update covers more than one directory."""
+    directories = update.get("directories")
+    if not isinstance(directories, list):
+        return False
+    return len(directories) > 1 or any(
+        isinstance(directory, str) and any(char in directory for char in "*?[") for directory in directories
+    )
+
+
+def _group_problem(update: dict[str, Node]) -> str | None:
+    if not _several_directories(update):
+        return None
+    groups = update.get("groups")
+    if isinstance(groups, dict) and list(groups.values()) == [{"group-by": "dependency-name"}]:
+        return None
+    return (
+        f"{_where(update)} must have one group, whose only setting is `group-by: dependency-name`,"
+        " or Dependabot can open a pull request for each directory that a bump changes."
+    )
+
+
 def problems(document: Node, required_labels: list[str], dockerfiles: list[str]) -> list[str]:
     """What in the parsed Dependabot config breaks the standard."""
     updates = document.get("updates") if isinstance(document, dict) else None
@@ -156,6 +185,9 @@ def problems(document: Node, required_labels: list[str], dockerfiles: list[str])
             problem = _ignore_problem(update, standard)
             if problem:
                 found.append(problem)
+        problem = _group_problem(update)
+        if problem:
+            found.append(problem)
     for ecosystem in ECOSYSTEMS:
         if ecosystem.name in seen:
             continue
@@ -190,7 +222,7 @@ def main(exit_zero: bool = False, root: Path = Path()) -> int:
         found = problems(document, required, docker)
         shown = path.relative_to(root).as_posix()
     if not found:
-        print(f"`{shown}` has the standard updates, labels and ignores.")
+        print(f"`{shown}` has the standard updates, labels, ignores and groups.")
         return 0
     print(f"`{shown}` breaks the standard:")
     for problem in found:

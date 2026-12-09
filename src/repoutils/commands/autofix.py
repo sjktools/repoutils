@@ -1,12 +1,11 @@
 """Run the PR Fixes workflow on a pull request, wait for its fixes to be
 pushed, and say whether they were.
 
-It does what a ``/autofix`` comment does, for a caller that can start a
-workflow but can't post that comment as it is, such as Claude Code on the web,
-whose comments get a footer. It starts the PR Fixes workflow (``fix.yml``) on
-the PR's branch, with the PR's head commit and number, and waits for it. Then
-it waits for the PR Fixes Push workflow (``fix-push.yml``) that pushes the
-fixes, found by its run name, which names the fix run.
+It does what a ``/autofix`` comment does, from the command line. It starts the
+PR Fixes workflow (``fix.yml``) on the PR's branch, with the PR's head commit
+and number, and waits for it. Then it waits for the PR Fixes Push workflow
+(``fix-push.yml``) that pushes the fixes, found by its run name, which names
+the fix run.
 
 GitHub starts that push run itself, through its ``workflow_run`` trigger,
 unless the fix run was started with a GITHUB_TOKEN. Then, or if no push run

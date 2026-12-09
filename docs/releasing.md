@@ -5,7 +5,7 @@
 In this repository, a `/testpypi` comment on a pull request, from a commenter whose author association is `OWNER` or `MEMBER`, starts the Publish workflow (`publish-pypi.yml`) on the branch of the pull request.
 A run that is started that way publishes a dev version of the branch to TestPyPI, checks that it installs from there, and never publishes to PyPI.
 
-`repoutils testpypi <pull request>` does the same as the comment, for a client that cannot post the exact comment, such as Claude Code on the web.
+`repoutils testpypi <pull request>` does the same as the comment from the command line, for a caller or script that wants to start the workflow directly.
 
 - The command refuses a closed pull request.
   It also refuses a pull request from a fork, because the branch of a fork is not in the repository.
@@ -20,7 +20,8 @@ The token needs the Actions `write` permission, and the Pull requests `read` per
 In GitHub Actions, the command prints its errors and warnings as annotations.
 
 The `testpypi-dispatch` composite action is the job of `testpypi-comment.yml`.
-It does nothing unless the comment is `/testpypi`, ignoring whitespace, and then runs `repoutils testpypi` with `--comment-id`, from its own commit with the `python3` of the runner.
+It does nothing unless the first non-blank line of the comment is `/testpypi` (ignoring whitespace), followed only by blank lines or by a `---` line and an optional footer.
+Otherwise, it runs `repoutils testpypi` with `--comment-id`, from its own commit with the `python3` of the runner.
 
 ## Bumping the version
 

@@ -1,8 +1,9 @@
 name: Start a TestPyPI release for a /testpypi comment
 description: >-
-  Starts the Publish workflow on a pull request's branch for a comment that is
-  just `/testpypi`, with `repoutils testpypi`, which publishes a dev version of
-  the branch to TestPyPI. Reacts to the comment and replies with the run's link.
+  Starts the Publish workflow on a pull request's branch for a `/testpypi`
+  comment (whitespace aside, with an optional `---` footer), with
+  `repoutils testpypi`, which publishes a dev version of the branch to
+  TestPyPI. Reacts to the comment and replies with the run's link.
 
 # Runs repoutils from this action's own commit, with the runner's python3,
 # installing nothing, and runs no code from the pull request's branch. Use it
@@ -22,7 +23,9 @@ inputs:
     description: The comment's ID, to react to with a rocket and answer with the run's link.
     required: true
   comment-body:
-    description: The comment's body. Nothing runs unless it's /testpypi, whitespace aside.
+    description: >-
+      The comment's body. Nothing runs unless it's /testpypi (whitespace aside),
+      optionally followed by a --- line and a footer.
     required: true
   workflow:
     description: The Publish workflow's file name.
@@ -32,18 +35,19 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Check the comment is only /testpypi
+    - name: Check the comment is /testpypi
       id: check
       shell: bash
       env:
         BODY: ${{ inputs.comment-body }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
       run: |
-        # ^ and $ anchor the whole body, and [[:space:]] matches newlines and
-        # the \r of a comment written on GitHub.
-        if [[ $BODY =~ ^[[:space:]]*/testpypi[[:space:]]*$ ]]; then
+        matched=$(printf '%s' "$BODY" | python3 -m repoutils.comment_command /testpypi)
+        if [ "$matched" = true ]; then
           echo "matched=true" >> "$GITHUB_OUTPUT"
         else
-          echo "Comment has more than /testpypi in it; not starting a TestPyPI release."
+          echo "Comment is not /testpypi; not starting a TestPyPI release."
         fi
 
     - name: Start the Publish workflow on the pull request's branch

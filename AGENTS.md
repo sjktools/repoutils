@@ -50,6 +50,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   The `autofix-resolve` and `autofix-check` actions run them.
 - `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed lock files (`uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
   The `autofix-merge` action runs it in `fix.yml`.
+- `src/repoutils/comment_command.py` checks whether a PR comment body is an exact command (allowing surrounding whitespace and an optional `---` footer), shared by the `autofix-start` and `testpypi-dispatch` actions.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
@@ -226,11 +227,11 @@ The description on PyPI is `README.md`, but PyPI can't resolve a relative link, 
 Two tag rulesets protect `v*` tags: nobody can move or delete one, and only a deploy key can create one.
 That deploy key must be the repository's only one with write access, as the ruleset's bypass covers them all.
 
-Two comments act on an open PR from this repository, when the comment is just the command.
+Two comments act on an open PR from this repository, when the comment is the command (whitespace aside, optionally followed by a `---` line and a footer).
 The commenter's author association must be `OWNER` or `MEMBER`, so outside collaborators and contributors can't use them.
 `/testpypi` publishes a dev build of the PR's branch to TestPyPI only.
 `testpypi-comment.yml` starts the Publish run with the `testpypi-dispatch` action, which runs `repoutils testpypi`.
-A client that can't post the comment, such as Claude Code on the web, can run `repoutils testpypi` itself.
+A caller that wants to start the workflow directly can run `repoutils testpypi` itself.
 `/autofix` runs `just fix` on the PR's branch and pushes the result (with the `AUTOFIX_TOKEN` secret).
 It dispatches `fix.yml` on the PR's branch, which runs `just fix` with no secrets and uploads its commits as a Git bundle.
 Then `fix-push.yml` checks that the bundle only adds commits to the branch, and pushes them from `main`, where it always runs.
@@ -257,7 +258,7 @@ On `main`, that would reach the jobs that publish, tag or bump a release, which 
 It needs Workflows write as well as Contents write, as a fix may change `actions.lock`.
 So only `fix-push.yml`'s path rule keeps a bundle from changing the workflows themselves.
 `fix.yml` checks its own run with the `autofix-check` action and merges the base with the `autofix-merge` action, and `fix-push.yml`'s `resolve` job checks the fix run with the `autofix-resolve` action.
-`repoutils autofix <PR>` starts a fix run as the comment does, for a client that can't post the comment, such as Claude Code on the web, whose comments get a footer.
+`repoutils autofix <PR>` starts a fix run as the comment does, for a caller that wants to start the workflow directly and wait for the result.
 It finds the push run that GitHub starts by `fix-push.yml`'s run name, which names the fix run, so keep the command and the workflow in step.
 If the fix run was started by `github-actions[bot]`, or no push run appears within two minutes, the command starts `fix-push.yml` on `main` itself.
 `fix-push.yml` runs one at a time for each fix run, so if GitHub's own push run also turns up late, the second run finds the fixes pushed and stops without a comment.

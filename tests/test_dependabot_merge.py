@@ -18,7 +18,9 @@ RULES = [
 ]
 
 
-def run(name: str, status: str = "completed", conclusion: str = "success", run_id: int = 1) -> dict[str, Any]:
+def run(
+    name: str, status: str = "completed", conclusion: str = "success", run_id: int = 1, suite: int = 1
+) -> dict[str, Any]:
     return {
         "id": run_id,
         "name": name,
@@ -26,6 +28,7 @@ def run(name: str, status: str = "completed", conclusion: str = "success", run_i
         "conclusion": conclusion if status == "completed" else None,
         "app": {"id": pr_checks.ACTIONS_APP},
         "html_url": f"https://github.com/o/r/runs/{run_id}",
+        "check_suite": {"id": suite},
     }
 
 
@@ -180,6 +183,8 @@ class FakeGitHub:
             ]
         if path.startswith("/pulls/"):
             return self._pull(int(path.removeprefix("/pulls/")))
+        if path == "/actions/runs/77":
+            return {"id": 77, "check_suite_id": 9}
         raise AssertionError(f"unexpected {method} {url}")
 
     def _change(self, method: str, path: str, body: Any) -> Any:
@@ -214,6 +219,9 @@ def merge(*args: str) -> int:
 @pytest.fixture(autouse=True)
 def token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    # As when the tests run in GitHub Actions, in another repository.
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/other")
 
 
 def merges(fake: FakeGitHub) -> list[tuple[str, str, Any]]:
@@ -298,6 +306,21 @@ def test_accepts_a_default_branch_commit_with_no_checks(
     assert merge() == 0
     assert merges(fake)[-1][1] == "/pulls/1/merge"
     assert "No checks ran on main at m1\n" in capsys.readouterr().out
+
+
+def test_does_not_wait_for_its_own_runs_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Its own job, in check suite 9, is still running on main's latest commit, as the run started there.
+    monkeypatch.setenv("GITHUB_REPOSITORY", "O/R")
+    own = run("merge", "in_progress", run_id=5, suite=9)
+    fake = FakeGitHub(monkeypatch, [Fake(1, "h1+m1")], polls={"m1": [[*PASSED, own]]})
+    assert merge("--main-timeout", "100") == 0
+    assert [c[1] for c in merges(fake)] == ["/pulls/1/merge"]
+
+
+def test_waits_for_another_runs_jobs_in_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # In a run of another repository, a job in a check suite with the same ID is no job of its own.
+    FakeGitHub(monkeypatch, [], polls={"m1": [[run("merge", "in_progress", suite=9)]]})
+    assert merge("--main-timeout", "100") == 1
 
 
 def test_fails_if_the_default_branch_never_finishes(

@@ -260,6 +260,10 @@ With `--dry-run`, it exits `0` when it finds a pull request that it would sync o
 It keeps no state outside GitHub, so you can stop it at any time and run it again.
 It stops with an error if the default branch requires a merge queue.
 
+When the command runs in a GitHub Actions run of the same repository, it does not wait for the jobs of that run.
+A run that you start on the default branch is a check on the latest commit of that branch, so the command would otherwise wait for itself.
+It reads the run with the Actions `read` permission.
+
 Run the command on your own computer with the token of `gh`, which needs the Contents and Pull requests `write` permissions to sync and merge.
 The token of `gh` has the Workflows `write` permission only with the `workflow` scope, which `gh auth refresh --scopes workflow` adds.
 The token needs that permission to sync or merge a pull request that changes a workflow file, which every GitHub Actions update does.
@@ -270,3 +274,70 @@ In the squash commit, the command follows the repository settings:
 - It sets the title to `<title> (#<number>)` only when `squash_merge_commit_title` is `PR_TITLE`.
 - It sets the message to the body of the pull request when `squash_merge_commit_message` is `PR_BODY`, and to an empty message when it is `BLANK`.
 - It leaves the title and message of the other settings to GitHub.
+
+### Merging from GitHub Actions
+
+The `dependabot-merge` composite action of this repository runs the command, and `repoutils check-workflows` requires `dependabot-merge.yml` to use it.
+Start the workflow by hand from the default branch:
+
+```yaml
+name: Dependabot merge
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Sync and merge nothing, and stop at the first pull request it would sync or merge
+        type: boolean
+        default: false
+      ask-rebase:
+        description: Comment `@dependabot rebase` on a conflicting pull request
+        type: boolean
+        default: false
+      retries:
+        description: Times to re-run a pull request's failed jobs if only GitHub Actions jobs failed (0 to 9)
+        type: string
+        default: "1"
+
+concurrency:
+  group: dependabot-merge
+
+permissions: {}
+
+jobs:
+  merge:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: dependabot-merge
+    permissions: {}
+    timeout-minutes: 360
+
+    steps:
+      - name: Merge the pull requests
+        uses: sjktools/repoutils/.github/actions/dependabot-merge@v<version>
+        with:
+          token: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+          dry-run: ${{ inputs.dry-run }}
+          ask-rebase: ${{ inputs.ask-rebase }}
+          retries: ${{ inputs.retries }}
+```
+
+- The action runs `repoutils` from its own commit with the `python3` of the runner, so the job needs no checkout, and the project needs no `repoutils` installed.
+- The action does not check the branch of the run, so the `if` of the job must.
+- Store the token in an environment that only the default branch can deploy to, so that a copy of the workflow on another branch cannot read it.
+- The token needs the Contents, Pull requests and Workflows `write` permissions, as described above.
+  It also needs the Actions `read` permission to find its own run, and the Actions `write` permission to re-run failed jobs.
+  On a private repository, it also needs the Checks `read` and Commit statuses `read` permissions.
+- The command waits for the checks of each pull request in turn, so the job can run for hours.
+
+Declare the environment and the token in `pyproject.toml`, so that `repoutils environments` and `repoutils secrets` check them:
+
+```toml
+[tool.repoutils.secrets]
+environments.dependabot-merge = ["DEPENDABOT_MERGE_TOKEN"]
+
+[tool.repoutils.environments.dependabot-merge]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+```

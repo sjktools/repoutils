@@ -1,0 +1,68 @@
+name: Merge Dependabot pull requests
+description: >-
+  Syncs the open Dependabot pull requests with the default branch and
+  squash-merges them, one at a time, oldest first, with `repoutils
+  dependabot-merge`. Merges only a pull request that has no conflicts, no
+  unresolved review thread, and no failed check. Fails if it stops with
+  pull requests left.
+
+# The merge job of a Dependabot merge workflow (see docs/dependabot.md), in an
+# environment that only the default branch can deploy to, which holds the
+# token. It runs only repoutils, from this action's own commit, with the
+# runner's python3, installing nothing, and runs no code from the project, so
+# the job needs no checkout.
+inputs:
+  token:
+    description: >-
+      A token with Contents and Pull requests write, which syncs and merges
+      the pull requests, and Workflows write, as a pull request that updates an
+      action changes a file in .github/workflows. It also needs Actions read,
+      to find the job's own run, and Actions write for retries. On a private
+      repository, it also needs Commit statuses read and Checks read, to read
+      the checks. Not the GITHUB_TOKEN, which can't get Workflows write, and
+      whose merges start no workflow on the default branch.
+    required: true
+  retries:
+    description: How many times to re-run a pull request's failed jobs if only GitHub Actions jobs failed, from 0 to 9.
+    required: false
+    default: "1"
+  ask-rebase:
+    description: Whether to comment `@dependabot rebase` on a conflicting pull request before waiting for Dependabot to rebase it.
+    required: false
+    default: "false"
+  dry-run:
+    description: Whether to sync and merge nothing, and stop at the first pull request it would sync or merge.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the token is set
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error::The token input is empty: is the secret set in the job's environment?"
+          exit 1
+        fi
+
+    - name: Merge the pull requests
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        RETRIES: ${{ inputs.retries }}
+        ASK_REBASE: ${{ inputs.ask-rebase }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        options=(--retries "$RETRIES")
+        if [ "$ASK_REBASE" = true ]; then
+          options+=(--ask-rebase)
+        fi
+        if [ "$DRY_RUN" = true ]; then
+          options+=(--dry-run)
+        fi
+        python3 -m repoutils dependabot-merge "${options[@]}"

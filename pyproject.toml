@@ -153,6 +153,9 @@ environments.autofix = ["AUTOFIX_TOKEN"]
 environments.uv-bump = ["UV_BUMP_TOKEN"]
 # bump-downstream.yml opens its PRs in the downstream repositories with this.
 environments.downstream = ["DOWNSTREAM_TOKEN"]
+# dependabot-merge.yml syncs and merges Dependabot's PRs, which change
+# workflows, with this.
+environments.dependabot-merge = ["DEPENDABOT_MERGE_TOKEN"]
 
 # The variables `repoutils variables` checks the repository has, names only.
 # SECRETS_EXPORT_KEY is the key export-secrets.yml encrypts to (and ci.yml's
@@ -190,6 +193,14 @@ allowed-tags = []
 # bump-downstream.yml. It's apart from the others, as DOWNSTREAM_TOKEN can
 # write to other repositories.
 [tool.repoutils.environments.downstream]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+
+# Only main can deploy to dependabot-merge either, which holds
+# DEPENDABOT_MERGE_TOKEN for dependabot-merge.yml. It's apart from the others,
+# as DEPENDABOT_MERGE_TOKEN can merge into main.
+[tool.repoutils.environments.dependabot-merge]
 deployment-branches = "selected"
 allowed-branches = ["main"]
 allowed-tags = []

@@ -97,12 +97,15 @@ def _age(found: list[Check]) -> float:
     return max(0.0, time() - max(times)) if times else 0.0
 
 
-def checks(repo: str, token: str, sha: str) -> list[Check]:
+def checks(repo: str, token: str, sha: str, ignore_suite: int | None = None) -> list[Check]:
     """The latest check run of each name, and the latest commit status of
-    each context, on commit sha in repo."""
+    each context, on commit sha in repo, but no check run in the check suite
+    whose ID is ignore_suite, such as the caller's own workflow run's."""
     commit = f"{github.API_URL}/repos/{repo}/commits/{sha}"
     found = []
     for run in _pages(f"{commit}/check-runs", token, "check_runs"):
+        if ignore_suite is not None and (run.get("check_suite") or {}).get("id") == ignore_suite:
+            continue
         conclusion = run.get("conclusion")
         if run.get("status") != "completed":
             state, detail = "pending", str(run.get("status"))
@@ -201,6 +204,7 @@ def settle(
     stop_on_failure: bool = True,
     replaced: frozenset[int] = frozenset(),
     allow_none: bool = False,
+    ignore_suite: int | None = None,
 ) -> Outcome:
     """Wait for the checks on commit sha, the commit that head() returns, to
     finish, as GitHub can't say which checks a commit will get. They have finished once:
@@ -214,6 +218,7 @@ def settle(
     - no check has appeared, finished or been replaced for quiet seconds,
       counting from the last of those that GitHub gives a time for.
 
+    It leaves out the check runs in the check suite whose ID is ignore_suite.
     With stop_on_failure, it returns as soon as a check fails, without
     waiting for the rest. It reads head() again after each read of the
     checks, and raises HeadChanged if it returns another commit. At deadline
@@ -221,7 +226,7 @@ def settle(
     seen: frozenset[tuple[str, int, str]] | None = None
     changed = monotonic()
     while True:
-        found = checks(repo, token, sha)
+        found = checks(repo, token, sha, ignore_suite)
         if (now := head()) != sha:
             raise HeadChanged(f"the head moved from {sha} to {now}")
         failed = [c for c in found if c.state == "failed" and c.id not in replaced]

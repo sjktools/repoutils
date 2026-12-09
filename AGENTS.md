@@ -244,7 +244,7 @@ A fix run started by hand without a number needs the branch to have exactly one 
 Each fix run gets one new comment on the PR saying how it went, whether it pushed fixes, found nothing to fix, failed or couldn't start, and hides the earlier ones, as GitHub notifies nobody of an edit.
 If GitHub refuses to start a run, the comment gives GitHub's reason, and says how to fix an `actions.lock` that doesn't list every action `fix.yml` uses.
 `fix-push.yml`'s `report` job posts it with the `post-comment` action, and `autofix-start` posts it only if that job didn't succeed.
-When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, `autofix-comment.yml` relocks the branch itself, as it runs from `main` with `main`'s lock:
+When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, or `fix.yml` fails at `Set up job` on a missing lockfile pin, `autofix-comment.yml` relocks the branch itself, as it runs from `main` with `main`'s lock:
 
 - Its `relock` job runs the `autofix-relock` action, with no secrets and contents `read`, which uploads a bundle only if `actions.lock` changed.
 - Its `retry` job runs the `autofix-start` action, which runs `repoutils autofix --relocked <run ID>`.
@@ -271,6 +271,13 @@ That secret lives in the `uv-bump` environment, which only `main` can deploy to.
 It needs Contents and Pull requests write, and Workflows write, as the PR changes the `setup-uv` pins.
 Downstreams use both actions too.
 The actions don't check the branch, so each workflow's `bump` job checks the default branch in its `if`.
+
+`dependabot-merge.yml`, run by hand from `main`, merges the open Dependabot PRs one at a time with `repoutils dependabot-merge`.
+Its one job runs the `dependabot-merge` action, which checks out nothing and runs the action's own repoutils.
+It uses the `DEPENDABOT_MERGE_TOKEN` secret, which lives in the `dependabot-merge` environment, which only `main` can deploy to.
+That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs and find its own run.
+A merge with the `GITHUB_TOKEN` would start no CI or release on `main`.
+`dependabot-merge` doesn't wait for the jobs of its own run, which are checks on the commit that `main` was at when the run started.
 
 `bump-downstream.yml` runs when Publish succeeds on a `v*` tag.
 It opens a PR in each repository that the `DOWNSTREAM_REPOS` variable names, with `repoutils downstream bump --pr`.

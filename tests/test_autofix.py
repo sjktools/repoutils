@@ -80,8 +80,7 @@ class FakeGitHub:
                 }
             ],
         }
-        if fix_jobs is not None:
-            self.answers[FIX_JOBS] = [{"jobs": fix_jobs}]
+        self.answers[FIX_JOBS] = [{"jobs": fix_jobs or []}]
         self.calls: list[tuple[str, str, object]] = []
 
     def request(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
@@ -795,12 +794,19 @@ def test_does_not_relock_a_second_time_when_retry_fails_at_set_up_job(
             push_lists=[],
             push_runs=[_done(8)],
             push_ids=[6, 8],
+            fix_jobs=[_setup_failed_job(70)],
+            job_logs={70: b"##[error]lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"},
         )
     )
     _install(monkeypatch, fake)
     report = tmp_path / "report.md"
     assert autofix.main(["5", "--report", str(report), "--relocked", "3"]) == 1
-    assert FIX_JOBS not in [url for _, url, _ in fake.calls]
+    err = capsys.readouterr().err
+    assert (
+        "fix.yml run 7 failed at Set up job: lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"
+        + autofix.RELOCK_STEPS
+    ) in err
+    assert "Relocking" not in err
     assert [url for url, _ in fake.posts()] == [
         "/actions/workflows/fix-push.yml/dispatches",
         "/actions/workflows/fix.yml/dispatches",

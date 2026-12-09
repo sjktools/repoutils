@@ -161,10 +161,12 @@ def setup_lockfile_error(repo: str, run_id: int, token: str) -> str | None:
     return None
 
 
-LOCKFILE_FIX = (
-    "GitHub won't start a workflow until `.github/workflows/actions.lock` lists every action it uses. "
+RELOCK_STEPS = (
     "Run `gh actions-lock` (the github/gh-actions-lock extension) on the branch, "
     "wherever `gh` is logged in to GitHub, then commit and push `actions.lock`.\n"
+)
+LOCKFILE_FIX = (
+    "GitHub won't start a workflow until `.github/workflows/actions.lock` lists every action it uses. " + RELOCK_STEPS
 )
 
 
@@ -394,17 +396,16 @@ def autofix(
     )
     fixed = fix_run.get("conclusion") == "success"
     if not fixed:
-        if relock is not None and fix_run.get("conclusion") == "failure":
-            reason = setup_lockfile_error(repo, fix_run_id, token)
-            if reason is not None:
-                print(
-                    f"{workflow} run {fix_run_id} failed at {SETUP_JOB_STEP}: {reason}\n"
-                    f"Relocking actions.lock on {branch} at {head_sha} first.",
-                    file=sys.stderr,
-                )
+        reason = setup_lockfile_error(repo, fix_run_id, token) if fix_run.get("conclusion") == "failure" else None
+        if reason is not None:
+            print(f"{workflow} run {fix_run_id} failed at {SETUP_JOB_STEP}: {reason}", file=sys.stderr)
+            if relock is not None:
+                print(f"Relocking actions.lock on {branch} at {head_sha} first.", file=sys.stderr)
                 relock("relock", "true")
                 relock("head_sha", head_sha)
                 return 0
+            # Without --relock, or on --relocked's retry, nothing relocks it.
+            print(RELOCK_STEPS, end="", file=sys.stderr)
         print(
             f"{workflow} run {fix_run_id} finished with conclusion {fix_run.get('conclusion')}, "
             f"so it has nothing to push: {fix_run.get('html_url')}",

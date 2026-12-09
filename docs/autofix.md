@@ -36,6 +36,7 @@ So a branch that changes the `uses:` of `fix.yml`, for example to move to a new 
 The command and the comment of `--report` recognise this error, and say how to fix it: run `gh actions-lock` on the branch where `gh` is logged in to GitHub, then commit and push `actions.lock`.
 A composite action that `fix.yml` uses can also reference an action missing from `actions.lock`.
 GitHub then starts `fix.yml`, and its job fails at `Set up job` with `lockfile missing pin`.
+The command also prints how to fix this failure.
 
 A `/autofix` comment updates `actions.lock` on the branch itself, because `autofix-comment.yml` runs from the default branch, with the `actions.lock` of the default branch.
 Two more options are for this:
@@ -48,7 +49,7 @@ Two more options are for this:
   If `fix.yml` is refused or fails again, the comment says so, and nothing updates `actions.lock` a second time.
 
 In `autofix-comment.yml`, the `dispatch` job runs the command with `--relock`.
-When `fix.yml` fails to start or fails at `Set up job` for a missing lockfile pin, the `relock` job runs the `autofix-relock` composite action:
+When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, or `fix.yml` fails at `Set up job` with `lockfile missing pin`, the `relock` job runs the `autofix-relock` composite action:
 
 - The action checks out the head commit of the pull request, and runs `repoutils actions-lock` with the read-only `GITHUB_TOKEN` of the job.
 - If `actions.lock` changed, it commits the file, and uploads the commit as a Git bundle in the `fixes-<head commit>` artifact.

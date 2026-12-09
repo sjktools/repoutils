@@ -244,7 +244,7 @@ A fix run started by hand without a number needs the branch to have exactly one 
 Each fix run gets one new comment on the PR saying how it went, whether it pushed fixes, found nothing to fix, failed or couldn't start, and hides the earlier ones, as GitHub notifies nobody of an edit.
 If GitHub refuses to start a run, the comment gives GitHub's reason, and says how to fix an `actions.lock` that doesn't list every action `fix.yml` uses.
 `fix-push.yml`'s `report` job posts it with the `post-comment` action, and `autofix-start` posts it only if that job didn't succeed.
-When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, `autofix-comment.yml` relocks the branch itself, as it runs from `main` with `main`'s lock:
+When GitHub refuses to start `fix.yml` for an incomplete `actions.lock`, or `fix.yml` fails at `Set up job` on a missing lockfile pin, `autofix-comment.yml` relocks the branch itself, as it runs from `main` with `main`'s lock:
 
 - Its `relock` job runs the `autofix-relock` action, with no secrets and contents `read`, which uploads a bundle only if `actions.lock` changed.
 - Its `retry` job runs the `autofix-start` action, which runs `repoutils autofix --relocked <run ID>`.

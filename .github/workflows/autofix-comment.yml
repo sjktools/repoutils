@@ -13,11 +13,13 @@ name: PR Fixes on comment
 # doesn't report on the PR, the action does.
 #
 # GitHub won't start the branch's fix.yml if the branch's actions.lock doesn't
-# list every action it uses, which only a relock fixes. This workflow is main's
-# copy, with main's lock, so it still starts, and relocks the branch itself:
-# the relock job runs `gh actions-lock` on the branch with no write token and
-# uploads the commit as a bundle, as fix.yml does. The retry job then has
-# fix-push.yml push it, and starts PR Fixes again on the new head.
+# list every action it uses, and a run fails at Set up job if a composite
+# action it uses references an action missing from actions.lock. Only a relock
+# fixes either. This workflow is main's copy, with main's lock, so it still
+# starts, and relocks the branch itself: the relock job runs `gh actions-lock`
+# on the branch with no write token and uploads the commit as a bundle, as
+# fix.yml does. The retry job then has fix-push.yml push it, and starts PR
+# Fixes again on the new head.
 on:
   issue_comment:
     types: [created]
@@ -67,10 +69,11 @@ jobs:
           relock: "true"
 
   # Only when GitHub refused to start PR Fixes because the branch's
-  # actions.lock doesn't list every action its fix.yml uses. It reads the
-  # branch's workflow files, but runs nothing from the branch, and holds no
-  # token that can write, so fix-push.yml checks and pushes what it makes. It
-  # restores no cache, as a run on main could reach main's.
+  # actions.lock doesn't list every action its fix.yml uses, or PR Fixes failed
+  # at Set up job on a missing lockfile pin. It reads the branch's workflow
+  # files, but runs nothing from the branch, and holds no token that can write,
+  # so fix-push.yml checks and pushes what it makes. It restores no cache, as a
+  # run on main could reach main's.
   relock:
     needs: dispatch
     if: needs.dispatch.outputs.relock == 'true'

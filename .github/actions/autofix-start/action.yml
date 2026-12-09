@@ -20,10 +20,11 @@ description: >-
 # fix-push.yml itself.
 #
 # With relock true, if GitHub refuses to start PR Fixes because actions.lock
-# doesn't list every action fix.yml uses, it reports nothing and sets the relock
-# output. A later job then runs the autofix-relock action, and a job after that
-# runs this action again with relocked-run, which has fix-push.yml push the
-# relock's commit before starting PR Fixes again. The workflow must then be
+# doesn't list every action fix.yml uses, or PR Fixes fails at Set up job on a
+# missing lockfile pin, it reports nothing and sets the relock output. A later
+# job then runs the autofix-relock action, and a job after that runs this
+# action again with relocked-run, which has fix-push.yml push the relock's
+# commit before starting PR Fixes again. The workflow must then be
 # autofix-comment.yml, with the run-name "Comment on #<number>", and the job
 # that runs autofix-relock named relock.
 inputs:
@@ -43,7 +44,8 @@ inputs:
   relock:
     description: >-
       Set to true to set the relock output, and report nothing, if GitHub
-      refuses to start PR Fixes because actions.lock is incomplete.
+      refuses to start PR Fixes because actions.lock is incomplete, or PR Fixes
+      fails at Set up job on a missing lockfile pin.
     required: false
     default: "false"
   relocked-run:

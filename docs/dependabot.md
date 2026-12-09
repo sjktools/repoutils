@@ -261,7 +261,7 @@ It keeps no state outside GitHub, so you can stop it at any time and run it agai
 It stops with an error if the default branch requires a merge queue.
 
 When the command runs in a GitHub Actions run of the same repository, it does not wait for the jobs of that run.
-A run that you start on the default branch is a check on the latest commit of that branch, so the command would otherwise wait for itself.
+A run that you start on the default branch is a check on the commit that the branch is at when the run starts, so the command would otherwise wait for itself.
 It reads the run with the Actions `read` permission.
 
 Run the command on your own computer with the token of `gh`, which needs the Contents and Pull requests `write` permissions to sync and merge.

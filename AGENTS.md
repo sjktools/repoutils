@@ -277,7 +277,7 @@ Its one job runs the `dependabot-merge` action, which checks out nothing and run
 It uses the `DEPENDABOT_MERGE_TOKEN` secret, which lives in the `dependabot-merge` environment, which only `main` can deploy to.
 That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs and find its own run.
 A merge with the `GITHUB_TOKEN` would start no CI or release on `main`.
-`dependabot-merge` doesn't wait for the jobs of its own run, which are checks on `main`'s latest commit.
+`dependabot-merge` doesn't wait for the jobs of its own run, which are checks on the commit that `main` was at when the run started.
 
 `bump-downstream.yml` runs when Publish succeeds on a `v*` tag.
 It opens a PR in each repository that the `DOWNSTREAM_REPOS` variable names, with `repoutils downstream bump --pr`.

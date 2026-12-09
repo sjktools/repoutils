@@ -58,6 +58,7 @@ GROUPS: dict[str, list[Command]] = {
         Command("autofix", "autofix", "Run the PR Fixes workflow on a PR, and wait for its fixes to be pushed"),
         Command("testpypi", "testpypi", "Start a TestPyPI dev release of a PR's branch with the Publish workflow"),
         Command("claude-route", "claude_route", "Decide which Claude workflow a comment (on stdin) is for"),
+        Command("comment-command", "comment_command", "Decide whether a comment (on stdin) is a given command"),
         Command("push-bundle", "push_bundle", "Check a Git bundle's commits, and push them to a branch with a lease"),
         Command("bump-version", "bump_version", "Bump the project's version, or open a PR that bumps it"),
         Command("release-tag", "release_tag", "Tag the project's version over SSH, and create its GitHub release"),

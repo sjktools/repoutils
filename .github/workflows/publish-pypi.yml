@@ -16,7 +16,7 @@ name: Publish
 # patch release numbered by the run's ID, e.g. 0.2.1.dev41908943359, as
 # TestPyPI never accepts the same version twice. It never reaches the PyPI
 # jobs, even on a tag. On a PR from this repo, the owner can start one for the
-# PR's branch by commenting just "/testpypi" (testpypi-comment.yml). Once a
+# PR's branch by commenting "/testpypi" (testpypi-comment.yml). Once a
 # manual run on main succeeds, Bump downstream (bump-downstream.yml) makes a
 # test run with its dev version.
 #

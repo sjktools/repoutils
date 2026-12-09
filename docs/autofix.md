@@ -4,8 +4,8 @@ In this repository, a `/autofix` comment on a pull request, from a commenter who
 That workflow runs `just fix` with no secrets, and uploads its commits as an artifact.
 The PR Fixes Push workflow (`fix-push.yml`) on the default branch then checks those commits and pushes them to the branch.
 
-`repoutils autofix <pull request>` does the same as the comment, for a client that can start a workflow but cannot post the exact comment.
-For example, Claude Code on the web adds a footer to each comment that it posts.
+`repoutils autofix <pull request>` does the same from the command line.
+Use it when a caller or script starts the workflow directly and waits for the result.
 
 - The command starts `fix.yml` on the branch of the pull request, with the head commit and the number of the pull request as inputs.
   It refuses a pull request that is closed, comes from a fork, or comes from the default branch.
@@ -66,7 +66,8 @@ The `actions.lock` change shows in the diff of the pull request, and the push tr
 In GitHub Actions, the command prints its errors and warnings as annotations.
 
 The `autofix-start` composite action is the job of `autofix-comment.yml`.
-It does nothing unless the comment is `/autofix`, ignoring whitespace.
+It does nothing unless the first non-blank line of the comment is `/autofix`, ignoring whitespace.
+Only blank lines, or a `---` line and an optional footer, may follow.
 It runs `repoutils autofix` with `--comment-id` and `--report`, and posts the report with `repoutils post-comment`, with the marker of the comment that the `report` job of `fix-push.yml` posts.
 With its `relock` input set to `true`, it also passes `--relock`, and with its `relocked-run` input, it passes `--relocked` instead.
 The `post-comment` composite action runs `repoutils post-comment`, and is the last step of that `report` job.

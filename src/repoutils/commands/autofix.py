@@ -161,12 +161,16 @@ def setup_lockfile_error(repo: str, run_id: int, token: str) -> str | None:
     return None
 
 
-RELOCK_STEPS = (
+LOCKFILE_FIX = (
+    "GitHub won't start a workflow until `.github/workflows/actions.lock` lists every action it uses. "
     "Run `gh actions-lock` (the github/gh-actions-lock extension) on the branch, "
     "wherever `gh` is logged in to GitHub, then commit and push `actions.lock`.\n"
 )
-LOCKFILE_FIX = (
-    "GitHub won't start a workflow until `.github/workflows/actions.lock` lists every action it uses. " + RELOCK_STEPS
+# A plain `gh actions-lock` can't add a pin missing from an action's existing
+# lock entry, but `repoutils actions-lock` relocks when it has to.
+SETUP_LOCKFILE_FIX = (
+    "Run `repoutils actions-lock` on the branch, wherever `gh` is logged in to GitHub "
+    "with the github/gh-actions-lock extension, then commit and push `actions.lock`.\n"
 )
 
 
@@ -405,7 +409,7 @@ def autofix(
                 relock("head_sha", head_sha)
                 return 0
             # Without --relock, or on --relocked's retry, nothing relocks it.
-            print(RELOCK_STEPS, end="", file=sys.stderr)
+            print(SETUP_LOCKFILE_FIX, end="", file=sys.stderr)
         print(
             f"{workflow} run {fix_run_id} finished with conclusion {fix_run.get('conclusion')}, "
             f"so it has nothing to push: {fix_run.get('html_url')}",

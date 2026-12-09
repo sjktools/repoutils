@@ -804,7 +804,7 @@ def test_does_not_relock_a_second_time_when_retry_fails_at_set_up_job(
     err = capsys.readouterr().err
     assert (
         "fix.yml run 7 failed at Set up job: lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"
-        + autofix.RELOCK_STEPS
+        + autofix.SETUP_LOCKFILE_FIX
     ) in err
     assert "Relocking" not in err
     assert [url for url, _ in fake.posts()] == [

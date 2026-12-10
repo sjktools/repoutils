@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from repoutils import action_refs, downstream_pins
-from repoutils.action_refs import Use as Use
+from repoutils.action_refs import Use
 from repoutils.commands import actions_lock
 from repoutils.locked_actions import ACTIONS_LOCK
 
@@ -54,8 +54,7 @@ def uses(root: Path, upstream: str) -> list[Use]:
     """Every `uses:` in root's workflows and local actions that names the
     upstream's repository, in file and line order."""
     # GitHub's names are case-insensitive.
-    target_repo = upstream.lower()
-    return [use for use in action_refs.all_uses(root) if "/".join(use.action.split("/", 2)[:2]).lower() == target_repo]
+    return [use for use in action_refs.all_uses(root) if use.repo == upstream.lower()]
 
 
 def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]:

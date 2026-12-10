@@ -12,7 +12,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from repoutils.commands.check_pins import pins, workflow_files
+from repoutils.action_refs import workflow_files
+from repoutils.commands.check_pins import pins
 from repoutils.docstrings import summary
 
 CHECKOUT = "actions/checkout"

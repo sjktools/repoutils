@@ -7,7 +7,7 @@ composite action's input that a step's version comes from, through its
 default and any step that uses the action and sets the input. A Dockerfile's
 ghcr.io/astral-sh/uv stage, if there is one, must use that uv too.
 
-It also checks that every remote ``uses:`` reference to the same action across
+It also checks that every remote ``uses:`` reference to the same repository across
 ``.github/workflows/*.y*ml`` and ``.github/actions/**/action.y*ml`` uses the
 same ref, and that the actions in .github/workflows/actions.lock from a
 package's GitHub repository are at the commit that uv.lock's version of that
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from repoutils import action_refs, config, locked_actions
-from repoutils.action_refs import workflow_files as workflow_files
+from repoutils.action_refs import workflow_files
 from repoutils.commands import actions_lock
 from repoutils.docstrings import summary
 
@@ -356,12 +356,21 @@ def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = Fals
         except locked_actions.LockError as e:
             print(e, file=sys.stderr)
             return 1
+        # Say what changed before each later step that can fail, so a failure
+        # doesn't hide the files already changed.
+        if md_files:
+            noun = "reference" if md_count == 1 else "references"
+            print(f"updated {md_count} Markdown action {noun} in {', '.join(md_files)}")
         try:
             action_result = action_refs.fix(root)
         except (OSError, RuntimeError, ValueError) as e:
             print(e, file=sys.stderr)
             return 1
+        for note in action_result.skipped:
+            print(note, file=sys.stderr)
         if action_result.files:
+            noun = "reference" if action_result.count == 1 else "references"
+            print(f"updated {action_result.count} composite action {noun} in {', '.join(action_result.files)}")
             try:
                 actions_lock.lock(root, create=False)
             except subprocess.CalledProcessError as e:
@@ -371,15 +380,7 @@ def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = Fals
             except (OSError, RuntimeError) as e:
                 print(e, file=sys.stderr)
                 return 1
-        for note in action_result.skipped:
-            print(note, file=sys.stderr)
-        if md_files:
-            noun = "reference" if md_count == 1 else "references"
-            print(f"updated {md_count} Markdown action {noun} in {', '.join(md_files)}")
-        if action_result.files:
-            noun = "reference" if action_result.count == 1 else "references"
-            print(f"updated {action_result.count} composite action {noun} in {', '.join(action_result.files)}")
-        if not md_files and not action_result.files:
+        elif not md_files:
             print("no action references needed updating")
         return 0
     found, counts = problems(root)

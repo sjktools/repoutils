@@ -62,9 +62,14 @@ def test_all_uses_raises_value_error_on_invalid_utf8(tmp_path: Path) -> None:
         action_refs.all_uses(tmp_path)
 
 
-def test_normalize_action_lowercases_owner_and_repo_only() -> None:
-    assert action_refs.normalize_action("Actions/Checkout") == "actions/checkout"
-    assert action_refs.normalize_action("Org/Repo/.github/actions/MyAction") == "org/repo/.github/actions/MyAction"
+def test_use_repo_is_lower_case_owner_and_repo() -> None:
+    assert Use("f", 1, "Actions/Checkout", "v1").repo == "actions/checkout"
+    assert Use("f", 1, "Org/Repo/.github/actions/MyAction", "v1").repo == "org/repo"
+
+
+def test_use_where_names_an_action_in_a_subdirectory() -> None:
+    assert Use("f.yml", 3, "Actions/Checkout", "v1").where == "f.yml:3"
+    assert Use("f.yml", 3, "github/codeql-action/init", "v4").where == "github/codeql-action/init at f.yml:3"
 
 
 @pytest.mark.parametrize(
@@ -124,19 +129,24 @@ def test_check_reports_mismatches_deterministically(tmp_path: Path) -> None:
     ]
 
 
-def test_check_treats_subpath_case_as_distinct_and_ref_case_as_distinct(tmp_path: Path) -> None:
+def test_check_groups_by_repository_and_compares_refs_as_written(tmp_path: Path) -> None:
     (tmp_path / ".github/workflows").mkdir(parents=True)
     (tmp_path / ".github/workflows/ci.yml").write_text(
         "jobs:\n"
         "  a:\n"
         "    steps:\n"
-        "      - uses: org/repo/.github/actions/A@v1\n"
-        "      - uses: org/repo/.github/actions/a@v2\n"
+        "      - uses: github/codeql-action/init@v3\n"
+        "      - uses: GitHub/CodeQL-Action/analyze@v4\n"
         "      - uses: actions/checkout@v7\n"
         "      - uses: actions/checkout@V7\n"
+        "      - uses: org/repo/.github/actions/A@v1\n"
+        "      - uses: org/repo/.github/actions/a@v1\n"
     )
     assert action_refs.check(tmp_path) == [
-        "actions/checkout uses multiple refs: V7 (.github/workflows/ci.yml:7), v7 (.github/workflows/ci.yml:6)"
+        "actions/checkout uses multiple refs: V7 (.github/workflows/ci.yml:7), v7 (.github/workflows/ci.yml:6)",
+        "github/codeql-action uses multiple refs: "
+        "v3 (github/codeql-action/init at .github/workflows/ci.yml:4), "
+        "v4 (GitHub/CodeQL-Action/analyze at .github/workflows/ci.yml:5)",
     ]
 
 

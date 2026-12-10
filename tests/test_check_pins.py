@@ -557,7 +557,10 @@ def test_main_fix_reports_actions_lock_and_action_refs_errors(
 
     monkeypatch.setattr(actions_lock, "lock", fail_lock_process)
     assert main(repo, fix=True) == 1
-    assert capsys.readouterr().err == "lock failed\n"
+    captured = capsys.readouterr()
+    assert captured.err == "lock failed\n"
+    # The change made before the lock failed is still reported.
+    assert captured.out == "updated 1 composite action reference in .github/actions/setup/action.yml\n"
 
     # Reset action to v1 and test RuntimeError from actions_lock.lock.
     action_path.write_text("runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n")

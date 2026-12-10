@@ -1,9 +1,10 @@
 """Scanning, checking and fixing of remote ``uses:`` references in workflows and
 local composite actions, shared by ``check-pins`` and ``downstream bump``.
 
-Every remote ``uses:`` reference to the same action across
+Every remote ``uses:`` reference to the same repository across
 ``.github/workflows/*.y*ml`` and ``.github/actions/**/action.y*ml`` must use
-the same ref. ``fix`` moves outdated version refs in composite actions to the
+the same ref, as a ref names a commit of the whole repository, whichever of
+its actions a step uses. ``fix`` moves outdated version refs in composite actions to the
 newest version ref, leaving workflow files untouched because ``/autofix`` and
 ``dependabot-push`` do not push changes under ``.github/workflows`` other than
 ``actions.lock``.
@@ -39,6 +40,20 @@ class Use:
     line: int
     action: str
     ref: str
+
+    @property
+    def repo(self) -> str:
+        """The action's repository, `owner/repo`, in lower case, as GitHub's
+        names are case-insensitive."""
+        return "/".join(self.action.split("/", 2)[:2]).lower()
+
+    @property
+    def where(self) -> str:
+        """The file and line, with the action too if it is in a subdirectory
+        of its repository."""
+        if self.action.lower() == self.repo:
+            return f"{self.file}:{self.line}"
+        return f"{self.action} at {self.file}:{self.line}"
 
 
 @dataclass(frozen=True)
@@ -81,14 +96,6 @@ def _outside_blocks(lines: list[str]) -> list[tuple[int, str]]:
             block = len(match["indent"])
         found.append((number, body))
     return found
-
-
-def normalize_action(action: str) -> str:
-    """Normalize an action name for grouping: GitHub's `owner/repo` is
-    case-insensitive, while any subpath inside the repository is kept as written."""
-    parts = action.split("/", 2)
-    repo = f"{parts[0]}/{parts[1]}".lower()
-    return f"{repo}/{parts[2]}" if len(parts) == 3 else repo
 
 
 def all_uses(root: Path) -> list[Use]:
@@ -162,22 +169,22 @@ def _newest_version(action: str, refs: list[str]) -> tuple[str | None, str | Non
 
 
 def mismatches(root: Path) -> dict[str, list[Use]]:
-    """Remote actions referenced at more than one ref across root's workflows
-    and local composite actions, keyed by normalized action name."""
+    """Repositories whose actions root's workflows and local composite actions
+    reference at more than one ref, keyed by Use.repo."""
     by_action: dict[str, list[Use]] = defaultdict(list)
     for use in all_uses(root):
-        by_action[normalize_action(use.action)].append(use)
+        by_action[use.repo].append(use)
     return {action: uses for action, uses in sorted(by_action.items()) if len({use.ref for use in uses}) > 1}
 
 
 def check(root: Path) -> list[str]:
-    """Each remote action that workflows and local composite actions reference
-    at more than one ref."""
+    """Each repository whose actions workflows and local composite actions
+    reference at more than one ref."""
     problems: list[str] = []
     for action, uses in mismatches(root).items():
         by_ref: dict[str, list[str]] = defaultdict(list)
         for use in uses:
-            by_ref[use.ref].append(f"{use.file}:{use.line}")
+            by_ref[use.ref].append(use.where)
         parts = [f"{ref} ({', '.join(by_ref[ref])})" for ref in _sort_refs(set(by_ref))]
         problems.append(f"{action} uses multiple refs: {', '.join(parts)}")
     return problems
@@ -186,7 +193,7 @@ def check(root: Path) -> list[str]:
 def fix(root: Path) -> FixResult:
     """Move outdated version refs in local composite actions
     (`.github/actions/**/action.y*ml`) to the newest version ref used for that
-    action, leaving workflow files untouched."""
+    action's repository, leaving workflow files untouched."""
     updates: list[tuple[Use, str]] = []
     skipped: list[str] = []
     for action, uses in mismatches(root).items():
@@ -202,7 +209,7 @@ def fix(root: Path) -> FixResult:
             if use.file.startswith(".github/actions/"):
                 updates.append((use, newest))
         if workflow_outdated:
-            where = ", ".join(f"{use.file}:{use.line} ({use.ref})" for use in workflow_outdated)
+            where = ", ".join(f"{use.where} ({use.ref})" for use in workflow_outdated)
             skipped.append(f"skipping {action} in workflow files (update to {newest} by hand): {where}")
     files = move(root, updates) if updates else []
     return FixResult(files=files, count=len(updates), skipped=skipped)

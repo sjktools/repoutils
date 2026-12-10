@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from repoutils import downstream_actions
-from repoutils.downstream_actions import Use
+from repoutils.action_refs import Use
 
 WORKFLOW = """\
 jobs:

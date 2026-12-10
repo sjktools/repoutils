@@ -64,7 +64,7 @@ dev = [
 # Mutation testing, kept out of `dev` so that every `uv run` doesn't install
 # mutmut's dependencies: run it with `uv run --group mutation mutmut run`.
 mutation = [
-    "mutmut>=3.9.0",
+    "mutmut>=3.10.0",
 ]
 
 # repoutils' own settings for repoutils (it dogfoods its checks).

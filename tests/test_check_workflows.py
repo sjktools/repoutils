@@ -393,6 +393,10 @@ def test_env_problems(text: str, expected: list[str]) -> None:
     assert env_problems(lines(text), (("PYTHONUNBUFFERED", "1"),)) == expected
 
 
+def test_env_problems_with_nothing_required() -> None:
+    assert env_problems(lines("name: CI\non: push\n"), ()) == []
+
+
 def test_workflow_name() -> None:
     assert workflow_name(["on: push", 'name: "PR Fixes"']) == "PR Fixes"
     assert workflow_name(['"name": CI']) == "CI"

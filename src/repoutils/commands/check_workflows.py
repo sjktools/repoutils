@@ -254,6 +254,8 @@ def concurrency_problems(lines: list[str], file: str) -> list[str]:
 
 def env_problems(lines: list[str], required: tuple[tuple[str, str], ...]) -> list[str]:
     """What in the top-level ``env`` of a workflow misses any (name, value) in ``required``."""
+    if not required:
+        return []
     expected = ", ".join(f'`{name}: "{value}"`' for name, value in required)
     for index, line in enumerate(lines):
         match = _ENV_RE.fullmatch(line.rstrip())

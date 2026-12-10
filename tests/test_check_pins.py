@@ -558,19 +558,19 @@ def test_main_fix_reports_actions_lock_and_action_refs_errors(
     monkeypatch.setattr(actions_lock, "lock", fail_lock_process)
     assert main(repo, fix=True) == 1
     captured = capsys.readouterr()
-    assert captured.err == "lock failed\n"
-    # The change made before the lock failed is still reported.
-    assert captured.out == "updated 1 composite action reference in .github/actions/setup/action.yml\n"
-
-    # Reset action to v1 and test RuntimeError from actions_lock.lock.
-    action_path.write_text("runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n")
+    assert captured.err == (
+        "lock failed\nput back .github/actions/setup/action.yml, as actions.lock couldn't be regenerated\n"
+    )
+    assert captured.out == ""
+    # The composite action is put back, so a later --fix moves it and relocks again.
+    assert action_path.read_text() == "runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n"
 
     def fail_lock_runtime(*_args: object, **_kwargs: object) -> bool:
         raise RuntimeError("moved commit")
 
     monkeypatch.setattr(actions_lock, "lock", fail_lock_runtime)
     assert main(repo, fix=True) == 1
-    assert capsys.readouterr().err == "moved commit\n"
+    assert capsys.readouterr().err.startswith("moved commit\nput back ")
 
     # Test unreadable workflow file in fix mode.
     (repo / ".github/workflows/bad.yml").write_bytes(b"\xff")

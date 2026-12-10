@@ -16,17 +16,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # A `uses:` line, as a step's key or a job's (a reusable workflow), whose ref
-# is followed by nothing but a comment.
+# is followed by nothing but a comment. The key may be quoted, as YAML allows.
 _USES_RE = re.compile(
-    r"""^\s*(?:-\s+)?uses:\s*(?P<quote>["']?)"""
+    r"""^\s*(?:-\s+)?(?P<key_quote>["']?)uses(?P=key_quote)\s*:\s*(?P<quote>["']?)"""
     r"""(?P<action>(?P<repo>[^/@\s"'#]+/[^/@\s"'#]+)(?:/[^@\s"'#]*)?)@(?P<ref>[^@\s"'#]+)(?P=quote)"""
     r"""\s*(?:#.*)?$"""
 )
 # A key whose value is a block scalar, such as `run: |`, whose lines follow,
 # indented further than the key itself, which is after any `- ` that starts a
 # sequence item. A sibling key, such as a step's `uses:`, is at the key's own
-# indent.
-_BLOCK_RE = re.compile(r"""^(?P<indent>\s*(?:-\s+)?)[^\s#'"][^#]*?:\s*[|>][-+0-9]*\s*(?:#.*)?$""")
+# indent. The key may be quoted, as in `"run": |`.
+_BLOCK_RE = re.compile(
+    r"""^(?P<indent>\s*(?:-\s+)?)(?:"[^"]*"|'[^']*'|[^\s#'"][^#]*?)\s*:\s*[|>][-+0-9]*\s*(?:#.*)?$"""
+)
 # A plain dotted numeric version ref, with an optional leading `v`.
 _VERSION_RE = re.compile(r"^v?(?P<version>\d+(?:\.\d+)*)$")
 

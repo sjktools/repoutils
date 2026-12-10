@@ -342,7 +342,8 @@ Local actions (`./...` and `$/...`), `docker://` images, comments and lines insi
 Repository names (`owner/repo`) are compared without case, while refs are compared as written.
 
 Run `repoutils check-pins --fix` (or `just pins-fix`, which `just fix` includes) to move outdated version refs in local composite actions to the newest version ref used for that repository.
-When any composite action changes, `check-pins --fix` regenerates `.github/workflows/actions.lock` with `repoutils actions-lock`.
+When any composite action changes, `check-pins --fix` regenerates `.github/workflows/actions.lock` as `repoutils actions-lock` does, if the file exists.
+If that fails, `check-pins --fix` puts back the composite actions it changed and exits non-zero, so a later run changes them and regenerates the file again.
 `check-pins --fix` only moves refs when every ref for that repository is a plain dotted numeric version (with a consistent optional `v` prefix) and one ref is uniquely newest.
 Non-version refs (such as commit hashes, branch names or pre-release tags) and ties (such as `v7` and `v7.0.0`) are skipped with a message on standard error.
 

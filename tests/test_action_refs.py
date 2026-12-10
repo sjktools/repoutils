@@ -239,3 +239,21 @@ def test_move_refuses_concurrent_modification(tmp_path: Path) -> None:
     action.write_text("steps:\n  - uses: some/action@v2\n")
     with pytest.raises(RuntimeError, match=r"action\.yml:2 changed while updating action refs"):
         action_refs.move(tmp_path, [(uses[0], "v3")])
+
+
+def test_all_uses_reads_quoted_keys_and_skips_quoted_block_scalars(tmp_path: Path) -> None:
+    (tmp_path / ".github/actions/setup").mkdir(parents=True)
+    (tmp_path / ".github/actions/setup/action.yml").write_text(
+        "runs:\n"
+        "  using: composite\n"
+        "  steps:\n"
+        '    - "uses": a/b@v1\n'
+        "    - 'uses' : a/c@v1\n"
+        '    - "run": |\n'
+        "        uses: a/b@v0\n"
+        "      shell: bash\n"
+    )
+    assert action_refs.all_uses(tmp_path) == [
+        Use(".github/actions/setup/action.yml", 4, "a/b", "v1"),
+        Use(".github/actions/setup/action.yml", 5, "a/c", "v1"),
+    ]

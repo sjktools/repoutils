@@ -356,12 +356,15 @@ def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = Fals
         except locked_actions.LockError as e:
             print(e, file=sys.stderr)
             return 1
-        # Say what changed before each later step that can fail, so a failure
+        # Say what changed before a later step that can fail, so a failure
         # doesn't hide the files already changed.
         if md_files:
             noun = "reference" if md_count == 1 else "references"
             print(f"updated {md_count} Markdown action {noun} in {', '.join(md_files)}")
+        # The files as they were, to put back any that fix changes if the
+        # relock fails, so that a later --fix changes them and relocks again.
         try:
+            before = {path: path.read_bytes() for path in action_refs.workflow_files(root)}
             action_result = action_refs.fix(root)
         except (OSError, RuntimeError, ValueError) as e:
             print(e, file=sys.stderr)
@@ -369,17 +372,24 @@ def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = Fals
         for note in action_result.skipped:
             print(note, file=sys.stderr)
         if action_result.files:
-            noun = "reference" if action_result.count == 1 else "references"
-            print(f"updated {action_result.count} composite action {noun} in {', '.join(action_result.files)}")
             try:
                 actions_lock.lock(root, create=False)
-            except subprocess.CalledProcessError as e:
-                detail = e.stderr.strip() if isinstance(e.stderr, str) and e.stderr.strip() else str(e)
-                print(detail, file=sys.stderr)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+                stderr = (
+                    e.stderr.strip()
+                    if isinstance(e, subprocess.CalledProcessError) and isinstance(e.stderr, str)
+                    else ""
+                )
+                print(stderr or e, file=sys.stderr)
+                for file in action_result.files:
+                    (root / file).write_bytes(before[root / file])
+                print(
+                    f"put back {', '.join(action_result.files)}, as actions.lock couldn't be regenerated",
+                    file=sys.stderr,
+                )
                 return 1
-            except (OSError, RuntimeError) as e:
-                print(e, file=sys.stderr)
-                return 1
+            noun = "reference" if action_result.count == 1 else "references"
+            print(f"updated {action_result.count} composite action {noun} in {', '.join(action_result.files)}")
         elif not md_files:
             print("no action references needed updating")
         return 0

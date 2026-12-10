@@ -43,6 +43,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/secret_levels.py` is the format they pass those names in, which `secrets inspect` and `secrets export` read.
 - `src/repoutils/uv_bump.py` is `dependabot-uv bump`'s changes to the files that `check-pins` checks, and its re-lock of `uv.lock`, kept apart from the command for length.
   It changes them only if `check-pins` passes, before and after, and puts them back if re-locking fails.
+- `src/repoutils/action_refs.py` scans and rewrites remote `uses:` references in `.github/workflows/*.y*ml` and `.github/actions/**/action.y*ml`, shared by `check-pins` and `downstream bump`.
+  It checks that every reference to an action uses the same ref, and its `fix` moves outdated version refs in composite actions to the newest ref while leaving workflow files untouched.
 - `src/repoutils/locked_actions.py` is `check-pins`' check that the actions in `actions.lock` from a locked package's repository are at the commit in that package's `build_info.json`, kept apart from the command for length.
   It also checks and fixes pinned composite-action references in Markdown files against `uv.lock`, using `src/repoutils/markdown_actions.py`.
 - `src/repoutils/markdown_actions.py` finds and rewrites pinned `owner/repo/.github/actions/<action>@v<version>` references in Markdown files, shared by `check-pins` and `downstream bump`.

@@ -1,8 +1,11 @@
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from repoutils import action_refs
+from repoutils.commands import actions_lock
 from repoutils.commands.check_pins import (
     BUILD_DIST,
     PREPARE_PUBLISH,
@@ -140,6 +143,8 @@ def test_main_reports_unpinned_and_mismatched_in_yaml_files(repo: Path, capsys: 
         ".github/workflows/a.yaml: a astral-sh/setup-uv step has version: ${{ env.UV }}, not 0.13.6",
         ".github/workflows/a.yaml: a astral-sh/setup-uv step has version: 0.13.6 # not a comment, not 0.13.6",
         ".github/workflows/a.yaml: a extractions/setup-just step has just-version: 1.57.0, not 1.58.0",
+        "astral-sh/setup-uv uses multiple refs: v5 (.github/workflows/a.yaml:8, .github/workflows/a.yaml:28), "
+        "v6 (.github/workflows/a.yaml:30, .github/workflows/a.yaml:33)",
     ]
 
 
@@ -446,3 +451,138 @@ def test_minimums_raises_when_justfile_missing(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[tool.uv]\nrequired-version = ">=0.13.6"\n')
     with pytest.raises(FileNotFoundError):
         minimums(tmp_path)
+
+
+def test_main_fails_on_mismatched_action_refs_and_fix_updates_composite_actions(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".github/workflows/a.yml").write_text(
+        "jobs:\n"
+        "  a:\n"
+        "    steps:\n"
+        "      - uses: astral-sh/setup-uv@v10.4.1\n"
+        "        with:\n"
+        '          version: "0.13.6"\n'
+        "      - uses: extractions/setup-just@v3\n"
+        "        with:\n"
+        '          just-version: "1.58.0"\n'
+    )
+    (repo / ".github/actions/setup").mkdir(parents=True)
+    action_path = repo / ".github/actions/setup/action.yml"
+    action_path.write_text(
+        "runs:\n"
+        "  using: composite\n"
+        "  steps:\n"
+        "    - uses: astral-sh/setup-uv@v10.4.0\n"
+        "      with:\n"
+        '        version: "0.13.6"\n'
+    )
+
+    assert main(repo) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "astral-sh/setup-uv uses multiple refs: v10.4.0 (.github/actions/setup/action.yml:4), "
+        "v10.4.1 (.github/workflows/a.yml:4)"
+    ]
+
+    locked: list[tuple[Path, bool]] = []
+
+    def fake_lock(root: Path, *, create: bool = True) -> bool:
+        locked.append((root, create))
+        return True
+
+    monkeypatch.setattr(actions_lock, "lock", fake_lock)
+
+    assert main(repo, fix=True) == 0
+    assert locked == [(repo, False)]
+    assert capsys.readouterr().out == "updated 1 composite action reference in .github/actions/setup/action.yml\n"
+    assert "astral-sh/setup-uv@v10.4.1" in action_path.read_text()
+
+    # Now check passes, and a second --fix does not call actions_lock.lock.
+    assert main(repo) == 0
+    capsys.readouterr()
+    assert main(repo, fix=True) == 0
+    assert len(locked) == 1
+    assert capsys.readouterr().out == "no action references needed updating\n"
+
+
+def test_main_fix_leaves_workflow_mismatch_and_reports_to_stderr(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workflow_path = repo / ".github/workflows/a.yml"
+    workflow_path.write_text(
+        "jobs:\n"
+        "  a:\n"
+        "    steps:\n"
+        "      - uses: astral-sh/setup-uv@v10.4.0\n"
+        "        with:\n"
+        '          version: "0.13.6"\n'
+        "      - uses: extractions/setup-just@v3\n"
+        "        with:\n"
+        '          just-version: "1.58.0"\n'
+    )
+    (repo / ".github/actions/setup").mkdir(parents=True)
+    (repo / ".github/actions/setup/action.yml").write_text(
+        "runs:\n"
+        "  using: composite\n"
+        "  steps:\n"
+        "    - uses: astral-sh/setup-uv@v10.4.1\n"
+        "      with:\n"
+        '        version: "0.13.6"\n'
+    )
+
+    def fail_if_called(*_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("actions_lock.lock should not run when no composite action changed")
+
+    monkeypatch.setattr(actions_lock, "lock", fail_if_called)
+
+    assert main(repo, fix=True) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "no action references needed updating\n"
+    assert "skipping astral-sh/setup-uv in workflow files (update to v10.4.1 by hand)" in captured.err
+    assert "v10.4.0" in workflow_path.read_text()
+    # The check still fails on the workflow mismatch.
+    assert main(repo) == 1
+
+
+def test_main_fix_reports_actions_lock_and_action_refs_errors(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".github/workflows/a.yml").write_text("jobs:\n  a:\n    steps:\n      - uses: a/b@v2\n")
+    (repo / ".github/actions/setup").mkdir(parents=True)
+    action_path = repo / ".github/actions/setup/action.yml"
+    action_path.write_text("runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n")
+
+    def fail_lock_process(*_args: object, **_kwargs: object) -> bool:
+        raise subprocess.CalledProcessError(1, ["gh", "actions-lock"], stderr="lock failed\n")
+
+    monkeypatch.setattr(actions_lock, "lock", fail_lock_process)
+    assert main(repo, fix=True) == 1
+    assert capsys.readouterr().err == "lock failed\n"
+
+    # Reset action to v1 and test RuntimeError from actions_lock.lock.
+    action_path.write_text("runs:\n  using: composite\n  steps:\n    - uses: a/b@v1\n")
+
+    def fail_lock_runtime(*_args: object, **_kwargs: object) -> bool:
+        raise RuntimeError("moved commit")
+
+    monkeypatch.setattr(actions_lock, "lock", fail_lock_runtime)
+    assert main(repo, fix=True) == 1
+    assert capsys.readouterr().err == "moved commit\n"
+
+    # Test unreadable workflow file in fix mode.
+    (repo / ".github/workflows/bad.yml").write_bytes(b"\xff")
+    assert main(repo, fix=True) == 1
+    assert "not valid UTF-8" in capsys.readouterr().err
+
+
+def test_main_reports_action_refs_check_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".github/workflows/a.yml").write_text(WORKFLOW.split("  other:")[0])
+
+    def fail_check(_root: Path) -> list[str]:
+        raise ValueError("bad workflow encoding")
+
+    monkeypatch.setattr(action_refs, "check", fail_check)
+    assert main(repo) == 1
+    assert capsys.readouterr().err == "bad workflow encoding\n"

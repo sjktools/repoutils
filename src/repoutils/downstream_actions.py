@@ -16,30 +16,16 @@ the refs to the commit the build came from instead. Stdlib-only, like every
 repoutils module."""
 
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
-from repoutils import downstream_pins
-from repoutils.commands import actions_lock, check_pins
+from repoutils import action_refs, downstream_pins
+from repoutils.action_refs import Use as Use
+from repoutils.commands import actions_lock
 from repoutils.locked_actions import ACTIONS_LOCK
 
-# A `uses:` line, as a step's key or a job's (a reusable workflow), whose ref
-# is followed by nothing but a comment.
-_USES_RE = re.compile(
-    r"""^\s*(?:-\s+)?uses:\s*(?P<quote>["']?)"""
-    r"""(?P<action>(?P<repo>[^/@\s"'#]+/[^/@\s"'#]+)(?:/[^@\s"'#]*)?)@(?P<ref>[^@\s"'#]+)(?P=quote)"""
-    r"""\s*(?:#.*)?$"""
-)
 # A release tag that bump moves. A shorter one, such as v1, is often a tag
 # that moves with each release, so moving it to a fixed tag is left to a person.
 _TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
-# A key whose value is a block scalar, such as `run: |`, whose lines follow,
-# indented further than the key itself, which is after any `- ` that starts a
-# sequence item. A sibling key, such as a step's `uses:`, is at the key's own
-# indent.
-_BLOCK_RE = re.compile(r"""^(?P<indent>\s*(?:-\s+)?)[^\s#'"][^#]*?:\s*[|>][-+0-9]*\s*(?:#.*)?$""")
-
-
 _HASH_RE = re.compile(r"[0-9a-f]{40}")
 
 
@@ -64,50 +50,12 @@ def target(version: str, commit: str | None) -> str | None:
     return commit
 
 
-@dataclass(frozen=True)
-class Use:
-    """A `uses:` line that names the upstream's repository."""
-
-    # The file, relative to the downstream's root, and its line, from 1.
-    file: str
-    line: int
-    action: str
-    ref: str
-
-
-def _lines(path: Path) -> list[str]:
-    # newline="" keeps the file's own line endings, so the line numbers match move()'s.
-    with path.open(encoding="utf-8", newline="") as f:
-        return f.read().splitlines(keepends=True)
-
-
-def _outside_blocks(lines: list[str]) -> list[tuple[int, str]]:
-    """Each line, from 1, with its line ending, that isn't in a block scalar,
-    such as a `run: |` script, whose text could read as a `uses:`."""
-    found: list[tuple[int, str]] = []
-    block: int | None = None
-    for number, line in enumerate(lines, 1):
-        body = line.rstrip("\r\n")
-        if block is not None and (not body.strip() or len(body) - len(body.lstrip()) > block):
-            continue
-        block = None
-        if match := _BLOCK_RE.match(body):
-            block = len(match["indent"])
-        found.append((number, body))
-    return found
-
-
 def uses(root: Path, upstream: str) -> list[Use]:
     """Every `uses:` in root's workflows and local actions that names the
     upstream's repository, in file and line order."""
-    found: list[Use] = []
-    for path in check_pins.workflow_files(root):
-        for number, line in _outside_blocks(_lines(path)):
-            match = _USES_RE.match(line)
-            # GitHub's names are case-insensitive.
-            if match is not None and match["repo"].lower() == upstream.lower():
-                found.append(Use(path.relative_to(root).as_posix(), number, match["action"], match["ref"]))
-    return found
+    # GitHub's names are case-insensitive.
+    target_repo = upstream.lower()
+    return [use for use in action_refs.all_uses(root) if "/".join(use.action.split("/", 2)[:2]).lower() == target_repo]
 
 
 def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]:
@@ -143,20 +91,7 @@ def move(root: Path, ref: str, moving: list[Use]) -> list[str]:
     else, and return the files that changed, relative to root. Raises
     RuntimeError, with no file changed, if a line has changed since stale()
     read it."""
-    files: dict[str, list[str]] = {}
-    for use in moving:
-        lines = files.setdefault(use.file, _lines(root / use.file))
-        line = lines[use.line - 1] if use.line <= len(lines) else ""
-        body = line.rstrip("\r\n")
-        match = _USES_RE.match(body)
-        if match is None or (match["action"], match["ref"]) != (use.action, use.ref):
-            raise RuntimeError(f"{root / use.file}:{use.line} changed while bump ran, so the bump stops here")
-        start, end = match.span("ref")
-        lines[use.line - 1] = body[:start] + ref + body[end:] + line[len(body) :]
-    for file, lines in files.items():
-        with (root / file).open("w", encoding="utf-8", newline="") as f:
-            f.write("".join(lines))
-    return sorted(files)
+    return action_refs.move(root, [(use, ref) for use in moving], reason="bump ran, so the bump stops here")
 
 
 def _moved_error(moved: list[str], where: str) -> str:

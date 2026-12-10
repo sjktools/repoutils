@@ -408,7 +408,7 @@ def test_check_pins_fix_updates_markdown_and_reports_errors(project: Path, capsy
 
     # Second run finds nothing to update.
     assert main(project, site(project), fix=True) == 0
-    assert capsys.readouterr().out == "no Markdown action references needed updating\n"
+    assert capsys.readouterr().out == "no action references needed updating\n"
 
     # Unreadable Markdown file still fails.
     (project / "BAD.md").write_bytes(b"\xff")

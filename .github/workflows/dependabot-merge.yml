@@ -11,7 +11,7 @@ name: Dependabot merge
 # which lives in the dependabot-merge environment that only the default
 # branch can deploy to. The token needs Contents, Pull requests and Workflows
 # write, as most of Dependabot's pull requests here change workflows, and
-# Actions write, to re-run failed jobs and to find its own run. It's a token
+# Actions write, to re-run failed jobs, run autofix and find its own run. It's a token
 # rather than the GITHUB_TOKEN, as that can't get Workflows write, and a merge
 # made with it starts no CI (nor a release) on the default branch.
 #
@@ -26,6 +26,10 @@ on:
         default: false
       ask-rebase:
         description: Comment `@dependabot rebase` on a conflicting pull request
+        type: boolean
+        default: false
+      autofix:
+        description: Run PR Fixes on a conflicting pull request that Dependabot won't rebase
         type: boolean
         default: false
       retries:
@@ -58,4 +62,5 @@ jobs:
           token: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
           dry-run: ${{ inputs.dry-run }}
           ask-rebase: ${{ inputs.ask-rebase }}
+          autofix: ${{ inputs.autofix }}
           retries: ${{ inputs.retries }}

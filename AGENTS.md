@@ -290,7 +290,7 @@ The actions don't check the branch, so each workflow's `bump` job checks the def
 `dependabot-merge.yml`, run by hand from `main`, merges the open Dependabot PRs one at a time with `repoutils dependabot-merge`.
 Its one job runs the `dependabot-merge` action, which checks out nothing and runs the action's own repoutils.
 It uses the `DEPENDABOT_MERGE_TOKEN` secret, which lives in the `dependabot-merge` environment, which only `main` can deploy to.
-That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs and find its own run.
+That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs, run `--autofix` and find its own run.
 A merge with the `GITHUB_TOKEN` would start no CI or release on `main`.
 On the default branch, `dependabot-merge` leaves out these GitHub Actions runs:
 

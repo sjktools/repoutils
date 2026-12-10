@@ -17,7 +17,7 @@ inputs:
       A token with Contents and Pull requests write, which syncs and merges
       the pull requests, and Workflows write, as a pull request that updates an
       action changes a file in .github/workflows. It also needs Actions read,
-      to find the job's own run, and Actions write for retries. On a private
+      to find the job's own run, and Actions write for retries and autofix. On a private
       repository, it also needs Commit statuses read and Checks read, to read
       the checks. Not the GITHUB_TOKEN, which can't get Workflows write, and
       whose merges start no workflow on the default branch.
@@ -28,6 +28,13 @@ inputs:
     default: "1"
   ask-rebase:
     description: Whether to comment `@dependabot rebase` on a conflicting pull request before waiting for Dependabot to rebase it.
+    required: false
+    default: "false"
+  autofix:
+    description: >-
+      Whether to run `repoutils autofix` on a conflicting pull request that
+      Dependabot won't rebase, to resolve lock-file-only conflicts. Needs the
+      project's fix.yml and fix-push.yml workflows.
     required: false
     default: "false"
   dry-run:
@@ -54,6 +61,7 @@ runs:
         GITHUB_TOKEN: ${{ inputs.token }}
         RETRIES: ${{ inputs.retries }}
         ASK_REBASE: ${{ inputs.ask-rebase }}
+        AUTOFIX: ${{ inputs.autofix }}
         DRY_RUN: ${{ inputs.dry-run }}
         PYTHONPATH: ${{ github.action_path }}/../../../src
         PYTHONSAFEPATH: "1"
@@ -61,6 +69,9 @@ runs:
         options=(--retries "$RETRIES")
         if [ "$ASK_REBASE" = true ]; then
           options+=(--ask-rebase)
+        fi
+        if [ "$AUTOFIX" = true ]; then
+          options+=(--autofix)
         fi
         if [ "$DRY_RUN" = true ]; then
           options+=(--dry-run)

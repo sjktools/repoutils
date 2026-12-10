@@ -269,6 +269,9 @@ When the head of a pull request moves while the command works on it, the command
 A skipped pull request stays skipped until its head changes, for example when Dependabot rebases it.
 Before the command gives up on a conflicting pull request that only Dependabot has pushed to, it waits `--rebase-grace` seconds (default `180`) for Dependabot to rebase it.
 With `--ask-rebase`, it first comments `@dependabot rebase` on the pull request, which needs the default `--author`.
+With `--autofix`, for a conflicting pull request that Dependabot will not rebase, the command runs the `fix.yml` and `fix-push.yml` workflows of the project to resolve lock-file-only conflicts, and then looks at the new head.
+If autofix fails or pushes no changes, the command skips the pull request.
+`--autofix` needs the autofix workflows and the Actions `write` permission.
 With `--retries <N>`, it re-runs the failed jobs of a pull request up to `N` times, but only when every failed check is a GitHub Actions job.
 The re-runs need the Actions `write` permission.
 With `--dry-run`, it syncs and merges nothing, and stops at the first pull request that it would sync or merge.
@@ -319,6 +322,10 @@ on:
         description: Comment `@dependabot rebase` on a conflicting pull request
         type: boolean
         default: false
+      autofix:
+        description: Run PR Fixes on a conflicting pull request that Dependabot won't rebase
+        type: boolean
+        default: false
       retries:
         description: Times to re-run a pull request's failed jobs if only GitHub Actions jobs failed (0 to 9)
         type: string
@@ -347,6 +354,7 @@ jobs:
           token: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
           dry-run: ${{ inputs.dry-run }}
           ask-rebase: ${{ inputs.ask-rebase }}
+          autofix: ${{ inputs.autofix }}
           retries: ${{ inputs.retries }}
 ```
 
@@ -354,7 +362,7 @@ jobs:
 - The action does not check the branch of the run, so the `if` of the job must.
 - Store the token in an environment that only the default branch can deploy to, so that a copy of the workflow on another branch cannot read it.
 - The token needs the Contents, Pull requests and Workflows `write` permissions, as described above.
-  It also needs the Actions `read` permission to read workflow runs and find its own run, and the Actions `write` permission to re-run failed jobs.
+  It also needs the Actions `read` permission to read workflow runs and find its own run, and the Actions `write` permission to re-run failed jobs and run `--autofix`.
   On a private repository, it also needs the Checks `read` and Commit statuses `read` permissions.
 - The command waits for the checks of each pull request in turn, so the job can run for hours.
 

@@ -49,6 +49,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/locked_actions.py` is `check-pins`' check that the actions in `actions.lock` from a locked package's repository are at the commit in that package's `build_info.json`, kept apart from the command for length.
   It also checks and fixes pinned composite-action references in Markdown files against `uv.lock`, using `src/repoutils/markdown_actions.py`.
 - `src/repoutils/markdown_actions.py` finds and rewrites pinned `owner/repo/.github/actions/<action>@v<version>` references in Markdown files, shared by `check-pins` and `downstream bump`.
+- `src/repoutils/autofix_start.py` starts `fix.yml` on a PR and follows it until `fix-push.yml` has pushed its fixes, for `repoutils autofix` and `dependabot-merge`.
 - `src/repoutils/autofix_runs.py` is `autofix resolve` and `autofix check-branch`, the checks that `fix-push.yml` and `fix.yml` make of a fix run (or relock run) and its PR, kept apart from the command for length.
   The `autofix-resolve` and `autofix-check` actions run them.
 - `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed lock files (`uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
@@ -67,7 +68,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.
 - `src/repoutils/pr_checks.py` holds the check reading and waiting that `downstream finish` and `dependabot-merge` share.
   It reads the checks that a branch's rulesets require, lists a commit's check runs and statuses, waits for them to settle, and re-runs failed Actions jobs.
-- `src/repoutils/dependabot_merge.py` is `dependabot-merge`'s reads and changes of one PR (its reviews, sync and squash merge), kept apart from the command for length.
+- `src/repoutils/dependabot_merge.py` is `dependabot-merge`'s reads and changes of the PRs (its listing, reviews, sync, PR Fixes run and squash merge), kept apart from the command for length.
+  It runs PR Fixes on a conflicting PR that Dependabot won't rebase, with `src/repoutils/autofix_start.py`.
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
@@ -291,7 +293,7 @@ The actions don't check the branch, so each workflow's `bump` job checks the def
 `dependabot-merge.yml`, run by hand from `main`, merges the open Dependabot PRs one at a time with `repoutils dependabot-merge`.
 Its one job runs the `dependabot-merge` action, which checks out nothing and runs the action's own repoutils.
 It uses the `DEPENDABOT_MERGE_TOKEN` secret, which lives in the `dependabot-merge` environment, which only `main` can deploy to.
-That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs, run `--autofix` and find its own run.
+That token needs Contents, Pull requests and Workflows write, as most Dependabot PRs change workflows, and Actions write, to re-run failed jobs, run PR Fixes on a conflicting PR and find its own run.
 A merge with the `GITHUB_TOKEN` would start no CI or release on `main`.
 On the default branch, `dependabot-merge` leaves out these GitHub Actions runs:
 

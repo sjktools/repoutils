@@ -12,8 +12,7 @@ from dataclasses import dataclass
 from time import monotonic, sleep
 from typing import Any, TextIO
 
-from repoutils import github, pr_checks
-from repoutils.commands import autofix as autofix_command
+from repoutils import autofix_start, github, pr_checks
 from repoutils.pr_checks import HeadChanged
 
 DEPENDABOT = "dependabot[bot]"
@@ -229,7 +228,7 @@ def run_autofix(repo: str, token: str, pull: Pull, *, interval: float, timeout: 
     the new head commit. Raises AutofixFailed if autofix fails, can't start,
     times out, or pushes no changes, and Closed if the pull request closes."""
     try:
-        code = autofix_command.autofix(repo, pull.number, token, interval=interval, timeout=timeout)
+        code = autofix_start.autofix(repo, pull.number, token, interval=interval, timeout=timeout)
     except (ValueError, RuntimeError, TimeoutError) as e:
         detail = str(e).strip()
         raise AutofixFailed(detail.splitlines()[0] if detail else type(e).__name__) from None

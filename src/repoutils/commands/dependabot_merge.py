@@ -27,10 +27,11 @@ with some left, giving the reason for each. A pull request it skipped stays
 skipped until its head changes, such as when Dependabot rebases it. Before it
 gives up on a conflicting pull request that only --author has pushed to, it
 waits --rebase-grace seconds for Dependabot to rebase it, as Dependabot does
-by itself after a merge, and with --ask-rebase, asks it to. With --autofix,
-for a conflicting pull request that Dependabot won't rebase, it runs the
-project's PR Fixes workflow (fix.yml and fix-push.yml) to resolve
-lock-file-only conflicts, then looks at the new head. It keeps no state
+by itself after a merge, and with --ask-rebase, asks it to. For a conflicting
+pull request that Dependabot won't rebase, it runs the project's PR Fixes
+workflow (fix.yml and fix-push.yml) once for each commit of the default
+branch, to resolve lock-file-only conflicts, then looks at the new head, and
+skips the pull request if that fails or pushes nothing. It keeps no state
 outside GitHub, so it can be stopped at any point and run again.
 Stdlib-only, like every repoutils module."""
 
@@ -64,7 +65,7 @@ class Step(Enum):
 
     # The default branch moved, so it waits for that branch's checks again.
     AGAIN = "again"
-    # With --dry-run, it found a pull request that it would sync or merge.
+    # With --dry-run, it found a pull request that it would sync, merge or run PR Fixes on.
     WOULD = "would"
 
 
@@ -90,7 +91,6 @@ class Merger:
     ask_rebase: bool
     rebase_grace: float
     dry_run: bool
-    autofix: bool = False
     # The check suite of the workflow run it runs in, whose jobs it doesn't wait for.
     own_suite: int | None = None
     # The repository, from GET /repos/{repo}.
@@ -205,10 +205,13 @@ class Merger:
         return outcome
 
     def _conflict(self, pull: Pull, base: str) -> Skip | Step:
+        """Run autofix on pull, which conflicts with the default branch at
+        base, if Dependabot won't rebase it, nothing else blocks it, and it
+        hasn't already at base. Raises HeadChanged once autofix moves the head,
+        and returns Step.AGAIN if the default branch moved meanwhile."""
         rebasable = dependabot_merge.untouched(self.repo, self.token, pull.number, self.author)
         if (
-            self.autofix
-            and not rebasable
+            not rebasable
             and pull.base == self.branch
             and not pull.blocker()
             and (pull.number, base) not in self.autofixed
@@ -237,7 +240,8 @@ class Merger:
     def attempt(self, number: int, base: str) -> Skip | Step | str:
         """Work on pull request number with the default branch at base. Return
         why it's unclean, the commit it merged as, Step.AGAIN if the default
-        branch moved, or with --dry-run, Step.WOULD once it would sync or merge."""
+        branch moved, or with --dry-run, Step.WOULD once it would sync, merge or
+        run PR Fixes."""
         pull = dependabot_merge.read(self.repo, self.token, number)
         print(f"Looking at {pull.url} ({pull.title}) at {pull.head}")
         if pull.state != "OPEN":
@@ -395,9 +399,10 @@ def _parser() -> argparse.ArgumentParser:
             "and Workflows write to sync or merge a pull request that changes a file in .github/workflows. "
             "gh's token has that only with the workflow scope, which `gh auth refresh --scopes workflow` adds. "
             "A GITHUB_TOKEN in Actions can't have it, and a merge made with one starts no workflow on the default "
-            "branch. With --retries or --autofix, it also needs Actions write, and on a private repository or in a "
-            "GitHub Actions run, Actions read, to read workflow runs and find the run's own jobs. A token that can "
-            "bypass the rulesets may merge despite unmet rules, so the command's own checks are the gate."
+            "branch. To run PR Fixes on a conflicting pull request, or with --retries, it also needs Actions write, "
+            "and on a private repository or in a GitHub Actions run, Actions read, to read workflow runs and find "
+            "the run's own jobs. A token that can bypass the rulesets may merge despite unmet rules, so the "
+            "command's own checks are the gate."
         ),
     )
     parser.add_argument(
@@ -453,15 +458,10 @@ def _parser() -> argparse.ArgumentParser:
         help="comment `@dependabot rebase` on each such pull request before waiting",
     )
     parser.add_argument(
-        "--autofix",
-        action="store_true",
-        help="run the project's PR Fixes workflow (fix.yml and fix-push.yml) on a conflicting pull request that "
-        "Dependabot won't rebase, to resolve lock-file-only conflicts",
-    )
-    parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="sync and merge nothing: stop at the first pull request it would sync or merge, and exit 0",
+        help="sync, merge and run PR Fixes on nothing: stop at the first pull request it would sync, merge or run "
+        "PR Fixes on, and exit 0",
     )
     return parser
 
@@ -488,7 +488,6 @@ def main(argv: list[str] | None = None) -> int:
             ask_rebase=args.ask_rebase,
             rebase_grace=args.rebase_grace,
             dry_run=args.dry_run,
-            autofix=args.autofix,
         ).run()
 
     return github.guarded("", go)

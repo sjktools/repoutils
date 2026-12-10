@@ -100,3 +100,143 @@ def test_reads_when_each_check_started_or_finished(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(github, "request", request)
     assert [c.since for c in pr_checks.checks("o/r", "tok", "c")] == [1767225600.0, 1767225660.0, 1767225720.0]
+
+
+def test_event_suites_filters_by_event_and_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls: list[str] = []
+    page1 = [{"event": "push", "check_suite_id": i} for i in range(99)] + [
+        {"event": "workflow_dispatch", "check_suite_id": 200}
+    ]
+    page2 = [
+        {"event": "schedule", "check_suite_id": 201},
+        {"event": "schedule", "check_suite_id": None},
+        {"event": "pull_request", "check_suite_id": 202},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        urls.append(url)
+        return {"workflow_runs": page1 if "&page=1" in url else page2}
+
+    monkeypatch.setattr(github, "request", request)
+    assert pr_checks.event_suites("o/r", "tok", "abc", {"workflow_dispatch", "schedule"}) == {200, 201}
+    assert urls == [
+        f"{github.API_URL}/repos/o/r/actions/runs?head_sha=abc&per_page=100&page=1",
+        f"{github.API_URL}/repos/o/r/actions/runs?head_sha=abc&per_page=100&page=2",
+    ]
+
+
+def test_checks_ignores_given_suites_and_keeps_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    check_runs = [
+        run("a", run_id=1) | {"check_suite": {"id": 10}},
+        run("b", run_id=2) | {"check_suite": {"id": 20}},
+        run("c", run_id=3) | {"check_suite": {"id": 30}},
+        run("d", run_id=4),
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        return {"statuses": [{"context": "s", "state": "success", "id": 5}]}
+
+    monkeypatch.setattr(github, "request", request)
+    found = pr_checks.checks("o/r", "tok", "c", ignore_suites={10, 20})
+    assert [c.name for c in found] == ["c", "d", "s"]
+
+
+def test_checks_ignores_workflow_runs_with_given_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls: list[str] = []
+    check_runs = [
+        run("ci", run_id=1) | {"check_suite": {"id": 1}},
+        run("manual-fail", run_id=2) | {"conclusion": "failure", "check_suite": {"id": 2}},
+        run("sched-pending", "in_progress", run_id=3) | {"conclusion": None, "check_suite": {"id": 3}},
+        run("other-app", run_id=4) | {"app": {"id": 999}, "check_suite": {"id": 4}},
+    ]
+    workflow_runs = [
+        {"event": "push", "check_suite_id": 1},
+        {"event": "workflow_dispatch", "check_suite_id": 2},
+        {"event": "schedule", "check_suite_id": 3},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        urls.append(url)
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": workflow_runs}
+        return {"statuses": [{"context": "status-check", "state": "failure", "id": 5}]}
+
+    monkeypatch.setattr(github, "request", request)
+    found = pr_checks.checks("o/r", "tok", "c", ignore_events={"workflow_dispatch", "schedule"})
+    assert [c.name for c in found] == ["ci", "other-app", "status-check"]
+    # /check-runs is read before /actions/runs so a run started between the two isn't left unignored.
+    assert "/check-runs?" in urls[0]
+    assert "/actions/runs?" in urls[1]
+
+
+def test_checks_skips_workflow_runs_lookup_when_not_needed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def request(method: str, url: str, token: str) -> Any:
+        if "/actions/runs?" in url:
+            raise AssertionError("should not read workflow runs")
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        return {"statuses": []}
+
+    monkeypatch.setattr(github, "request", request)
+    check_runs = [run("a")]
+    assert [c.name for c in pr_checks.checks("o/r", "tok", "c")] == ["a"]
+    check_runs = []
+    assert pr_checks.checks("o/r", "tok", "c", ignore_events={"workflow_dispatch"}) == []
+
+
+def test_settle_ignores_runs_that_start_while_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    ignored = run("follow-up", "in_progress", run_id=2) | {"conclusion": None, "check_suite": {"id": 99}}
+    polls = [[run("ci") | {"check_suite": {"id": 1}}], [run("ci") | {"check_suite": {"id": 1}}, ignored]]
+    clock = Clock(monkeypatch, polls)
+    real = clock.request
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/actions/runs?" in url:
+            return {"workflow_runs": [{"event": "workflow_run", "check_suite_id": 99}]}
+        return real(method, url, token)
+
+    monkeypatch.setattr(github, "request", request)
+    outcome = settle(ignore_events={"workflow_run"})
+    assert [c.name for c in outcome.checks] == ["ci"]
+    assert not outcome.timed_out
+    # The ignored run on poll 2 didn't restart the quiet period.
+    assert clock.slept == [10, 10, 5]
+
+
+def test_event_suites_matches_workflow_path_prefixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [
+        {"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates", "check_suite_id": 1},
+        {"event": "dynamic", "path": "dynamic/dependabot/update-graph", "check_suite_id": 2},
+        {"event": "dynamic", "path": "dynamic/github-code-scanning/codeql", "check_suite_id": 3},
+        {"event": "push", "path": ".github/workflows/ci.yml", "check_suite_id": 4},
+        {"event": "schedule", "check_suite_id": 5},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        return {"workflow_runs": runs}
+
+    monkeypatch.setattr(github, "request", request)
+    assert pr_checks.event_suites("o/r", "tok", "abc", {"schedule"}, ("dynamic/dependabot/",)) == {1, 2, 5}
+    assert pr_checks.event_suites("o/r", "tok", "abc", (), ("dynamic/dependabot/",)) == {1, 2}
+
+
+def test_checks_reads_workflow_runs_for_ignore_paths_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    check_runs = [
+        run("ci", run_id=1) | {"check_suite": {"id": 1}},
+        run("dependabot", run_id=2) | {"conclusion": "failure", "check_suite": {"id": 2}},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": [{"event": "dynamic", "path": "dynamic/dependabot/x", "check_suite_id": 2}]}
+        return {"statuses": []}
+
+    monkeypatch.setattr(github, "request", request)
+    found = pr_checks.checks("o/r", "tok", "c", ignore_paths=("dynamic/dependabot/",))
+    assert [c.name for c in found] == ["ci"]

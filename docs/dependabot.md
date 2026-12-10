@@ -278,9 +278,16 @@ With `--dry-run`, it exits `0` when it finds a pull request that it would sync o
 It keeps no state outside GitHub, so you can stop it at any time and run it again.
 It stops with an error if the default branch requires a merge queue.
 
-When the command runs in a GitHub Actions run of the same repository, it does not wait for the jobs of that run.
-A run that you start on the default branch is a check on the commit that the branch is at when the run starts, so the command would otherwise wait for itself.
-It reads the run with the Actions `read` permission.
+On the default branch, the command leaves out these GitHub Actions runs:
+
+- runs whose event is `workflow_dispatch`, `schedule`, `repository_dispatch` or `workflow_run`.
+- the runs of Dependabot itself, whose workflow path starts with `dynamic/dependabot/`, such as its version updates.
+
+Those runs execute on the latest commit of the default branch without being caused by it, so a failed manual, scheduled or Dependabot run does not stop `dependabot-merge`.
+Other runs with the event `dynamic`, such as those of the default setup of CodeQL, still count.
+Commit statuses and check runs from other apps still count.
+When the command runs in a GitHub Actions run of the same repository, it also leaves out the jobs of that run.
+Reading workflow runs needs the Actions `read` permission on a private repository or in a GitHub Actions run.
 
 Run the command on your own computer with the token of `gh`, which needs the Contents and Pull requests `write` permissions to sync and merge.
 The token of `gh` has the Workflows `write` permission only with the `workflow` scope, which `gh auth refresh --scopes workflow` adds.
@@ -347,7 +354,7 @@ jobs:
 - The action does not check the branch of the run, so the `if` of the job must.
 - Store the token in an environment that only the default branch can deploy to, so that a copy of the workflow on another branch cannot read it.
 - The token needs the Contents, Pull requests and Workflows `write` permissions, as described above.
-  It also needs the Actions `read` permission to find its own run, and the Actions `write` permission to re-run failed jobs.
+  It also needs the Actions `read` permission to read workflow runs and find its own run, and the Actions `write` permission to re-run failed jobs.
   On a private repository, it also needs the Checks `read` and Commit statuses `read` permissions.
 - The command waits for the checks of each pull request in turn, so the job can run for hours.
 

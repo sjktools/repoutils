@@ -6,7 +6,7 @@ Stdlib-only, like every repoutils module."""
 
 import sys
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from time import monotonic, sleep, time
@@ -77,14 +77,28 @@ def required_checks(repo: str, token: str, branch: str) -> list[Required]:
 
 def _pages(url: str, token: str, key: str) -> list[dict[str, Any]]:
     """The items under key in each page of url's response."""
+    sep = "&" if "?" in url else "?"
     items: list[dict[str, Any]] = []
     page = 1
     while True:
-        batch: list[dict[str, Any]] = github.request("GET", f"{url}?per_page={_PER_PAGE}&page={page}", token)[key]
+        batch: list[dict[str, Any]] = github.request("GET", f"{url}{sep}per_page={_PER_PAGE}&page={page}", token)[key]
         items += batch
         if len(batch) < _PER_PAGE:
             return items
         page += 1
+
+
+def event_suites(repo: str, token: str, sha: str, events: Collection[str], paths: Collection[str] = ()) -> set[int]:
+    """The check suite IDs of GitHub Actions workflow runs on commit sha in
+    repo whose event is in events, or whose workflow path starts with one of
+    paths."""
+    url = f"{github.API_URL}/repos/{repo}/actions/runs?head_sha={urllib.parse.quote(sha, safe='')}"
+    return {
+        suite
+        for run in _pages(url, token, "workflow_runs")
+        if (run.get("event") in events or str(run.get("path") or "").startswith(tuple(paths)))
+        and (suite := run.get("check_suite_id")) is not None
+    }
 
 
 def _when(timestamp: str | None) -> float | None:
@@ -97,14 +111,30 @@ def _age(found: list[Check]) -> float:
     return max(0.0, time() - max(times)) if times else 0.0
 
 
-def checks(repo: str, token: str, sha: str, ignore_suite: int | None = None) -> list[Check]:
+def checks(
+    repo: str,
+    token: str,
+    sha: str,
+    ignore_suites: Collection[int] = (),
+    *,
+    ignore_events: Collection[str] = (),
+    ignore_paths: Collection[str] = (),
+) -> list[Check]:
     """The latest check run of each name, and the latest commit status of
-    each context, on commit sha in repo, but no check run in the check suite
-    whose ID is ignore_suite, such as the caller's own workflow run's."""
+    each context, on commit sha in repo, but no check run in a check suite
+    whose ID is in ignore_suites (such as the caller's own workflow run's)
+    or belongs to a GitHub Actions run whose event is in ignore_events, or
+    whose workflow path starts with one of ignore_paths."""
     commit = f"{github.API_URL}/repos/{repo}/commits/{sha}"
+    raw_runs = _pages(f"{commit}/check-runs", token, "check_runs")
+    ignored = set(ignore_suites)
+    # Read workflow runs after check runs, so a run that starts between the two isn't left unignored.
+    if (ignore_events or ignore_paths) and raw_runs:
+        ignored |= event_suites(repo, token, sha, ignore_events, ignore_paths)
     found = []
-    for run in _pages(f"{commit}/check-runs", token, "check_runs"):
-        if ignore_suite is not None and (run.get("check_suite") or {}).get("id") == ignore_suite:
+    for run in raw_runs:
+        suite = (run.get("check_suite") or {}).get("id")
+        if suite is not None and suite in ignored:
             continue
         conclusion = run.get("conclusion")
         if run.get("status") != "completed":
@@ -204,7 +234,9 @@ def settle(
     stop_on_failure: bool = True,
     replaced: frozenset[int] = frozenset(),
     allow_none: bool = False,
-    ignore_suite: int | None = None,
+    ignore_suites: Collection[int] = (),
+    ignore_events: Collection[str] = (),
+    ignore_paths: Collection[str] = (),
 ) -> Outcome:
     """Wait for the checks on commit sha, the commit that head() returns, to
     finish, as GitHub can't say which checks a commit will get. They have finished once:
@@ -218,7 +250,9 @@ def settle(
     - no check has appeared, finished or been replaced for quiet seconds,
       counting from the last of those that GitHub gives a time for.
 
-    It leaves out the check runs in the check suite whose ID is ignore_suite.
+    It leaves out the check runs in any check suite whose ID is in
+    ignore_suites, or that belongs to a GitHub Actions run whose event is in
+    ignore_events or whose workflow path starts with one of ignore_paths.
     With stop_on_failure, it returns as soon as a check fails, without
     waiting for the rest. It reads head() again after each read of the
     checks, and raises HeadChanged if it returns another commit. At deadline
@@ -226,7 +260,7 @@ def settle(
     seen: frozenset[tuple[str, int, str]] | None = None
     changed = monotonic()
     while True:
-        found = checks(repo, token, sha, ignore_suite)
+        found = checks(repo, token, sha, ignore_suites, ignore_events=ignore_events, ignore_paths=ignore_paths)
         if (now := head()) != sha:
             raise HeadChanged(f"the head moved from {sha} to {now}")
         failed = [c for c in found if c.state == "failed" and c.id not in replaced]

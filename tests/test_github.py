@@ -147,3 +147,19 @@ def test_a_reaction_that_cannot_connect_only_warns(
     monkeypatch.setattr(github, "request", request)
     github.react("o/r", 99, "tok")
     assert capsys.readouterr().err == "Couldn't react to comment 99: <urlopen error no route to host>\n"
+
+
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        ({"status": "completed", "conclusion": "success"}, True),
+        ({"status": "completed", "conclusion": None}, True),
+        # GitHub can leave a finished run's status as in_progress after setting its conclusion.
+        ({"status": "in_progress", "conclusion": "failure"}, True),
+        ({"status": "in_progress", "conclusion": None}, False),
+        ({"status": "in_progress", "conclusion": ""}, False),
+        ({"status": "queued"}, False),
+    ],
+)
+def test_finished(run: dict[str, str | None], expected: bool) -> None:
+    assert github.finished(run) is expected

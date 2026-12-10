@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, downstream_pins
+from repoutils import config, downstream_pins, release_versions
 from repoutils.docstrings import summary
 
 README_HOOK = "repoutils-readme"
@@ -52,7 +52,7 @@ DOCS = "https://github.com/sjktools/repoutils/blob/main/docs/builds.md#checking-
 
 def _valid_version(version: str) -> bool:
     try:
-        downstream_pins.release_key(version)
+        release_versions.release_key(version)
     except ValueError:
         return False
     return True

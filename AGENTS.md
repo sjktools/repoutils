@@ -86,6 +86,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
   It also refuses a change over a size limit.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
+- `src/repoutils/release_versions.py` reads release versions (X.Y.Z) and dev versions (X.Y.Z.devN), for `downstream bump`, `check-pins` and `check-build-hooks`.
+  It imports nothing from repoutils, so any module can use it without making an import cycle.
 - `src/repoutils/block_yaml.py` reads a small YAML file, such as `.github/dependabot.yml`, for `check-dependabot`, without a YAML parser.
   It reads only block mappings and sequences, one-line flow collections and plain or quoted scalars, and refuses anything else, such as an anchor, with a `YamlError`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces`, `check-links` and `check-prose` share.
@@ -116,6 +118,9 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.
+- `tests/test_imports.py` imports every module, and runs every command's `--help`, in a fresh Python process without site-packages.
+  So an import cycle or a third-party import still fails it, even when `tests/conftest.py` has already loaded the modules in an order that works.
+  mutmut skips these tests, as its mutated modules need site-packages.
 
 To add a command:
 

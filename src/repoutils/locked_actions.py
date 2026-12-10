@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import Distribution
 from pathlib import Path, PurePosixPath
 
-from repoutils import markdown_actions
+from repoutils import markdown_actions, release_versions
 
 ACTIONS_LOCK = Path(".github/workflows/actions.lock")
 UV_LOCK = Path("uv.lock")
@@ -42,7 +42,6 @@ _FIELD_RE = re.compile(r"^ {8}(?P<name>[a-z_]+):\s*'(?P<value>[^']*)'\s*$")
 # An action's key: owner/name, an optional path in the repository, and the ref.
 _ACTION_RE = re.compile(r"^(?P<repo>[^/@\s]+/[^/@\s]+)(?:/[^@\s]+)?@(?P<ref>[^@\s]+)$")
 _GITHUB_URL_RE = re.compile(r"^https?://(?:www\.)?github\.com/(?P<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$", re.IGNORECASE)
-_RELEASE_VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
 
 
 class LockError(ValueError):
@@ -265,12 +264,6 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     return dict(by_repo)
 
 
-def _is_release(version: str) -> bool:
-    """Whether version is a release, X.Y.Z, the only kind of version whose
-    tag a Markdown reference can name."""
-    return _RELEASE_VERSION_RE.fullmatch(version) is not None
-
-
 def _markdown_check(
     root: Path, by_repo: dict[str, list[LockedPackage]]
 ) -> tuple[list[tuple[markdown_actions.Reference, str]], list[str], list[str]]:
@@ -308,7 +301,8 @@ def _markdown_check(
             )
         pkg = pkgs[0]
         locked = pkg.distribution.version
-        if not _is_release(locked):
+        # A Markdown reference can only name a release's tag.
+        if not release_versions.is_release(locked):
             continue
         tag = f"v{locked}"
         repo_problems: list[str] = []

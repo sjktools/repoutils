@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from repoutils import downstream_pins, github, pull_request
+from repoutils import github, pull_request, release_versions
 
 # A commit trailer that marks the commits `bump --pr` makes, so that a later
 # bump can tell an untouched bump PR from one a person has added to.
@@ -47,7 +47,7 @@ class Bump:
 def kind(version: str) -> str:
     """What starts the branch and the marker name of a bump to version:
     `downstream-test` for a dev version, a test bump, else `downstream`."""
-    return "downstream-test" if downstream_pins.is_dev(version) else "downstream"
+    return "downstream-test" if release_versions.is_dev(version) else "downstream"
 
 
 def branch_name(package: str, version: str) -> str:
@@ -64,7 +64,7 @@ def open_bumps(repo: str, token: str, package: str, version: str, marker: str) -
     branch of repo itself (not a fork) named for a version of package of the
     same kind as version: a dev version for a test bump, else a release."""
     prefix = branch_name(package, version).removesuffix(version)
-    test = downstream_pins.is_dev(version)
+    test = release_versions.is_dev(version)
     found = []
     page = 1
     while True:
@@ -83,7 +83,7 @@ def open_bumps(repo: str, token: str, package: str, version: str, marker: str) -
                 continue
             try:
                 # Such as a dev version's, from before test bumps had a branch prefix of their own.
-                if downstream_pins.is_dev(bumped) != test:
+                if release_versions.is_dev(bumped) != test:
                     continue
             except ValueError:
                 continue

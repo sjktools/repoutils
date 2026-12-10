@@ -17,7 +17,7 @@ import urllib.parse
 from time import monotonic, sleep
 from typing import Any
 
-from repoutils import downstream_pins, downstream_prs, github
+from repoutils import downstream_prs, github, release_versions
 from repoutils.pr_checks import Check, Required, checks, missing, required_checks, rerun
 
 
@@ -32,12 +32,12 @@ def find(repo: str, token: str, package: str, version: str, marker: str) -> down
     bump that had nothing to do, or a merged pull request, leaves none.
     Raises RuntimeError if a dev version has no such test pull request,
     which a test run always opens."""
-    key = downstream_pins.release_key(version)
+    key = release_versions.release_key(version)
     # As bump does, so that 0.4 finds the pull request of 0.4.0.
     for bump in downstream_prs.open_bumps(repo, token, package, version, marker):
-        if downstream_pins.release_key(bump.version) == key:
+        if release_versions.release_key(bump.version) == key:
             return bump
-    if not downstream_pins.is_dev(version):
+    if not release_versions.is_dev(version):
         return None
     raise RuntimeError(
         f"{repo} has no open test pull request that bumps {package} to {version}: did its bump or push fail, "
@@ -117,7 +117,7 @@ def finish(
     again, up to retries times while time is left. If any still failed,
     leave it open, and return 1. Return 0 if a release's pull request closes,
     or merges, while it waits, as there's nothing left to watch then."""
-    test = downstream_pins.is_dev(bump.version)
+    test = release_versions.is_dev(bump.version)
     deadline = monotonic() + timeout
     required = required_checks(repo, token, bump.base)
     print(f"Waiting for the checks on {bump.url}")

@@ -43,6 +43,7 @@ from repoutils import (
     markdown_actions,
     pull_request,
     pypi_provenance,
+    release_versions,
     workflow_summaries,
 )
 from repoutils.autofix_runs import print_output
@@ -97,12 +98,12 @@ def package_name(root: Path) -> str:
 def _stale_markdown(directory: Path, upstream: str, version: str, ref: str) -> list[markdown_actions.Reference]:
     """Markdown action references to upstream in directory that aren't at
     ref, raising RuntimeError if any is at a newer version than version."""
-    new = downstream_pins.release_key(version)
+    new = release_versions.release_key(version)
     result: list[markdown_actions.Reference] = []
     for item in markdown_actions.references(directory, {upstream.lower()}):
         if item.ref == ref:
             continue
-        if downstream_pins.release_key(item.version) > new:
+        if release_versions.release_key(item.version) > new:
             raise RuntimeError(
                 f"{directory / item.file}:{item.line} references {item.action}@{item.ref}, "
                 f"newer than {version}, and bump never lowers a ref"
@@ -136,7 +137,7 @@ def bump(
     from TestPyPI. With pr, commit that to a new branch of repo, push it and
     open a pull request whose body starts with marker."""
     ref = downstream_actions.target(version, commit)
-    dev = downstream_pins.is_dev(version)
+    dev = release_versions.is_dev(version)
     index = downstream_pins.index_url(version)
     index_name = pypi_provenance.index_name(index)
     moving = downstream_pins.stale(directory, package, version)
@@ -178,20 +179,20 @@ def bump(
     print(f"{index_name}'s provenance names {upstream} as the publisher of {', '.join(files)}")
 
     branch, base = downstream_prs.branch_name(package, version), ""
-    key = downstream_pins.release_key(version)
+    key = release_versions.release_key(version)
     earlier: list[downstream_prs.Bump] = []
     kept: list[downstream_prs.Bump] = []
     rebuilding: downstream_prs.Bump | None = None
     if pr:
         bumps = downstream_prs.open_bumps(repo, token, package, version, marker)
-        if newer := [b for b in bumps if downstream_pins.release_key(b.version) > key]:
+        if newer := [b for b in bumps if release_versions.release_key(b.version) > key]:
             newest = newer[0]
             print(f"Pull request {newest.url} already bumps {package} to {newest.version}, so there's nothing to do")
             return 0
-        earlier = [b for b in bumps if downstream_pins.release_key(b.version) < key]
+        earlier = [b for b in bumps if release_versions.release_key(b.version) < key]
         # Judged before anything changes, so the new pull request's body can link the ones it leaves open.
         kept = [b for b in earlier if not downstream_prs.untouched(repo, token, b)]
-        if same := [b for b in bumps if downstream_pins.release_key(b.version) == key]:
+        if same := [b for b in bumps if release_versions.release_key(b.version) == key]:
             current = same[0]
             if not (tip := downstream_prs.behind(repo, token, current)):
                 # A rerun, after an earlier run opened it, finishes with the earlier ones.
@@ -308,13 +309,13 @@ def bump(
             path.write_bytes(text)
         raise
     if moving:
-        old = ", ".join(sorted({pin.version for pin in moving}, key=downstream_pins.release_key))
+        old = ", ".join(sorted({pin.version for pin in moving}, key=release_versions.release_key))
         what, change = package, f"from {old} to {version}"
     elif using or md_using:
         # The pins were already current, so only the actions moved.
         tags = sorted(
             {*(use.ref for use in using), *(item.ref for item in md_using)},
-            key=lambda tag: downstream_pins.release_key(tag[1:]),
+            key=lambda tag: release_versions.release_key(tag[1:]),
         )
         what, change = f"{package}'s actions", f"from {', '.join(tags)} to {ref}"
     else:

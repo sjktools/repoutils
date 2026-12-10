@@ -38,7 +38,7 @@ from collections.abc import Callable
 
 from repoutils import coverage_status
 from repoutils.docstrings import summary
-from repoutils.github import no_redirect_opener
+from repoutils.github import finished, no_redirect_opener
 
 GITHUB_API = "https://api.github.com"
 DEFAULT_CHECK_NAME = "post-coverage-status"
@@ -105,10 +105,9 @@ def base_ci_state(repo: str, sha: str, check_name: str, token: str | None, timeo
         return "running", f"no {check_name} check run yet"
     # filter=latest keeps one run per name; take the newest in case of more.
     run = max(runs, key=lambda r: r.get("id", 0))
-    conclusion = run.get("conclusion")
-    if run.get("status") != "completed" and not conclusion:
+    if not finished(run):
         return "running", f"{check_name} {run.get('status')}"
-    return "finished", f"{check_name} {conclusion}"
+    return "finished", f"{check_name} {run.get('conclusion')}"
 
 
 def _positive(value: str) -> float:

@@ -196,7 +196,7 @@ def test_wait_accepts_a_concluded_run_stuck_in_progress(
         {"status": "in_progress", "conclusion": None, "html_url": PAGE},
         {"status": "in_progress", "conclusion": "", "html_url": PAGE},
         {"status": "in_progress", "conclusion": "action_required", "html_url": PAGE},
-        {"status": "waiting", "conclusion": "success", "html_url": PAGE},
+        {"status": "waiting", "conclusion": None, "html_url": PAGE},
         stuck,
     ]
     _install(monkeypatch, FakeGitHub(runs, [], {}))

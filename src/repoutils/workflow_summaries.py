@@ -104,7 +104,7 @@ def wait(
         if held is not None and held != told:
             print(f"Waiting: {held}. Approve it at {run.get('html_url')}", file=sys.stderr)
         told = held
-        if (run.get("status") == "completed" or run.get("conclusion")) and held is None:
+        if github.finished(run) and held is None:
             return run
         left = deadline - monotonic()
         if left <= 0:

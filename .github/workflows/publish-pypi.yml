@@ -35,6 +35,9 @@ on:
       - 'v*'
   workflow_dispatch:
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   # Builds in its own job, without the publish jobs' id-token: write, so the
   # build steps can't mint a token to publish or sign with.

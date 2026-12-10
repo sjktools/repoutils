@@ -18,6 +18,9 @@ concurrency:
 
 permissions: {}
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   bump:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -318,6 +321,9 @@ concurrency:
   group: dependabot-merge
 
 permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
 
 jobs:
   merge:

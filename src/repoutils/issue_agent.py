@@ -225,7 +225,7 @@ def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None)
     event_type = event.get("event")
     if event_type == "init":
         conv_id = event.get("conversation_id", "")
-        print(f"[agy] started (conversation {conv_id})", file=sys.stderr, flush=True)
+        print(f"[agy] started (conversation {conv_id})", file=sys.stderr)
     elif event_type == "step_update":
         step = event.get("step_update")
         if isinstance(step, dict):
@@ -235,11 +235,11 @@ def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None)
                 tool_name = step.get("tool_name") or "unknown"
                 detail = _format_tool_detail(step, repo_dir=repo_dir)
                 suffix = f": {detail}" if detail else "..."
-                print(f"[agy] tool: {tool_name}{suffix}", file=sys.stderr, flush=True)
+                print(f"[agy] tool: {tool_name}{suffix}", file=sys.stderr)
             elif step_type == "agent_response" and state == "DONE":
                 dur = step.get("duration_seconds")
                 suffix = f" ({dur:.1f}s)" if isinstance(dur, int | float) else ""
-                print(f"[agy] response ready{suffix}", file=sys.stderr, flush=True)
+                print(f"[agy] response ready{suffix}", file=sys.stderr)
     elif event_type == "result":
         raw_result = event.get("result")
         return raw_result if isinstance(raw_result, dict) else {}
@@ -441,10 +441,10 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                     event = json.loads(line)
                 except json.JSONDecodeError:
                     # Surface any unexpected non-JSON line on stderr.
-                    print(f"[agy] {line}", file=sys.stderr, flush=True)
+                    print(f"[agy] {line}", file=sys.stderr)
                     continue
                 if not isinstance(event, dict):
-                    print(f"[agy] {line}", file=sys.stderr, flush=True)
+                    print(f"[agy] {line}", file=sys.stderr)
                     continue
                 payload = _handle_stream_event(event, repo_dir=display_repo_dir)
                 if payload is not None:
@@ -459,7 +459,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                     proc.kill()
                     proc.wait()
             raise
-    print(f"[agy] finished in {format_duration(time.monotonic() - start)}", file=sys.stderr, flush=True)
+    print(f"[agy] finished in {format_duration(time.monotonic() - start)}", file=sys.stderr)
 
     if result_payload is not None and result_payload.get("status") != "SUCCESS":
         status = result_payload.get("status")

@@ -8,6 +8,7 @@ from repoutils.commands.check_workflows import (
     Settings,
     concurrency_group,
     concurrency_problems,
+    env_problems,
     extras,
     main,
     problems,
@@ -35,6 +36,7 @@ CONCURRENCY = (
     " && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}\n"
     "  cancel-in-progress: true\n"
 )
+ENV = 'env:\n  PYTHONUNBUFFERED: "1"\n'
 
 
 def write_workflow(
@@ -52,7 +54,11 @@ def write_workflow(
     first, *rest = (*workflow.standard_jobs(features), *jobs) or ("job",)
     others = "".join(f"  {job}:\n    runs-on: ubuntu-latest\n" for job in rest)
     concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
-    path.write_text(f"name: {workflow.name}\non: push\n{concurrency}jobs:\n  {first}:\n    steps:\n{steps}{others}")
+    env = "".join(f'  {name}: "{value}"\n' for name, value in workflow.env)
+    env_block = f"env:\n{env}" if env else ""
+    path.write_text(
+        f"name: {workflow.name}\non: push\n{concurrency}{env_block}jobs:\n  {first}:\n    steps:\n{steps}{others}"
+    )
 
 
 def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
@@ -154,7 +160,7 @@ def test_jobs_must_be_in_block_style(tmp_path: Path) -> None:
     path = workflows / "fix.yml"
     path.write_text(path.read_text().replace("jobs:\n  fix:\n", "jobs:\n  extra: {runs-on: x}\n  fix:\n"))
     (workflows / "deploy.yml").write_text("name: Deploy\njobs: {ship: {runs-on: x}}\n")
-    (workflows / "bump-uv.yml").write_text("name: Bump uv\njobs: {bump: {}, push: {}}\n")
+    (workflows / "bump-uv.yml").write_text(f"name: Bump uv\n{ENV}jobs: {{bump: {{}}, push: {{}}}}\n")
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/bump-uv.yml` has no top-level `jobs:` on a line of its own, with its jobs in block style"
         " under it.",
@@ -342,6 +348,49 @@ def test_concurrency_problems() -> None:
     assert ci(lines(CONCURRENCY.replace("cancel-in-progress: true", f"cancel-in-progress: {expression}"))) == [cancel]
     # The block ends at the next top-level key, and a line in it that isn't a key counts for nothing.
     assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
+
+
+def test_standard_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    path = tmp_path / ".github" / "workflows" / "fix.yml"
+    path.write_text(path.read_text().replace(ENV, ""))
+    assert problems(tmp_path, ALL_FEATURES) == [
+        '`.github/workflows/fix.yml` has no top-level `env` setting `PYTHONUNBUFFERED: "1"`.'
+    ]
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (ENV, []),
+        ("env:\n  'PYTHONUNBUFFERED': '1'\n", []),
+        ("env:\n\n  OTHER: foo\n  PYTHONUNBUFFERED: 1\n", []),
+        ("name: CI\non: push\n", ['has no top-level `env` setting `PYTHONUNBUFFERED: "1"`']),
+        (
+            'jobs:\n  test:\n    env:\n      PYTHONUNBUFFERED: "1"\n',
+            ['has no top-level `env` setting `PYTHONUNBUFFERED: "1"`'],
+        ),
+        (
+            'env: {PYTHONUNBUFFERED: "1"}\n',
+            ['has its top-level `env` on one line: write it as a block setting `PYTHONUNBUFFERED: "1"`'],
+        ),
+        ('env:\n  OTHER: "1"\n', ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`']),
+        ('env:\n  PYTHONUNBUFFERED: "0"\n', ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`']),
+        ("env:\n  PYTHONUNBUFFERED: \n", ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`']),
+        ('env:\n  - PYTHONUNBUFFERED: "1"\n', ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`']),
+        (
+            'env:\n  OTHER: "1"\njobs:\n  PYTHONUNBUFFERED: "1"\n',
+            ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`'],
+        ),
+        (
+            'env:\n  FOO: |\n    PYTHONUNBUFFERED: "1"\n',
+            ['doesn\'t set `PYTHONUNBUFFERED: "1"` in its top-level `env`'],
+        ),
+    ],
+)
+def test_env_problems(text: str, expected: list[str]) -> None:
+    assert env_problems(lines(text), (("PYTHONUNBUFFERED", "1"),)) == expected
 
 
 def test_workflow_name() -> None:

@@ -117,7 +117,7 @@ def _run(commands: list[Command], mode: str, repo: str, *, exit_zero: bool, fail
             if i:
                 print()
         else:
-            print(f"== repoutils {command.name} {mode}", flush=True)
+            print(f"== repoutils {command.name} {mode}")
         args = _command_args(command, mode, repo, exit_zero=exit_zero, fail_on_unexpected=fail_on_unexpected)
         if command.run(args):
             failed.append(command.name)

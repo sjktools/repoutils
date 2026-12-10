@@ -207,6 +207,9 @@ It fails when a standard workflow breaks one of these rules:
   The standard jobs are the jobs of the same workflow in `repoutils` itself.
   In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
   `repoutils` takes no screenshots, so its `ci.yml` has neither job: copy them from the example in [Screenshots](pr-comments.md#screenshots).
+- It sets `PYTHONUNBUFFERED: "1"` in a top-level `env` block.
+  On a runner, standard output is a pipe rather than a terminal, so Python buffers it until the buffer fills or the step ends.
+  Setting `PYTHONUNBUFFERED: "1"` at the top level keeps the output of Python tools (such as `pytest`, `mypy` and `hatchling`) appearing live in the log.
 
 The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
 A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.

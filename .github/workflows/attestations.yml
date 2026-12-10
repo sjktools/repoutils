@@ -32,6 +32,9 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('attestations.yml-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   # Builds without id-token: write, as publish-pypi.yml's build job does, so
   # the build steps (and the build backend they install) can't mint a token.

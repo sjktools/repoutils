@@ -91,7 +91,7 @@ def test_python_dash_m(tmp_path: Path) -> None:
     [
         (["check-checkout-credentials"], "set persist-credentials"),
         (["check-pins"], "pin uv"),
-        (["check-pins", "--fix"], "no Markdown action references needed updating"),
+        (["check-pins", "--fix"], "no action references needed updating"),
         (["check-prose", "--exit-zero"], "sentences"),
         (["check-sentence-per-line"], "one-sentence-per-line"),
         (["check-sentence-per-line", "README.md"], "one-sentence-per-line"),
@@ -498,6 +498,12 @@ def test_claude_route(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
     monkeypatch.setattr(sys, "stdin", io.StringIO("@claude review"))
     assert cli.main(["claude-route"]) == 0
     assert capsys.readouterr().out == "review\n"
+
+
+def test_comment_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("/autofix\n\n---\nfooter"))
+    assert cli.main(["comment-command", "/autofix"]) == 0
+    assert capsys.readouterr().out == "true\n"
 
 
 def test_recreate_pr(capsys: pytest.CaptureFixture[str]) -> None:

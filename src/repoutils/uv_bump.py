@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from repoutils import config
+from repoutils import action_refs, config
 from repoutils.commands import check_pins
 
 
@@ -96,7 +96,7 @@ def bump(root: Path, old: str, new: str, lock_file: Path | None = None) -> tuple
     pyproject = root / config.PYPROJECT
     _check_allowed(str(config.read_pyproject(pyproject)["tool"]["uv"]["required-version"]), new)
     texts = {pyproject: pyproject.read_text()}
-    for path in check_pins.workflow_files(root):
+    for path in action_refs.workflow_files(root):
         texts[path] = path.read_text()
     dockerfile = root / "Dockerfile"
     if dockerfile.is_file():

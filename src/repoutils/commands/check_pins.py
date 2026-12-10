@@ -7,21 +7,29 @@ composite action's input that a step's version comes from, through its
 default and any step that uses the action and sets the input. A Dockerfile's
 ghcr.io/astral-sh/uv stage, if there is one, must use that uv too.
 
-It also checks that the actions in .github/workflows/actions.lock from a
+It also checks that every remote ``uses:`` reference to the same repository across
+``.github/workflows/*.y*ml`` and ``.github/actions/**/action.y*ml`` uses the
+same ref, and that the actions in .github/workflows/actions.lock from a
 package's GitHub repository are at the commit that uv.lock's version of that
 package was built from, as its wheel's build_info.json records. A package with
 no build_info.json only needs its actions' refs to be v<version>, with a
 warning. Pinned composite-action references in Markdown files are also checked
-against uv.lock, and --fix updates outdated ones."""
+against uv.lock. With --fix, outdated Markdown action references are updated to
+match uv.lock, and outdated version refs in local composite actions are moved to
+the newest version ref (leaving workflow files untouched) and actions.lock is
+regenerated."""
 
 import argparse
 import itertools
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from repoutils import config, locked_actions
+from repoutils import action_refs, config, locked_actions
+from repoutils.action_refs import workflow_files
+from repoutils.commands import actions_lock
 from repoutils.docstrings import summary
 
 # (action, the `with:` input that pins its version)
@@ -229,13 +237,6 @@ def set_pins(text: str, action: str, key: str, old: str, new: str) -> tuple[str,
     return "".join(lines), changed
 
 
-def workflow_files(root: Path) -> list[Path]:
-    """The workflows, and the local composite actions they use, whose steps the
-    checks read: .github/workflows/*.y*ml and .github/actions/**/action.y*ml."""
-    github = root / ".github"
-    return sorted([*(github / "workflows").glob("*.y*ml"), *(github / "actions").glob("**/action.y*ml")])
-
-
 def uv_minimum(root: Path) -> str:
     """The minimum in ``root/pyproject.toml``'s ``[tool.uv] required-version``."""
     path = root / config.PYPROJECT
@@ -346,20 +347,57 @@ def problems(root: Path) -> tuple[list[str], dict[tuple[str, str], int]]:
 def main(root: Path = Path(), path: list[str] | None = None, *, fix: bool = False) -> int:
     """Run the checks in root, looking up uv.lock's packages in path, or
     else sys.path. With fix, update outdated Markdown action references to
-    match uv.lock."""
+    match uv.lock, move outdated version refs in local composite actions to the
+    newest version ref, and regenerate actions.lock if any composite action
+    changed."""
     if fix:
         try:
-            files, count = locked_actions.fix_markdown(root, path)
+            md_files, md_count = locked_actions.fix_markdown(root, path)
         except locked_actions.LockError as e:
             print(e, file=sys.stderr)
             return 1
-        if files:
-            noun = "reference" if count == 1 else "references"
-            print(f"updated {count} Markdown action {noun} in {', '.join(files)}")
-        else:
-            print("no Markdown action references needed updating")
+        # Say what changed before a later step that can fail, so a failure
+        # doesn't hide the files already changed.
+        if md_files:
+            noun = "reference" if md_count == 1 else "references"
+            print(f"updated {md_count} Markdown action {noun} in {', '.join(md_files)}")
+        # The files as they were, to put back any that fix changes if the
+        # relock fails, so that a later --fix changes them and relocks again.
+        try:
+            before = {path: path.read_bytes() for path in action_refs.workflow_files(root)}
+            action_result = action_refs.fix(root)
+        except (OSError, RuntimeError, ValueError) as e:
+            print(e, file=sys.stderr)
+            return 1
+        for note in action_result.skipped:
+            print(note, file=sys.stderr)
+        if action_result.files:
+            try:
+                actions_lock.lock(root, create=False)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+                stderr = (
+                    e.stderr.strip()
+                    if isinstance(e, subprocess.CalledProcessError) and isinstance(e.stderr, str)
+                    else ""
+                )
+                print(stderr or e, file=sys.stderr)
+                for file in action_result.files:
+                    (root / file).write_bytes(before[root / file])
+                print(
+                    f"put back {', '.join(action_result.files)}, as actions.lock couldn't be regenerated",
+                    file=sys.stderr,
+                )
+                return 1
+            noun = "reference" if action_result.count == 1 else "references"
+            print(f"updated {action_result.count} composite action {noun} in {', '.join(action_result.files)}")
+        elif not md_files:
+            print("no action references needed updating")
         return 0
     found, counts = problems(root)
+    try:
+        found += action_refs.check(root)
+    except (OSError, ValueError) as e:
+        found.append(str(e))
     try:
         actions = locked_actions.check(root, path)
     except locked_actions.LockError as e:
@@ -385,7 +423,10 @@ def run(argv: list[str]) -> int:
     parser.add_argument(
         "--fix",
         action="store_true",
-        help="update outdated action version references in Markdown files to match uv.lock",
+        help=(
+            "update outdated Markdown action references to match uv.lock, and move outdated version refs "
+            "in local composite actions to the newest ref"
+        ),
     )
     args = parser.parse_args(argv)
     return main(fix=args.fix)

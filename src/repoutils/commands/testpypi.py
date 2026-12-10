@@ -1,12 +1,10 @@
 """Start a TestPyPI dev release of a pull request's branch.
 
-It does what a ``/testpypi`` comment does, for a caller that can start a
-workflow but can't post that comment as it is, such as Claude Code on the web,
-whose comments get a footer. It starts the Publish workflow
-(``publish-pypi.yml``) on the PR's branch, as Actions > Publish > Run workflow
-would. A run started that way publishes a dev version of the branch to
-TestPyPI, checks it installs from there, and never reaches PyPI. This doesn't
-wait for the run.
+It does what a ``/testpypi`` comment does, from the command line. It starts the
+Publish workflow (``publish-pypi.yml``) on the PR's branch, as Actions >
+Publish > Run workflow would. A run started that way publishes a dev version of
+the branch to TestPyPI, checks it installs from there, and never reaches PyPI.
+This doesn't wait for the run.
 
 The ``testpypi-dispatch`` action runs it for a ``/testpypi`` comment, with
 ``--comment-id`` to react to the comment and reply with the run's link.

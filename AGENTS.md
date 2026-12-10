@@ -43,6 +43,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/secret_levels.py` is the format they pass those names in, which `secrets inspect` and `secrets export` read.
 - `src/repoutils/uv_bump.py` is `dependabot-uv bump`'s changes to the files that `check-pins` checks, and its re-lock of `uv.lock`, kept apart from the command for length.
   It changes them only if `check-pins` passes, before and after, and puts them back if re-locking fails.
+- `src/repoutils/action_refs.py` scans and rewrites remote `uses:` references in `.github/workflows/*.y*ml` and `.github/actions/**/action.y*ml`, shared by `check-pins` and `downstream bump`.
+  It checks that every reference to an action's repository uses the same ref, and its `fix` moves outdated version refs in composite actions to the newest ref while leaving workflow files untouched.
 - `src/repoutils/locked_actions.py` is `check-pins`' check that the actions in `actions.lock` from a locked package's repository are at the commit in that package's `build_info.json`, kept apart from the command for length.
   It also checks and fixes pinned composite-action references in Markdown files against `uv.lock`, using `src/repoutils/markdown_actions.py`.
 - `src/repoutils/markdown_actions.py` finds and rewrites pinned `owner/repo/.github/actions/<action>@v<version>` references in Markdown files, shared by `check-pins` and `downstream bump`.
@@ -121,6 +123,10 @@ To add a command:
 3. Add its tests, and a case in `tests/test_cli.py` if it needs one.
 4. Add it to the table of its group in `README.md` with a one-line summary, and to the same table in `docs/commands.md` with its full description.
    Describe it in more detail in another file in `docs/` if it needs more than the table gives.
+
+Run repoutils' code as a command, `repoutils <command>` or `python -m repoutils <command>`, even from a workflow or action.
+Don't give a module its own entry point, such as `if __name__ == "__main__":` or a new `[project.scripts]` entry, when a command will do.
+The hatchling hooks are the exception, as hatchling loads them by path.
 
 A command that enforces a rule can take `--exit-zero`, which makes it report what breaks the rule but exit 0.
 The option forgives a broken rule and nothing else.
@@ -226,11 +232,11 @@ The description on PyPI is `README.md`, but PyPI can't resolve a relative link, 
 Two tag rulesets protect `v*` tags: nobody can move or delete one, and only a deploy key can create one.
 That deploy key must be the repository's only one with write access, as the ruleset's bypass covers them all.
 
-Two comments act on an open PR from this repository, when the comment is just the command.
+Two comments act on an open PR from this repository, when the comment is the command (whitespace aside, optionally followed by a `---` line and a footer).
 The commenter's author association must be `OWNER` or `MEMBER`, so outside collaborators and contributors can't use them.
 `/testpypi` publishes a dev build of the PR's branch to TestPyPI only.
 `testpypi-comment.yml` starts the Publish run with the `testpypi-dispatch` action, which runs `repoutils testpypi`.
-A client that can't post the comment, such as Claude Code on the web, can run `repoutils testpypi` itself.
+A caller that wants to start the workflow directly can run `repoutils testpypi` itself.
 `/autofix` runs `just fix` on the PR's branch and pushes the result (with the `AUTOFIX_TOKEN` secret).
 It dispatches `fix.yml` on the PR's branch, which runs `just fix` with no secrets and uploads its commits as a Git bundle.
 Then `fix-push.yml` checks that the bundle only adds commits to the branch, and pushes them from `main`, where it always runs.
@@ -257,7 +263,7 @@ On `main`, that would reach the jobs that publish, tag or bump a release, which 
 It needs Workflows write as well as Contents write, as a fix may change `actions.lock`.
 So only `fix-push.yml`'s path rule keeps a bundle from changing the workflows themselves.
 `fix.yml` checks its own run with the `autofix-check` action and merges the base with the `autofix-merge` action, and `fix-push.yml`'s `resolve` job checks the fix run with the `autofix-resolve` action.
-`repoutils autofix <PR>` starts a fix run as the comment does, for a client that can't post the comment, such as Claude Code on the web, whose comments get a footer.
+`repoutils autofix <PR>` starts a fix run as the comment does, for a caller that wants to start the workflow directly and wait for the result.
 It finds the push run that GitHub starts by `fix-push.yml`'s run name, which names the fix run, so keep the command and the workflow in step.
 If the fix run was started by `github-actions[bot]`, or no push run appears within two minutes, the command starts `fix-push.yml` on `main` itself.
 `fix-push.yml` runs one at a time for each fix run, so if GitHub's own push run also turns up late, the second run finds the fixes pushed and stops without a comment.

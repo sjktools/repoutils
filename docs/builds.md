@@ -102,7 +102,9 @@ The command verifies these rules:
 - When the readme hook is not enabled, `"readme"` is not in `[project] dynamic`.
 - When the build-info hook is enabled, its table sets `file` to a non-empty path.
 - In `repoutils` itself (`[project] name = "repoutils"`), the hooks are enabled by path under `[tool.hatch.metadata.hooks.custom]` and `[tool.hatch.build.hooks.custom]`, because building `repoutils` cannot depend on `repoutils`.
-- In any other project, the hooks are enabled under `[tool.hatch.metadata.hooks.repoutils-readme]` and `[tool.hatch.build.hooks.repoutils-build-info]`, and `[build-system] requires` pins `repoutils==<version>`.
+- In any other project, the readme hook is enabled under `[tool.hatch.metadata.hooks.repoutils-readme]` and the build-info hook under `[tool.hatch.build.hooks.repoutils-build-info]`.
+  When either hook is required or enabled, `[build-system] requires` pins `repoutils==<version>`.
+- A required build-info hook doesn't set `enable-by-default = false`, as hatchling then skips it in an ordinary build.
 
 With `--exit-zero`, the command prints any problems that it finds and exits with `0`.
-It still exits with `1` if it cannot read or parse `pyproject.toml`, or if a setting in `[tool.repoutils]` is invalid.
+It still exits with `1` if it cannot read or parse `pyproject.toml`, or if `[tool.repoutils] features` is invalid.

@@ -29,8 +29,8 @@ When either hook is required or enabled:
   path.
 
 With ``--exit-zero``, it reports what breaks the rules but exits 0. It still
-exits 1 if ``pyproject.toml`` can't be read or parsed, or if a setting in
-``[tool.repoutils]`` is bad.
+exits 1 if ``pyproject.toml`` can't be read or parsed, or if
+``[tool.repoutils] features`` is bad.
 """
 
 import argparse
@@ -110,6 +110,11 @@ def _enabled(
     if upstream and hook.get("path") != path:
         if required:
             found.append(f'`{table}` must set `path = "{path}"`.')
+        return None
+    # hatchling runs a build hook with this off only when an environment variable asks for it.
+    if kind == "build" and hook.get("enable-by-default") is False:
+        if required:
+            found.append(f"`{table}` sets `enable-by-default = false`, so an ordinary build skips it.")
         return None
     return hook
 

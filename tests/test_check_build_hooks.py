@@ -459,3 +459,15 @@ def test_main_raises_config_error_even_with_exit_zero(tmp_path: Path, exit_zero:
     (tmp_path / "pyproject.toml").write_bytes(content)
     with pytest.raises(config.ConfigError):
         main(exit_zero=exit_zero, root=tmp_path)
+
+
+@pytest.mark.parametrize("upstream", [False, True])
+def test_build_info_hook_disabled_by_default_counts_as_missing(upstream: bool) -> None:
+    data = _parse(VALID_UPSTREAM if upstream else VALID_DOWNSTREAM)
+    hooks = data["tool"]["hatch"]["build"]["hooks"]
+    table = "custom" if upstream else "repoutils-build-info"
+    hooks[table]["enable-by-default"] = False
+    assert problems(data, required=True, upstream=upstream) == [
+        f"`[tool.hatch.build.hooks.{table}]` sets `enable-by-default = false`, so an ordinary build skips it."
+    ]
+    assert problems(data, required=False, upstream=upstream) == []

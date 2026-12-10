@@ -278,8 +278,13 @@ With `--dry-run`, it exits `0` when it finds a pull request that it would sync o
 It keeps no state outside GitHub, so you can stop it at any time and run it again.
 It stops with an error if the default branch requires a merge queue.
 
-On the default branch, the command leaves out GitHub Actions runs whose event is `workflow_dispatch`, `schedule`, `repository_dispatch` or `workflow_run`.
-Those runs execute on the latest commit of the default branch without being caused by it, so a failed manual or scheduled run does not stop `dependabot-merge`.
+On the default branch, the command leaves out these GitHub Actions runs:
+
+- runs whose event is `workflow_dispatch`, `schedule`, `repository_dispatch` or `workflow_run`.
+- the runs of Dependabot itself, whose workflow path starts with `dynamic/dependabot/`, such as its version updates.
+
+Those runs execute on the latest commit of the default branch without being caused by it, so a failed manual, scheduled or Dependabot run does not stop `dependabot-merge`.
+Other runs with the event `dynamic`, such as those of the default setup of CodeQL, still count.
 Commit statuses and check runs from other apps still count.
 When the command runs in a GitHub Actions run of the same repository, it also leaves out the jobs of that run.
 Reading workflow runs needs the Actions `read` permission on a private repository or in a GitHub Actions run.

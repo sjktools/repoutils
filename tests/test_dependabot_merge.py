@@ -876,3 +876,27 @@ def test_still_stops_on_push_other_app_or_status_failure_on_default_branch(
     )
     assert merge() == 1
     assert "- coverage/project: failure" in capsys.readouterr().err
+
+
+def test_ignores_dependabots_own_runs_but_not_other_dynamic_runs_on_the_default_branch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dependabot = run("Dependabot", conclusion="failure", run_id=10, suite=20)
+    workflow_runs = {
+        "m1": [
+            {"event": "push", "path": ".github/workflows/ci.yml", "check_suite_id": 1},
+            {"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates", "check_suite_id": 20},
+            {"event": "dynamic", "path": "dynamic/github-code-scanning/codeql", "check_suite_id": 21},
+        ]
+    }
+    fake = FakeGitHub(
+        monkeypatch, [Fake(1, "h1+m1")], polls={"m1": [[*PASSED, dependabot]]}, workflow_runs=workflow_runs
+    )
+    assert merge() == 0
+    assert [c[1] for c in merges(fake)] == ["/pulls/1/merge"]
+
+    # CodeQL's default setup also runs with the event dynamic, but its runs on the default branch still count.
+    codeql = run("Analyze (python)", conclusion="failure", run_id=11, suite=21)
+    FakeGitHub(monkeypatch, [], polls={"m1": [[*PASSED, codeql]]}, workflow_runs=workflow_runs)
+    assert merge() == 1
+    assert "- Analyze (python): failure" in capsys.readouterr().err

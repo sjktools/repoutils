@@ -205,3 +205,38 @@ def test_settle_ignores_runs_that_start_while_polling(monkeypatch: pytest.Monkey
     assert not outcome.timed_out
     # The ignored run on poll 2 didn't restart the quiet period.
     assert clock.slept == [10, 10, 5]
+
+
+def test_event_suites_matches_workflow_path_prefixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [
+        {"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates", "check_suite_id": 1},
+        {"event": "dynamic", "path": "dynamic/dependabot/update-graph", "check_suite_id": 2},
+        {"event": "dynamic", "path": "dynamic/github-code-scanning/codeql", "check_suite_id": 3},
+        {"event": "push", "path": ".github/workflows/ci.yml", "check_suite_id": 4},
+        {"event": "schedule", "check_suite_id": 5},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        return {"workflow_runs": runs}
+
+    monkeypatch.setattr(github, "request", request)
+    assert pr_checks.event_suites("o/r", "tok", "abc", {"schedule"}, ("dynamic/dependabot/",)) == {1, 2, 5}
+    assert pr_checks.event_suites("o/r", "tok", "abc", (), ("dynamic/dependabot/",)) == {1, 2}
+
+
+def test_checks_reads_workflow_runs_for_ignore_paths_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    check_runs = [
+        run("ci", run_id=1) | {"check_suite": {"id": 1}},
+        run("dependabot", run_id=2) | {"conclusion": "failure", "check_suite": {"id": 2}},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": [{"event": "dynamic", "path": "dynamic/dependabot/x", "check_suite_id": 2}]}
+        return {"statuses": []}
+
+    monkeypatch.setattr(github, "request", request)
+    found = pr_checks.checks("o/r", "tok", "c", ignore_paths=("dynamic/dependabot/",))
+    assert [c.name for c in found] == ["ci"]

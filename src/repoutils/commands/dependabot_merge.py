@@ -8,8 +8,8 @@ aren't required. It repeats these steps:
 1. Wait until every check on the default branch's latest commit has
    finished, and stop if any of them fails. It leaves out GitHub Actions runs
    started by workflow_dispatch, schedule, repository_dispatch or
-   workflow_run, which run on the default branch's latest commit without
-   being caused by it. In a GitHub Actions run in the same repository, it
+   workflow_run, and Dependabot's own runs, which run on the default
+   branch's latest commit without being caused by it. In a GitHub Actions run in the same repository, it
    also leaves out the run's own jobs.
 2. Take the oldest open, non-draft pull request by --author into the default
    branch that it hasn't found unclean at its current head.
@@ -51,6 +51,9 @@ from repoutils.pr_checks import HeadChanged
 RESTARTS = 2
 # GitHub Actions events that run on the default branch's latest commit without being caused by it.
 IGNORED_MAIN_EVENTS = frozenset({"workflow_dispatch", "schedule", "repository_dispatch", "workflow_run"})
+# The workflow paths of Dependabot's own runs (its updates, and its dependency graph's), which run on the default
+# branch's latest commit with the event "dynamic", like CodeQL's default setup, whose runs the commit does cause.
+IGNORED_MAIN_PATHS = ("dynamic/dependabot/",)
 
 
 class Step(Enum):
@@ -153,6 +156,7 @@ class Merger:
                     deadline,
                     allow_none=True,
                     ignore_events=IGNORED_MAIN_EVENTS,
+                    ignore_paths=IGNORED_MAIN_PATHS,
                 )
             except HeadChanged as e:
                 print(f"{self.branch} moved: {e}")
@@ -389,7 +393,7 @@ def _parser() -> argparse.ArgumentParser:
             "A GITHUB_TOKEN in Actions can't have it, and a merge made with one starts no workflow on the default "
             "branch. With --retries, it also needs Actions write, and on a private repository or in a GitHub Actions "
             "run, Actions read, to read workflow runs and find the run's own jobs. A token that can bypass the "
-            "despite unmet rules, so the command's own checks are the gate."
+            "rulesets may merge despite unmet rules, so the command's own checks are the gate."
         ),
     )
     parser.add_argument(

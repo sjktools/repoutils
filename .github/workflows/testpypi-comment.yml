@@ -23,6 +23,9 @@ on:
   issue_comment:
     types: [created]
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   dispatch:
     # A cheap pre-filter; testpypi-dispatch checks the full match (whitespace

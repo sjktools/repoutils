@@ -105,6 +105,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/workflows_standard.py` is the standard workflows that `check-workflows` checks for: each one's file name, `name` and the composite actions it uses.
   It also gives each one's job IDs, which `check-workflows` requires, and which `--extras` reads to list the jobs beyond them.
   It also marks `ci.yml` as a workflow that must cancel a PR's superseded runs, which `check-workflows` checks in its top-level `concurrency`.
+  It also requires every standard workflow to set `PYTHONUNBUFFERED: "1"` in its top-level `env`.
   A test checks that this repository's workflows meet it and have exactly its jobs, so change the two together.
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
@@ -201,6 +202,9 @@ That pin lives in the action's `install.sh`, which the `downstream-bump` and `do
 A push to a PR cancels the CI run of the PR's earlier commit, through `ci.yml`'s top-level `concurrency`.
 Every other run has its own group, `github.run_id`, so each of `main`'s commits gets its coverage status and release job.
 A group keeps only one pending run, so `github.ref` would drop some of them.
+
+A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:`, which `check-workflows` checks, so a Python step's output appears in the log as it runs and not when the step ends.
+`cli.main()` also makes repoutils' standard output line-buffered, so a command needs no `flush=True`.
 
 The jobs that post to a PR run no `justfile` and install nothing, as their `GITHUB_TOKEN` can write.
 Each runs the action of the same name (`post-patch-coverage`, `post-coverage-status`, `long-files` or `added-strings`) with `$/`, which on a PR names the PR's own commit, like the workflow file itself, as `actions.lock` can't cover a `./` action.

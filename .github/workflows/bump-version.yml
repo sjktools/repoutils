@@ -13,6 +13,9 @@ on:
           - minor
           - major
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   bump-version:
     runs-on: ubuntu-latest

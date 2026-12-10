@@ -38,6 +38,9 @@ on:
         type: choice
         options: [patch, minor, major]
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   bump-version:
     runs-on: ubuntu-latest

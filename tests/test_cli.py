@@ -6,6 +6,8 @@ exit code) fails a test."""
 import importlib
 import io
 import json
+import os
+import select
 import subprocess
 import sys
 import urllib.request
@@ -84,6 +86,45 @@ def test_python_dash_m(tmp_path: Path) -> None:
         [sys.executable, "-m", "repoutils", "--version"], capture_output=True, text=True, check=False, cwd=tmp_path
     )
     assert (result.returncode, result.stdout.split()[0]) == (0, "repoutils")
+
+
+def test_stdout_is_line_buffered_on_a_pipe() -> None:
+    # Strip PYTHONUNBUFFERED so the child only flushes per line because cli.main() reconfigured stdout.
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONUNBUFFERED"}
+    script = (
+        "import sys\n"
+        "from repoutils import cli\n"
+        "def run(argv):\n"
+        "    print(f'ready line_buffering={sys.stdout.line_buffering}')\n"
+        "    sys.stdin.read()\n"
+        "    return 0\n"
+        "cli.load = lambda name: run\n"
+        "raise SystemExit(cli.main(['version']))\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            ready, _, _ = select.select([proc.stdout], [], [], 5)
+            assert ready, "stdout stayed buffered on a pipe while the command was still running"
+            assert proc.stdout.readline() == "ready line_buffering=True\n"
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=5)
+        assert proc.returncode == 0
+
+
+def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    buf = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", buf)
+    assert cli.main(["--version"]) == 0
+    assert buf.getvalue().startswith("repoutils ")
 
 
 @pytest.mark.parametrize(

@@ -46,7 +46,7 @@ def print_output(name: str, value: str) -> None:
     """Print name=value, for $GITHUB_OUTPUT, where a newline would start another output."""
     if "\n" in value or "\r" in value:
         raise ValueError(f"{name}'s value has a line break in it")
-    print(f"{name}={value}", flush=True)
+    print(f"{name}={value}")
 
 
 def push_run_name(fix_run_id: int) -> str:

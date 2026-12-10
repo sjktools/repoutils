@@ -6,6 +6,7 @@ command runs, so ``repoutils --help`` stays fast.
 """
 
 import importlib
+import io
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -143,6 +144,9 @@ def load(name: str) -> Callable[[list[str]], int]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Line-buffer stdout even on a pipe (e.g. Actions logs), so commands need no flush=True.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] in ("-h", "--help", "help"):
         print(usage())

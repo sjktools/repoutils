@@ -172,7 +172,7 @@ def main(
             print(f"Attempt {attempt}: base commit {args.sha} has its {name} status ({status})")
             return 0
         state, ci = base_ci_state(args.repo, args.sha, args.check_name, token, request_timeout())
-        print(f"Attempt {attempt}: {status}; base CI: {ci}", flush=True)
+        print(f"Attempt {attempt}: {status}; base CI: {ci}")
         if state == "finished":
             # The job may have posted the status and finished since it was read.
             found, status = base_status(args.repo, args.sha, name, token, request_timeout())

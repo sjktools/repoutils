@@ -12,6 +12,8 @@ parser, and checks that each standard workflow:
   as ``$/.github/actions/<action>``). A workflow that lacks one is usually a
   copy of an older version of the workflow.
 - has each of its standard jobs, by id.
+- sets ``PYTHONUNBUFFERED: "1"`` in a top-level ``env`` block, so Python
+  steps stream their output live in Actions logs.
 
 It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
 a pull request's earlier run when a new commit is pushed to it, with
@@ -76,9 +78,10 @@ _BLOCK_SCALAR_RE = re.compile(r"(\s*(?:-\s+)?)\S[^:]*:\s*[|>][0-9+-]*\s*")
 _REMOTE_RE = re.compile(rf"{re.escape(REPOSITORY)}/\.github/actions/([^/@\s]+)@\S+", re.IGNORECASE)
 # How repoutils' own workflows use its actions.
 _LOCAL_RE = re.compile(r"[$.]/\.github/actions/([^/@\s]+)/?")
-# A top-level concurrency key, and a key with its value in its block.
+# A top-level concurrency or env key, and a key with its value in its block.
 _CONCURRENCY_RE = re.compile(r"(['\"]?)concurrency\1\s*:\s*(.*)")
-_KEY_RE = re.compile(r"(['\"]?)([A-Za-z_-]+)\1\s*:\s*(.*)")
+_ENV_RE = re.compile(r"(['\"]?)env\1\s*:\s*(.*)")
+_KEY_RE = re.compile(r"(['\"]?)([A-Za-z0-9_-]+)\1\s*:\s*(.*)")
 
 
 @dataclass(frozen=True)
@@ -249,6 +252,41 @@ def concurrency_problems(lines: list[str], file: str) -> list[str]:
     return found
 
 
+def env_problems(lines: list[str], required: tuple[tuple[str, str], ...]) -> list[str]:
+    """What in the top-level ``env`` of a workflow misses any (name, value) in ``required``."""
+    if not required:
+        return []
+    expected = ", ".join(f'`{name}: "{value}"`' for name, value in required)
+    for index, line in enumerate(lines):
+        match = _ENV_RE.fullmatch(line.rstrip())
+        if match:
+            break
+    else:
+        return [f"has no top-level `env` setting {expected}"]
+    if match.group(2):
+        return [f"has its top-level `env` on one line: write it as a block setting {expected}"]
+    values: dict[str, str] = {}
+    entry_indent: int | None = None
+    for line in lines[index + 1 :]:
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            break
+        indent = len(line) - len(line.lstrip())
+        if entry_indent is None:
+            entry_indent = indent
+        if indent != entry_indent:
+            continue
+        key = _KEY_RE.fullmatch(line.strip())
+        if key:
+            values.setdefault(key.group(2), _unquote(key.group(3)))
+    return [
+        f'doesn\'t set `{name}: "{value}"` in its top-level `env`'
+        for name, value in required
+        if values.get(name) != value
+    ]
+
+
 def _lines(path: Path) -> list[str]:
     return [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
@@ -286,6 +324,7 @@ def problems(root: Path, settings: Settings) -> list[str]:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
         if workflow.cancels_superseded_runs:
             found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
+        found += [f"`{shown}` {problem}." for problem in env_problems(lines, workflow.env)]
         if workflow.file not in unreadable:
             ids = {job.id for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]

@@ -85,3 +85,26 @@ The hook has two options:
   The default is `v`.
 
 A wheel that is built from an sdist gets the description of the sdist, because hatchling reads it from the `PKG-INFO` file of the sdist.
+
+## Checking pyproject.toml
+
+`repoutils check-build-hooks` verifies that `pyproject.toml` enables and configures the hatchling hooks.
+The standard `check-build-hooks` justfile recipe runs it as part of `just check`.
+
+When `[tool.repoutils] features` includes `pypi-publication`, both `repoutils-readme` and `repoutils-build-info` are required.
+Without `pypi-publication`, both hooks are optional, because the readme hook only matters on a package index and the build-info hook writes nothing for an editable install.
+Even without `pypi-publication`, the command still validates any hook that the project enables.
+
+The command verifies these rules:
+
+- `[build-system] build-backend` is `hatchling.build` whenever either hook is required or enabled.
+- When the readme hook is enabled, `"readme"` is in `[project] dynamic` and `[project] readme` is absent.
+- When the readme hook is not enabled, `"readme"` is not in `[project] dynamic`.
+- When the build-info hook is enabled, its table sets `file` to a non-empty path.
+- In `repoutils` itself (`[project] name = "repoutils"`), the hooks are enabled by path under `[tool.hatch.metadata.hooks.custom]` and `[tool.hatch.build.hooks.custom]`, because building `repoutils` cannot depend on `repoutils`.
+- In any other project, the readme hook is enabled under `[tool.hatch.metadata.hooks.repoutils-readme]` and the build-info hook under `[tool.hatch.build.hooks.repoutils-build-info]`.
+  When either hook is required or enabled, `[build-system] requires` pins `repoutils==<version>`.
+- A required build-info hook doesn't set `enable-by-default = false`, as hatchling then skips it in an ordinary build.
+
+With `--exit-zero`, the command prints any problems that it finds and exits with `0`.
+It still exits with `1` if it cannot read or parse `pyproject.toml`, or if `[tool.repoutils] features` is invalid.

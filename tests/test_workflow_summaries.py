@@ -188,6 +188,22 @@ def test_times_out(monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]) -> No
     assert no_sleep == [5]
 
 
+def test_wait_accepts_a_concluded_run_stuck_in_progress(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], no_sleep: list[float]
+) -> None:
+    stuck = {"status": "in_progress", "conclusion": "success", "html_url": PAGE}
+    runs: list[dict[str, Any]] = [
+        {"status": "in_progress", "conclusion": None, "html_url": PAGE},
+        {"status": "in_progress", "conclusion": "", "html_url": PAGE},
+        {"status": "in_progress", "conclusion": "action_required", "html_url": PAGE},
+        {"status": "waiting", "conclusion": "success", "html_url": PAGE},
+        stuck,
+    ]
+    _install(monkeypatch, FakeGitHub(runs, [], {}))
+    assert workflow_summaries.wait("o/r", 7, "tok", interval=5, timeout=600) == stuck
+    assert no_sleep == [5, 5, 5, 5]
+
+
 def _not_found() -> urllib.error.HTTPError:
     return urllib.error.HTTPError(RUN, 404, "Not Found", Message(), io.BytesIO(b"{}"))
 

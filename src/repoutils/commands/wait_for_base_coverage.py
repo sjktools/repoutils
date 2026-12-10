@@ -105,9 +105,10 @@ def base_ci_state(repo: str, sha: str, check_name: str, token: str | None, timeo
         return "running", f"no {check_name} check run yet"
     # filter=latest keeps one run per name; take the newest in case of more.
     run = max(runs, key=lambda r: r.get("id", 0))
-    if run.get("status") != "completed":
+    conclusion = run.get("conclusion")
+    if run.get("status") != "completed" and not conclusion:
         return "running", f"{check_name} {run.get('status')}"
-    return "finished", f"{check_name} {run.get('conclusion')}"
+    return "finished", f"{check_name} {conclusion}"
 
 
 def _positive(value: str) -> float:

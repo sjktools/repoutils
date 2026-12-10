@@ -121,6 +121,21 @@ def test_resolve_finds_the_fixes(monkeypatch: pytest.MonkeyPatch, outputs: list[
     assert outputs == [*RUN_OUTPUTS, *PR_OUTPUTS, ("fixes", "true"), ("already_pushed", "false"), ("artifact", "fixes")]
 
 
+def test_resolve_accepts_a_concluded_run_stuck_in_progress(
+    monkeypatch: pytest.MonkeyPatch, outputs: list[tuple[str, str]]
+) -> None:
+    _install(
+        monkeypatch,
+        {
+            RUN: _run(status="in_progress", conclusion="success"),
+            f"{REPO}/pulls/5": _pr(),
+            ARTIFACTS: {"artifacts": [{"name": "fixes", "expired": False}]},
+        },
+    )
+    _resolve(outputs)
+    assert outputs == [*RUN_OUTPUTS, *PR_OUTPUTS, ("fixes", "true"), ("already_pushed", "false"), ("artifact", "fixes")]
+
+
 def test_resolve_finds_nothing_to_push(
     monkeypatch: pytest.MonkeyPatch, outputs: list[tuple[str, str]], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -213,7 +228,7 @@ def test_resolve_refuses_a_branch_that_moved_on(
         (_run(head_repository={"id": 2, "full_name": "f/r"}), "Run 7 ran on f/r, not o/r"),
         (_run(head_repository=None), "Run 7 ran on None, not o/r"),
         (_run(event="push"), "Run 7 was started by push, not workflow_dispatch"),
-        (_run(status="in_progress"), "Run 7 hasn't finished; it's in_progress"),
+        (_run(status="in_progress", conclusion=None), "Run 7 hasn't finished; it's in_progress"),
         (_run(head_branch="-x"), "-x isn't a valid branch name"),
         (_run(head_branch="a..b"), "a..b isn't a valid branch name"),
         (_run(head_branch="main"), "PR Fixes doesn't push to main"),
@@ -281,6 +296,27 @@ def test_resolve_finds_a_relock(monkeypatch: pytest.MonkeyPatch, outputs: list[t
         {
             RUN: _relock_run(),
             JOBS: _relock_jobs(),
+            f"{REPO}/pulls/5": _at(RELOCKED),
+            ARTIFACTS: {"artifacts": [{"name": RELOCK_ARTIFACT, "expired": False}]},
+        },
+    )
+    _resolve(outputs)
+    assert outputs == [
+        *_relock_outputs(),
+        ("fixes", "true"),
+        ("already_pushed", "false"),
+        ("artifact", RELOCK_ARTIFACT),
+    ]
+
+
+def test_resolve_accepts_a_concluded_relock_job_stuck_in_progress(
+    monkeypatch: pytest.MonkeyPatch, outputs: list[tuple[str, str]]
+) -> None:
+    _install(
+        monkeypatch,
+        {
+            RUN: _relock_run(),
+            JOBS: _relock_jobs("success", "in_progress"),
             f"{REPO}/pulls/5": _at(RELOCKED),
             ARTIFACTS: {"artifacts": [{"name": RELOCK_ARTIFACT, "expired": False}]},
         },

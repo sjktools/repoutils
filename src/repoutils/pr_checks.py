@@ -137,7 +137,8 @@ def checks(
         if suite is not None and suite in ignored:
             continue
         conclusion = run.get("conclusion")
-        if run.get("status") != "completed":
+        # GitHub can leave a finished check run's status as in_progress after setting its conclusion.
+        if run.get("status") != "completed" and not conclusion:
             state, detail = "pending", str(run.get("status"))
         else:
             state, detail = ("passed" if conclusion in _PASSING else "failed"), str(conclusion)

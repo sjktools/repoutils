@@ -74,11 +74,44 @@ def _hooks(hatch: dict[str, Any], kind: str, found: list[str]) -> dict[str, Any]
     return hooks
 
 
-def _has_repoutils_pin(pyproject: dict[str, Any]) -> bool:
+def _has_repoutils_pin(build_system: dict[str, Any]) -> bool:
+    # Only [build-system] is passed, as pins() also reads [project] and
+    # [dependency-groups], which may not be tables.
     return any(
-        pin.where == downstream_pins.BUILD_SYSTEM and _valid_version(pin.version)
-        for pin in downstream_pins.pins(pyproject, UPSTREAM_NAME)
+        _valid_version(pin.version)
+        for pin in downstream_pins.pins({"build-system": build_system}, UPSTREAM_NAME)
+        if pin.where == downstream_pins.BUILD_SYSTEM
     )
+
+
+def _enabled(
+    hooks: dict[str, Any], kind: str, name: str, path: str, *, required: bool, upstream: bool, found: list[str]
+) -> dict[str, Any] | None:
+    """The table of the hook (the entry point name, or in repoutils itself the
+    custom hook at path) under [tool.hatch.<kind>.hooks], if it's enabled."""
+    if upstream:
+        if name in hooks:
+            found.append(
+                f"`[tool.hatch.{kind}.hooks.{name}]` can't be used in `repoutils` itself:"
+                f' enable it under `[tool.hatch.{kind}.hooks.custom]` with `path = "{path}"`.'
+            )
+        key, with_path = "custom", f' (with `path = "{path}"`)'
+    else:
+        key, with_path = name, ""
+    table = f"[tool.hatch.{kind}.hooks.{key}]"
+    if key not in hooks:
+        if required:
+            found.append(f"`{table}` is missing{with_path}, which the `pypi-publication` feature requires.")
+        return None
+    hook = hooks[key]
+    if not isinstance(hook, dict):
+        found.append(f"`{table}` isn't a table.")
+        return None
+    if upstream and hook.get("path") != path:
+        if required:
+            found.append(f'`{table}` must set `path = "{path}"`.')
+        return None
+    return hook
 
 
 def problems(pyproject: dict[str, Any], *, required: bool, upstream: bool) -> list[str]:
@@ -101,72 +134,14 @@ def problems(pyproject: dict[str, Any], *, required: bool, upstream: bool) -> li
     metadata_hooks = _hooks(hatch, "metadata", found)
     build_hooks = _hooks(hatch, "build", found)
 
-    readme_enabled = False
-    build_info_enabled = False
-    build_info_table: dict[str, Any] | None = None
-
-    if upstream:
-        if README_HOOK in metadata_hooks:
-            found.append(
-                f"`[tool.hatch.metadata.hooks.{README_HOOK}]` can't be used in `repoutils` itself:"
-                f' enable it under `[tool.hatch.metadata.hooks.custom]` with `path = "{README_PATH}"`.'
-            )
-        if BUILD_INFO_HOOK in build_hooks:
-            found.append(
-                f"`[tool.hatch.build.hooks.{BUILD_INFO_HOOK}]` can't be used in `repoutils` itself:"
-                f' enable it under `[tool.hatch.build.hooks.custom]` with `path = "{BUILD_INFO_PATH}"`.'
-            )
-        if "custom" in metadata_hooks:
-            custom_meta = metadata_hooks["custom"]
-            if not isinstance(custom_meta, dict):
-                found.append("`[tool.hatch.metadata.hooks.custom]` isn't a table.")
-            elif custom_meta.get("path") == README_PATH:
-                readme_enabled = True
-            elif required:
-                found.append(f'`[tool.hatch.metadata.hooks.custom]` must set `path = "{README_PATH}"`.')
-        elif required:
-            found.append(
-                f'`[tool.hatch.metadata.hooks.custom]` is missing (with `path = "{README_PATH}"`),'
-                " which the `pypi-publication` feature requires."
-            )
-
-        if "custom" in build_hooks:
-            custom_build = build_hooks["custom"]
-            if not isinstance(custom_build, dict):
-                found.append("`[tool.hatch.build.hooks.custom]` isn't a table.")
-            elif custom_build.get("path") == BUILD_INFO_PATH:
-                build_info_enabled = True
-                build_info_table = custom_build
-            elif required:
-                found.append(f'`[tool.hatch.build.hooks.custom]` must set `path = "{BUILD_INFO_PATH}"`.')
-        elif required:
-            found.append(
-                f'`[tool.hatch.build.hooks.custom]` is missing (with `path = "{BUILD_INFO_PATH}"`),'
-                " which the `pypi-publication` feature requires."
-            )
-    else:
-        if README_HOOK in metadata_hooks:
-            if isinstance(metadata_hooks[README_HOOK], dict):
-                readme_enabled = True
-            else:
-                found.append(f"`[tool.hatch.metadata.hooks.{README_HOOK}]` isn't a table.")
-        elif required:
-            found.append(
-                f"`[tool.hatch.metadata.hooks.{README_HOOK}]` is missing,"
-                " which the `pypi-publication` feature requires."
-            )
-
-        if BUILD_INFO_HOOK in build_hooks:
-            if isinstance(build_hooks[BUILD_INFO_HOOK], dict):
-                build_info_enabled = True
-                build_info_table = build_hooks[BUILD_INFO_HOOK]
-            else:
-                found.append(f"`[tool.hatch.build.hooks.{BUILD_INFO_HOOK}]` isn't a table.")
-        elif required:
-            found.append(
-                f"`[tool.hatch.build.hooks.{BUILD_INFO_HOOK}]` is missing,"
-                " which the `pypi-publication` feature requires."
-            )
+    readme_table = _enabled(
+        metadata_hooks, "metadata", README_HOOK, README_PATH, required=required, upstream=upstream, found=found
+    )
+    build_info_table = _enabled(
+        build_hooks, "build", BUILD_INFO_HOOK, BUILD_INFO_PATH, required=required, upstream=upstream, found=found
+    )
+    readme_enabled = readme_table is not None
+    build_info_enabled = build_info_table is not None
 
     if required or readme_enabled or build_info_enabled:
         build_system = pyproject.get("build-system")
@@ -184,7 +159,7 @@ def problems(pyproject: dict[str, Any], *, required: bool, upstream: bool) -> li
                 requires = build_system.get("requires")
                 if requires is not None and not isinstance(requires, list):
                     found.append("`[build-system] requires` isn't a list.")
-                elif not _has_repoutils_pin(pyproject):
+                elif not _has_repoutils_pin(build_system):
                     found.append("`[build-system] requires` doesn't pin `repoutils==<version>`.")
 
     project = pyproject.get("project")
@@ -205,9 +180,9 @@ def problems(pyproject: dict[str, Any], *, required: bool, upstream: bool) -> li
         if readme_enabled and "readme" in proj:
             found.append("`[project]` still sets `readme`, which conflicts with the readme hook.")
 
-    if build_info_enabled and build_info_table is not None:
+    if build_info_table is not None:
         file_opt = build_info_table.get("file")
-        hook_table = "[tool.hatch.build.hooks.custom]" if upstream else f"[tool.hatch.build.hooks.{BUILD_INFO_HOOK}]"
+        hook_table = f"[tool.hatch.build.hooks.{'custom' if upstream else BUILD_INFO_HOOK}]"
         if not isinstance(file_opt, str) or not file_opt.strip():
             found.append(f"`{hook_table}` must set `file` to a non-empty path.")
 

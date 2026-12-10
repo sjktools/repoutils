@@ -401,6 +401,21 @@ def test_malformed_tables_and_lists_are_reported_cleanly() -> None:
     assert problems(data, required=True, upstream=False) == ["`[build-system] requires` isn't a list."]
 
 
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"project": "bad"},
+        {"project": {"dependencies": "bad", "optional-dependencies": ["bad"]}},
+        {"dependency-groups": ["bad"]},
+    ],
+)
+def test_pin_check_ignores_malformed_dependencies(malformed: dict[str, object]) -> None:
+    data = _parse(VALID_DOWNSTREAM)
+    data.update(malformed)
+    found = problems(data, required=False, upstream=False)
+    assert not any("requires" in problem for problem in found)
+
+
 @pytest.mark.parametrize("exit_zero", [False, True])
 def test_main_and_run_exit_zero_on_broken_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exit_zero: bool

@@ -61,7 +61,7 @@ jobs:
       # It runs the new uv itself with `uv tool run`. No cache: this run is on
       # main, so a cache it saved would reach main's other jobs.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.1
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.7"
           enable-cache: false

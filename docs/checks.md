@@ -333,6 +333,24 @@ The action takes these inputs:
 
 A job that needs more setup, such as another tool, adds its own steps after this step.
 
+## One ref per action
+
+`check-pins` scans every remote `uses:` reference in `.github/workflows/*.yml`, `.github/workflows/*.yaml`, `.github/actions/**/action.yml` and `.github/actions/**/action.yaml`.
+It fails when two references to actions in the same repository do not use the same ref, as a ref names a commit of the whole repository.
+So `github/codeql-action/init` and `github/codeql-action/analyze` must use the same ref.
+Local actions (`./...` and `$/...`), `docker://` images, comments and lines inside YAML block scalars are ignored.
+Repository names (`owner/repo`) are compared without case, while refs are compared as written.
+
+Run `repoutils check-pins --fix` (or `just pins-fix`, which `just fix` includes) to move outdated version refs in local composite actions to the newest version ref used for that repository.
+When any composite action changes, `check-pins --fix` regenerates `.github/workflows/actions.lock` as `repoutils actions-lock` does, if the file exists.
+If that fails, `check-pins --fix` puts back the composite actions it changed and exits non-zero, so a later run changes them and regenerates the file again.
+`check-pins --fix` only moves refs when every ref for that repository is a plain dotted numeric version (with a consistent optional `v` prefix) and one ref is uniquely newest.
+Non-version refs (such as commit hashes, branch names or pre-release tags) and ties (such as `v7` and `v7.0.0`) are skipped with a message on standard error.
+
+`check-pins --fix` never edits files under `.github/workflows`, because `/autofix` and `dependabot-push` push nothing under `.github/workflows` other than `actions.lock`.
+When a workflow file holds an older ref, `check-pins --fix` prints a note on standard error and leaves the workflow file untouched.
+`check-pins` still fails on that mismatch until you update the workflow file by hand, which prevents `dependabot-merge` from merging a pull request with mismatched action refs.
+
 ## Checking actions against a locked package
 
 A project can use a package from `uv.lock` and also the GitHub Actions from the repository of that package.

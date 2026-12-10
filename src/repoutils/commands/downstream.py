@@ -31,6 +31,7 @@ import urllib.error
 from pathlib import Path
 
 from repoutils import (
+    action_refs,
     config,
     downstream_actions,
     downstream_finish,
@@ -45,7 +46,6 @@ from repoutils import (
     workflow_summaries,
 )
 from repoutils.autofix_runs import print_output
-from repoutils.commands import check_pins
 from repoutils.docstrings import summary
 from repoutils.locked_actions import ACTIONS_LOCK
 
@@ -242,7 +242,7 @@ def bump(
     pyproject = directory / config.PYPROJECT
     # Every workflow and local action, not just the ones the bump moves, as
     # gh actions-lock or uv lock could edit any of them.
-    workflows = check_pins.workflow_files(directory)
+    workflows = action_refs.workflow_files(directory)
     md_paths = sorted({directory / item.file for item in md_using})
     justfile_path = downstream_justfile.find_justfile(directory) if downstream_justfile.applies(package) else None
     # sync leaves a symlinked justfile alone, so never write through the link.

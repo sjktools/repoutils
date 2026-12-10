@@ -469,5 +469,6 @@ also_copy = [
 # mutmut collects stats in-process and forks its own workers, so disable pytest-xdist.
 pytest_add_cli_args = ["-n", "0"]
 # test_version_from_an_installed_build builds a wheel in an isolated env and runs it
-# with `python -I -S`, neither of which has mutmut installed for mutated modules to import.
-pytest_add_cli_args_test_selection = ["-k", "not test_version_from_an_installed_build"]
+# with `python -I -S`, and the `*_in_fresh_process` tests run with `-S`; none of those
+# have site-packages (where mutmut is installed) for mutated modules to import.
+pytest_add_cli_args_test_selection = ["-k", "not test_version_from_an_installed_build and not in_fresh_process"]

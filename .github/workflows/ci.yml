@@ -96,6 +96,14 @@ jobs:
       - name: Smoke-test the wheel
         run: just smoke
 
+      - name: Smoke-test composite action invocation
+        env:
+          PYTHONPATH: src
+          PYTHONSAFEPATH: "1"
+        run: |
+          python3 -m repoutils autofix check-branch --help
+          python3 -m repoutils autofix merge --help
+
   coverage:
     runs-on: ubuntu-latest
     permissions:

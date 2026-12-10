@@ -15,7 +15,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from repoutils import downstream_actions, downstream_pins
+from repoutils import downstream_actions, release_versions
 from repoutils.checkout import git_env
 from repoutils.commands import bump_version
 from repoutils.config import PYPROJECT
@@ -97,7 +97,7 @@ def plan(root: Path, event_name: str, event: Mapping[str, object], repositories:
     is neither a release nor a dev version, the commit is malformed or given
     for a release, or it isn't on root's checked-out branch."""
     version, commit = version_and_commit(root, event_name, event)
-    test = downstream_pins.is_dev(version)
+    test = release_versions.is_dev(version)
     downstream_actions.target(version, commit or None)
     if commit:
         # The downstream's CI runs the upstream's actions at the commit. A

@@ -34,22 +34,7 @@ def lock_text(version: str, name: str = "rep-utils") -> str:
     return f'version = 1\n\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
 
 
-def test_release_key() -> None:
-    key = downstream_pins.release_key
-    assert key("1.0") == key("1.0.0") == ((1,), 1, 0)
-    assert key("0.10.0") > key("0.9.1")
-    assert key("0") == ((0,), 1, 0)
-    # A dev version sorts before its release, and after the one before.
-    assert key("0.4.0") < key("0.4.1.dev2") < key("0.4.1.dev10") < key("0.4.1")
-    assert key("0.4.1.dev2") == key("0.4.1.0.dev2") == ((0, 4, 1), 0, 2)
-    for version in ("v1", "1.0rc1", "1.*", "", "1.0.dev", "1.0.post1", "1.0.dev1.post2"):
-        with pytest.raises(ValueError, match="isn't a release version"):
-            key(version)
-
-
-def test_is_dev_and_index_url() -> None:
-    assert downstream_pins.is_dev("0.4.1.dev2")
-    assert not downstream_pins.is_dev("0.4.1")
+def test_index_url() -> None:
     assert downstream_pins.index_url("0.4.1.dev2") == "https://test.pypi.org"
     assert downstream_pins.index_url("0.4.1") == "https://pypi.org"
 

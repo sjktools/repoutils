@@ -18,7 +18,7 @@ repoutils module."""
 import re
 from pathlib import Path
 
-from repoutils import action_refs, downstream_pins
+from repoutils import action_refs, release_versions
 from repoutils.action_refs import Use
 from repoutils.commands import actions_lock
 from repoutils.locked_actions import ACTIONS_LOCK
@@ -41,7 +41,7 @@ def target(version: str, commit: str | None) -> str | None:
     is given for a release."""
     if commit is not None and not _HASH_RE.fullmatch(commit):
         raise ValueError(f"{commit!r} isn't a full commit hash of 40 lowercase hex digits")
-    if not downstream_pins.is_dev(version):
+    if not release_versions.is_dev(version):
         if commit is not None:
             raise ValueError(
                 f"{version} is a release, so the upstream's actions move to {tag(version)}, not to a commit"
@@ -62,7 +62,7 @@ def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]
     tag for version or the commit its dev build came from, raising
     RuntimeError if one isn't at a release tag, or is at a newer one than
     version, as bump never lowers a ref, or if there's one and ref is None."""
-    new, result = downstream_pins.release_key(version), []
+    new, result = release_versions.release_key(version), []
     for use in uses(root, upstream):
         if use.ref == ref:
             continue
@@ -77,7 +77,7 @@ def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]
                 f"{where} uses {use.action}@{use.ref}, which bump can't move, as {use.ref} isn't a release tag "
                 "of the form vX.Y.Z, so bump it by hand"
             )
-        if downstream_pins.release_key(use.ref[1:]) > new:
+        if release_versions.release_key(use.ref[1:]) > new:
             raise RuntimeError(
                 f"{where} uses {use.action}@{use.ref}, newer than {version}, and bump never lowers a ref"
             )

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, pypi_provenance
+from repoutils import config, pypi_provenance, release_versions
 from repoutils.commands import check_pins
 from repoutils.commands.requirements_min_versions import (
     dependency_groups,
@@ -49,8 +49,6 @@ _VERSION_RES = {
     "==": re.compile(r"(?<![=!~<>])(==(?!=)\s*)([^,\s;)]+)"),
     ">=": re.compile(r"(>=\s*)([^,\s;)]+)"),
 }
-# A release version, or a dev version of one.
-_RELEASE_RE = re.compile(r"(?P<release>\d+(?:\.\d+)*)(?:\.dev(?P<dev>\d+))?")
 # A clause of a version specifier that excludes() can check.
 _CLAUSE_RE = re.compile(r"(?P<op><=|>=|==|!=|<|>)\s*(?P<version>\d+(?:\.\d+)*(?:\.dev\d+)?)")
 _COMPARE = {
@@ -68,34 +66,16 @@ TEST_INDEX = "testpypi"
 TEST_INDEX_URL = f"{pypi_provenance.TESTPYPI_URL}/simple/"
 
 
-def release_key(version: str) -> tuple[tuple[int, ...], int, int]:
-    """A release version (X.Y.Z, with any number of parts), or a dev version
-    of one (X.Y.Z.devN), as numbers for comparing. Trailing zeros are dropped,
-    so 1.0 and 1.0.0 compare equal, and X.Y.Z.devN sorts before X.Y.Z."""
-    match = _RELEASE_RE.fullmatch(version)
-    if match is None:
-        raise ValueError(f"{version} isn't a release version of the form X.Y.Z, or a dev version X.Y.Z.devN")
-    parts = [int(part) for part in match["release"].split(".")]
-    while len(parts) > 1 and parts[-1] == 0:
-        parts.pop()
-    return (tuple(parts), 0, int(match["dev"])) if match["dev"] is not None else (tuple(parts), 1, 0)
-
-
-def is_dev(version: str) -> bool:
-    """Whether version is a dev version, X.Y.Z.devN, raising ValueError if it's neither that nor a release."""
-    return release_key(version)[1] == 0
-
-
 def index_url(version: str) -> str:
     """The URL of the index that version's files are on: TestPyPI for a dev version, else PyPI."""
-    return pypi_provenance.TESTPYPI_URL if is_dev(version) else pypi_provenance.PYPI_URL
+    return pypi_provenance.TESTPYPI_URL if release_versions.is_dev(version) else pypi_provenance.PYPI_URL
 
 
 def _meets(op: str, version: str, clause: str) -> bool:
     """Whether version meets the clause op clause."""
-    new, bound = release_key(version), release_key(clause)
+    new, bound = release_versions.release_key(version), release_versions.release_key(clause)
     # PEP 440: <V excludes V's dev versions, unless V is one itself.
-    if op == "<" and new[0] == bound[0] and not is_dev(clause):
+    if op == "<" and new[0] == bound[0] and not release_versions.is_dev(clause):
         return False
     return bool(_COMPARE[op](new, bound))
 
@@ -185,11 +165,11 @@ def stale(root: Path, package: str, version: str) -> list[Pin]:
             f"{path} doesn't pin {package}: it has no `==` pin in [build-system] requires, "
             "and no `>=` minimum in its dependencies or dependency groups"
         )
-    new = release_key(version)
+    new = release_versions.release_key(version)
     result: list[Pin] = []
     for pin in found:
         try:
-            old = release_key(pin.version)
+            old = release_versions.release_key(pin.version)
         except ValueError:
             raise RuntimeError(f"{path} {pin.where} has {pin.requirement!r}, which bump can't move, so bump it by hand")
         if old > new:
@@ -417,7 +397,9 @@ def check_locked(text: str, package: str, version: str, where: str, *, required:
         raise RuntimeError(f"{where} isn't a valid lock file: {e}") from e
     if not versions and required:
         raise RuntimeError(f"{where} doesn't lock {package}, which the project depends on")
-    if versions and {release_key(found) for found in versions} != {release_key(version)}:
+    if versions and {release_versions.release_key(found) for found in versions} != {
+        release_versions.release_key(version)
+    }:
         raise RuntimeError(f"{where} locks {package} at {', '.join(sorted(versions))}, not {version}")
 
 

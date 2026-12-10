@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import Distribution
 from pathlib import Path, PurePosixPath
 
-from repoutils import downstream_pins, markdown_actions
+from repoutils import markdown_actions, release_versions
 
 ACTIONS_LOCK = Path(".github/workflows/actions.lock")
 UV_LOCK = Path("uv.lock")
@@ -264,15 +264,6 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     return dict(by_repo)
 
 
-def _is_release(version: str) -> bool:
-    """Whether version is a release, X.Y.Z, the only kind of version whose
-    tag a Markdown reference can name."""
-    try:
-        return not downstream_pins.is_dev(version)
-    except ValueError:
-        return False
-
-
 def _markdown_check(
     root: Path, by_repo: dict[str, list[LockedPackage]]
 ) -> tuple[list[tuple[markdown_actions.Reference, str]], list[str], list[str]]:
@@ -310,7 +301,8 @@ def _markdown_check(
             )
         pkg = pkgs[0]
         locked = pkg.distribution.version
-        if not _is_release(locked):
+        # A Markdown reference can only name a release's tag.
+        if not release_versions.is_release(locked):
             continue
         tag = f"v{locked}"
         repo_problems: list[str] = []

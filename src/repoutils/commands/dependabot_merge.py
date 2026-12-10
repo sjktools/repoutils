@@ -6,9 +6,11 @@ GitHub's own auto-merge neither syncs a branch nor waits for checks that
 aren't required. It repeats these steps:
 
 1. Wait until every check on the default branch's latest commit has
-   finished, and stop if any of them fails. In a GitHub Actions run in the
-   same repository, it leaves out the run's own jobs, as a run started on
-   the default branch is a check on that commit.
+   finished, and stop if any of them fails. It leaves out GitHub Actions runs
+   started by workflow_dispatch, schedule, repository_dispatch or
+   workflow_run, which run on the default branch's latest commit without
+   being caused by it. In a GitHub Actions run in the same repository, it
+   also leaves out the run's own jobs.
 2. Take the oldest open, non-draft pull request by --author into the default
    branch that it hasn't found unclean at its current head.
 3. Skip it if it conflicts, or if a review thread is unresolved (outdated
@@ -47,6 +49,8 @@ from repoutils.pr_checks import HeadChanged
 
 # The times it starts work on one pull request again after its head moves, before skipping it.
 RESTARTS = 2
+# GitHub Actions events that run on the default branch's latest commit without being caused by it.
+IGNORED_MAIN_EVENTS = frozenset({"workflow_dispatch", "schedule", "repository_dispatch", "workflow_run"})
 
 
 class Step(Enum):
@@ -98,8 +102,12 @@ class Merger:
         commit: dict[str, Any] = github.request("GET", url, self.token)
         return commit
 
+    @property
+    def _own_suites(self) -> frozenset[int]:
+        return frozenset({self.own_suite}) if self.own_suite is not None else frozenset()
+
     def _names(self, sha: str) -> set[str]:
-        return {c.name for c in pr_checks.checks(self.repo, self.token, sha, self.own_suite)}
+        return {c.name for c in pr_checks.checks(self.repo, self.token, sha, self._own_suites)}
 
     def _settle(
         self,
@@ -120,7 +128,7 @@ class Merger:
             interval=self.poll,
             quiet=self.quiet,
             deadline=deadline,
-            ignore_suite=self.own_suite,
+            ignore_suites=self._own_suites,
             **options,
         )
 
@@ -138,7 +146,13 @@ class Merger:
                 # workflows with path filters, can give the parent checks that the commit never gets. And it may get
                 # no checks at all, if they run on pull requests only.
                 outcome = self._settle(
-                    sha, lambda: str(self._commit(self.branch)["sha"]), [], set(), deadline, allow_none=True
+                    sha,
+                    lambda: str(self._commit(self.branch)["sha"]),
+                    [],
+                    set(),
+                    deadline,
+                    allow_none=True,
+                    ignore_events=IGNORED_MAIN_EVENTS,
                 )
             except HeadChanged as e:
                 print(f"{self.branch} moved: {e}")
@@ -373,8 +387,8 @@ def _parser() -> argparse.ArgumentParser:
             "and Workflows write to sync or merge a pull request that changes a file in .github/workflows. "
             "gh's token has that only with the workflow scope, which `gh auth refresh --scopes workflow` adds. "
             "A GITHUB_TOKEN in Actions can't have it, and a merge made with one starts no workflow on the default "
-            "branch. With --retries, it also needs Actions write, and in a GitHub Actions run, Actions read, to find "
-            "the run's own jobs. A token that can bypass the rulesets may merge "
+            "branch. With --retries, it also needs Actions write, and on a private repository or in a GitHub Actions "
+            "run, Actions read, to read workflow runs and find the run's own jobs. A token that can bypass the "
             "despite unmet rules, so the command's own checks are the gate."
         ),
     )

@@ -1,6 +1,7 @@
 import io
 import json
 import urllib.error
+import urllib.parse
 from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
@@ -76,9 +77,13 @@ class FakeGitHub:
         sync_errors: list[int] | None = None,
         sync_moves: bool = True,
         settings: dict[str, Any] | None = None,
+        workflow_runs: dict[str, list[dict[str, Any]]] | None = None,
+        statuses: dict[str, list[dict[str, Any]]] | None = None,
     ) -> None:
         self.pulls = {p.number: p for p in pulls}
         self.polls = polls or {}
+        self.workflow_runs = workflow_runs or {}
+        self.statuses = statuses or {}
         self.check_reads: dict[str, int] = {}
         self.rules = RULES if rules is None else rules
         # The HTTP errors that the first merges, or syncs, get.
@@ -167,7 +172,13 @@ class FakeGitHub:
         if "/check-runs?" in path:
             return {"check_runs": self._checks(path.split("/")[2])}
         if "/status?" in path:
-            return {"statuses": []}
+            return {"statuses": self.statuses.get(path.split("/")[2], [])}
+        if path.startswith("/actions/runs?"):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+            runs = self.workflow_runs.get(query["head_sha"][0], [])
+            page = int(query.get("page", ["1"])[0])
+            start = (page - 1) * 100
+            return {"workflow_runs": runs[start : start + 100]}
         if path.startswith("/pulls?"):
             pulls = [self._pull(n) for n, p in sorted(self.pulls.items()) if p.state == "open"]
             return pulls if "page=1" in path else []
@@ -799,3 +810,69 @@ def test_skips_a_pull_request_that_closes_while_its_head_keeps_moving(
     monkeypatch.setattr(dependabot_merge, "sync", sync)
     assert merge() == 0
     assert "Skipped #1: https://github.com/o/r/pull/1 is no longer open\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "schedule", "repository_dispatch", "workflow_run"])
+def test_ignores_non_commit_runs_on_the_default_branch(event: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A failed earlier run (suite 20) and an in-progress run (suite 21) from event don't stop wait_main.
+    extra = [
+        run("export", conclusion="failure", run_id=10, suite=20),
+        run("merge", "in_progress", run_id=11, suite=21),
+    ]
+    workflow_runs = {
+        "m1": [
+            {"event": "push", "check_suite_id": 1},
+            {"event": event, "check_suite_id": 20},
+            {"event": event, "check_suite_id": 21},
+        ]
+    }
+    fake = FakeGitHub(monkeypatch, [Fake(1, "h1+m1")], polls={"m1": [[*PASSED, *extra]]}, workflow_runs=workflow_runs)
+    assert merge("--main-timeout", "100") == 0
+    assert [c[1] for c in merges(fake)] == ["/pulls/1/merge"]
+
+
+def test_accepts_default_branch_with_only_ignored_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failing = [run("export", conclusion="failure", run_id=10, suite=20)]
+    workflow_runs = {"m1": [{"event": "workflow_dispatch", "check_suite_id": 20}]}
+    fake = FakeGitHub(monkeypatch, [Fake(1, "h1+m1")], polls={"m1": [failing]}, workflow_runs=workflow_runs)
+    assert merge() == 0
+    assert [c[1] for c in merges(fake)] == ["/pulls/1/merge"]
+    assert "No checks ran on main at m1\n" in capsys.readouterr().out
+
+
+def test_still_stops_on_push_other_app_or_status_failure_on_default_branch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ignored = run("export", conclusion="failure", run_id=10, suite=20)
+    workflow_runs = {
+        "m1": [{"event": "push", "check_suite_id": 1}, {"event": "workflow_dispatch", "check_suite_id": 20}]
+    }
+
+    # Failed push run.
+    FakeGitHub(
+        monkeypatch,
+        [],
+        polls={"m1": [[run("ci", conclusion="failure", run_id=1, suite=1), ignored]]},
+        workflow_runs=workflow_runs,
+    )
+    assert merge() == 1
+    assert "- ci: failure" in capsys.readouterr().err
+
+    # Failed check run from another app.
+    other_app = run("external", conclusion="failure", run_id=2, suite=30) | {"app": {"id": 999}}
+    FakeGitHub(monkeypatch, [], polls={"m1": [[other_app, ignored]]}, workflow_runs=workflow_runs)
+    assert merge() == 1
+    assert "- external: failure" in capsys.readouterr().err
+
+    # Failed commit status.
+    FakeGitHub(
+        monkeypatch,
+        [],
+        polls={"m1": [[*PASSED, ignored]]},
+        workflow_runs=workflow_runs,
+        statuses={"m1": [{"context": "coverage/project", "state": "failure", "id": 99}]},
+    )
+    assert merge() == 1
+    assert "- coverage/project: failure" in capsys.readouterr().err

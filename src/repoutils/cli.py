@@ -50,6 +50,11 @@ GROUPS: dict[str, list[Command]] = {
         Command("long-files", "long_files", "List files over the line limit, or post that to a PR"),
         Command("check-justfile", "check_justfile", "Check the justfile has the standard recipes and dependencies"),
         Command("check-workflows", "check_workflows", "Check the project has the standard GitHub Actions workflows"),
+        Command(
+            "check-build-hooks",
+            "check_build_hooks",
+            "Check pyproject.toml enables and configures repoutils' build hooks",
+        ),
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
     ],
     "GitHub Actions workflows": [

@@ -146,6 +146,7 @@ def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         (["check-justfile"], "standard recipes"),
         (["check-workflows"], "standard workflows"),
         (["check-dependabot"], "standard updates"),
+        (["check-build-hooks"], "configured as expected"),
     ],
 )
 def test_repo_checks(
@@ -279,6 +280,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-build-hooks", "--exit-zero"],
+            "[tool.repoutils]\nfeatures = 'pypi-publication'\n",
+            "[tool.repoutils] features must be a list of strings",
+            False,
+        ),
+        (
             ["check-lock-platforms"],
             "[tool.repoutils.lock-platforms]\nsupported = 3\n",
             "[tool.repoutils.lock-platforms] supported must be a list of strings",
@@ -347,6 +354,7 @@ def test_bad_pyproject_setting_prints_one_line_error(
         (["check-justfile", "--exit-zero"], False),
         (["check-workflows", "--exit-zero"], False),
         (["check-dependabot", "--exit-zero"], False),
+        (["check-build-hooks", "--exit-zero"], False),
         (["check-sentence-per-line"], False),
         (["check-links"], False),
         (["check-doubled-spaces"], False),

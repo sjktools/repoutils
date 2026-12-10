@@ -16,8 +16,9 @@ default-branch = "main"
 # PyPI that opens bump pull requests in the projects that depend on it (it
 # needs "pypi-publication" too), and "djlint" for a project that lints and
 # formats its templates with djlint. `repoutils check-justfile`,
-# `repoutils check-workflows` and `repoutils variables` use them; see
-# docs/checks.md and docs/downstream.md.
+# `repoutils check-workflows`, `repoutils check-build-hooks` and
+# `repoutils variables` use them; see docs/checks.md, docs/builds.md and
+# docs/downstream.md.
 features = []
 
 # The names of the commit statuses `repoutils post-coverage-status` posts, and

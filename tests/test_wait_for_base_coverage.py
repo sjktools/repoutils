@@ -99,6 +99,10 @@ class WaitForBaseCoverageTests(TestCase):
         self.assertFalse(request.has_header("Authorization"))
         # A job gets its check run only once the jobs it needs have finished.
         self.assertEqual(self._check_runs()[0], ("running", "no post check run yet"))
+        self.assertEqual(
+            self._check_runs({"id": 1, "status": "in_progress", "conclusion": ""})[0],
+            ("running", "post in_progress"),
+        )
 
     def test_base_ci_finished(self) -> None:
         outcome, request = self._check_runs(
@@ -110,6 +114,10 @@ class WaitForBaseCoverageTests(TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer t0k")
         self.assertEqual(
             self._check_runs({"id": 1, "status": "completed", "conclusion": "success"})[0],
+            ("finished", "post success"),
+        )
+        self.assertEqual(
+            self._check_runs({"id": 1, "status": "in_progress", "conclusion": "success"})[0],
             ("finished", "post success"),
         )
 

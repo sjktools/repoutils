@@ -101,6 +101,13 @@ def pr_head(repo: str, pr: int, token: str) -> str:
     return sha
 
 
+def finished(run: dict[str, Any]) -> bool:
+    """Whether a check run, job or workflow run has finished: its status is
+    completed, or it has a conclusion. GitHub can leave a finished one's
+    status as in_progress for hours after setting its conclusion."""
+    return run.get("status") == "completed" or bool(run.get("conclusion"))
+
+
 def annotation(kind: str) -> str:
     """The prefix that makes GitHub Actions show a line as an annotation, such
     as ``::warning::``, or nothing outside Actions."""

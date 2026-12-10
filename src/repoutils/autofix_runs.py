@@ -88,7 +88,7 @@ def relock_job(repo: str, run_id: int, token: str) -> dict[str, Any]:
     job = next((job for job in run_jobs(repo, run_id, token) if job.get("name") == RELOCK_JOB), None)
     if job is None:
         raise ValueError(f"Run {run_id} has no {RELOCK_JOB} job.")
-    if job.get("status") != "completed":
+    if not github.finished(job):
         raise ValueError(f"Run {run_id}'s {RELOCK_JOB} job hasn't finished; it's {job.get('status')}.")
     return job
 
@@ -234,7 +234,7 @@ def _resolve_fix(
     run_id = int(run["id"])
     if run["event"] != "workflow_dispatch":
         raise ValueError(f"Run {run_id} was started by {run['event']}, not workflow_dispatch.")
-    if run["status"] != "completed":
+    if not github.finished(run):
         raise ValueError(f"Run {run_id} hasn't finished; it's {run['status']}.")
     branch = str(run["head_branch"])
     _check_branch_name(branch)

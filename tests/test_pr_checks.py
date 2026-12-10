@@ -6,7 +6,13 @@ from repoutils import github, pr_checks
 
 
 def run(name: str, status: str = "completed", run_id: int = 1) -> dict[str, Any]:
-    return {"id": run_id, "name": name, "status": status, "conclusion": "success", "app": {"id": 1}}
+    return {
+        "id": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": "success" if status == "completed" else None,
+        "app": {"id": 1},
+    }
 
 
 class Clock:
@@ -240,3 +246,42 @@ def test_checks_reads_workflow_runs_for_ignore_paths_alone(monkeypatch: pytest.M
     monkeypatch.setattr(github, "request", request)
     found = pr_checks.checks("o/r", "tok", "c", ignore_paths=("dynamic/dependabot/",))
     assert [c.name for c in found] == ["ci"]
+
+
+def test_treats_a_check_run_with_a_conclusion_as_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    passed = run("passed", "in_progress", run_id=1) | {
+        "conclusion": "success",
+        "started_at": "2026-01-01T00:00:00Z",
+        "completed_at": "2026-01-01T00:01:00Z",
+    }
+    failed = run("failed", "in_progress", run_id=2) | {"conclusion": "failure"}
+    empty = run("empty", "in_progress", run_id=3) | {"conclusion": ""}
+    completed_none = run("done-none", "completed", run_id=4) | {"conclusion": None}
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            return {"check_runs": [passed, failed, empty, completed_none]}
+        return {"statuses": []}
+
+    monkeypatch.setattr(github, "request", request)
+    found = pr_checks.checks("o/r", "tok", "c")
+    assert [(c.name, c.state, c.detail, c.since) for c in found] == [
+        ("passed", "passed", "success", 1767225660.0),
+        ("failed", "failed", "failure", None),
+        ("empty", "pending", "in_progress", None),
+        ("done-none", "failed", "None", None),
+    ]
+
+
+def test_settle_finishes_when_a_concluded_check_is_stuck_in_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    stuck = run("secrets-export", "in_progress") | {
+        "conclusion": "success",
+        "started_at": "2026-01-01T00:00:00Z",
+        "completed_at": "2026-01-01T00:01:00Z",
+    }
+    clock = Clock(monkeypatch, [[stuck]])
+    monkeypatch.setattr(pr_checks, "time", lambda: 1767225680.0)
+    outcome = settle(required=[pr_checks.Required("secrets-export", 1)])
+    assert not outcome.timed_out
+    assert outcome.failed == []
+    assert clock.slept == [5]

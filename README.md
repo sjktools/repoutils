@@ -52,7 +52,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | Command | What it does |
 | --- | --- |
 | [`actions-lock`](docs/commands.md#actions-lock) | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, and relocks if verification fails. |
-| [`check-pins`](docs/commands.md#check-pins) | Fails unless the workflows pin the versions of uv and just that the project requires, and use the actions of a locked package from its commit (or from its version tag if the package records no commit). |
+| [`check-pins`](docs/commands.md#check-pins) | Fails unless the workflows pin the required versions of uv and just, use one ref per action repository across workflows and composite actions, and match locked packages' actions. |
 | [`check-checkout-credentials`](docs/commands.md#check-checkout-credentials) | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
 | [`autofix`](docs/commands.md#autofix) | Starts the PR Fixes workflow on a pull request, and waits for the workflow that pushes its fixes. |
 | [`testpypi`](docs/commands.md#testpypi) | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI. |

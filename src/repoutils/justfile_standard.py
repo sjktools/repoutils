@@ -386,7 +386,7 @@ blame-ignore-revs-check target=env("BLAME_IGNORE_REVS_TARGET", "HEAD"):
     _recipe(
         "check-pins",
         """
-# Check uv and just pins in workflows and local actions, and action versions against uv.lock (including Markdown files)
+# Check uv and just pins, action-ref consistency across workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:
     uv run repoutils check-pins
 """,
@@ -394,7 +394,7 @@ check-pins:
     _recipe(
         "pins-fix",
         """
-# Update outdated action version references in Markdown files to match uv.lock
+# Update outdated action version references in Markdown files and local composite actions
 pins-fix:
     uv run repoutils check-pins --fix
 """,
@@ -562,7 +562,7 @@ actions-lock:
     ),
     _aggregate(
         "fix",
-        "# Reformat code, autofix lint issues, collapse doubled spaces in prose, update Markdown action references and update actions.lock",
+        "# Reformat code, autofix lint issues, collapse doubled spaces in prose, update action references and update actions.lock",
         "fmt just-fmt templates-fmt lint-fix doubled-spaces-fix pins-fix actions-lock",
     ),
     _aggregate(

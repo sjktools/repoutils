@@ -99,6 +99,7 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, 
         "fetch_open_pr",
         lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), [], [], []),
     )
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
     return bare, pr_head_sha, merge_base_sha
 
 
@@ -155,6 +156,90 @@ def test_fetch_pr_last_edited_at(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(github, "graphql", lambda query, variables, tok: {"repository": {"pullRequest": {}}})
     assert review_pr.fetch_pr_last_edited_at("o/r", 7, "tok") is None
+
+
+def test_fetch_closing_issues_paginates_and_deduplicates(monkeypatch: pytest.MonkeyPatch) -> None:
+    cursors: list[str | None] = []
+
+    def fake_graphql(query: str, variables: dict[str, Any], tok: str) -> dict[str, Any]:
+        assert tok == "tok"
+        cursors.append(variables["cursor"])
+        if variables["cursor"] is None:
+            return {
+                "repository": {
+                    "pullRequest": {
+                        "closingIssuesReferences": {
+                            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+                            "nodes": [
+                                None,
+                                {"number": True, "repository": {"nameWithOwner": "o/r"}},
+                                {"number": 42, "repository": {"nameWithOwner": "o/r"}},
+                            ],
+                        }
+                    }
+                }
+            }
+        return {
+            "repository": {
+                "pullRequest": {
+                    "closingIssuesReferences": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {"number": 42, "repository": {"nameWithOwner": "o/r"}},
+                            {"number": 9, "repository": {"nameWithOwner": "o/other"}},
+                        ],
+                    }
+                }
+            }
+        }
+
+    def fake_request(method: str, url: str, tok: str) -> dict[str, Any]:
+        assert method == "GET"
+        if url.endswith("/repos/o/r/issues/42"):
+            return {"number": 42, "title": "Main issue", "body": "Fix bug", "state": "open", **OWNER}
+        if url.endswith("/repos/o/other/issues/9"):
+            return {"number": 9, "title": "Cross-repo", "body": "Other", "state": "closed", **OWNER}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(github, "graphql", fake_graphql)
+    monkeypatch.setattr(github, "request", fake_request)
+    monkeypatch.setattr(github, "issue_comments", lambda repo, num, tok: [{"body": f"comment on {repo}#{num}"}])
+
+    linked = review_pr.fetch_closing_issues("o/r", 7, "tok")
+    assert cursors == [None, "c1"]
+    assert [(item.repo, item.issue["number"], item.comments) for item in linked] == [
+        ("o/r", 42, [{"body": "comment on o/r#42"}]),
+        ("o/other", 9, [{"body": "comment on o/other#9"}]),
+    ]
+
+
+def test_filter_linked_issues(capsys: pytest.CaptureFixture[str]) -> None:
+    trusted_issue = review_pr.LinkedIssue(
+        "o/r",
+        {"number": 42, "title": "T", "user": {"login": "alice"}, **OWNER},
+        [
+            {"body": "owner note", "user": {"login": "alice"}, **OWNER},
+            {"body": "bot plan", "user": {"login": "github-actions[bot]", "type": "Bot"}, "author_association": "NONE"},
+            {"body": "untrusted note", "user": {"login": "eve"}, "author_association": "NONE"},
+        ],
+    )
+    untrusted_issue = review_pr.LinkedIssue(
+        "o/other",
+        {"number": 9, "title": "U", "user": {"login": "mallory"}, "author_association": "NONE"},
+        [{"body": "ignored", "user": {"login": "alice"}, **OWNER}],
+    )
+
+    kept = review_pr.filter_linked_issues([trusted_issue, untrusted_issue], pr_repo="o/r", include_untrusted=False)
+    assert len(kept) == 1
+    assert kept[0].repo == "o/r"
+    assert [c["body"] for c in kept[0].comments] == ["owner note", "bot plan"]
+    err = capsys.readouterr().err
+    assert "Warning: skipping linked issue #42 comment by @eve because the author is untrusted." in err
+    assert "Warning: skipping linked issue o/other#9 by @mallory because the author is untrusted." in err
+
+    kept_all = review_pr.filter_linked_issues([trusted_issue, untrusted_issue], pr_repo="o/r", include_untrusted=True)
+    assert kept_all == [trusted_issue, untrusted_issue]
+    assert capsys.readouterr().err == ""
 
 
 def test_extract_review_commit_and_format() -> None:
@@ -217,6 +302,44 @@ def test_format_pr_context_includes_sections_and_skips_marker() -> None:
     assert "### Inline Comment 1 by @carol on `src/app.py` (line 42, 2026-01-03)" in text
     assert "### Inline Comment 2 by @unknown on `src/old.py` (line 10, 2026-01-03)" in text
     assert "### Inline Comment 3 by @dan on `README.md` (2026-01-03)" in text
+    assert "## Linked Issues" not in text
+
+    linked = [
+        review_pr.LinkedIssue(
+            "o/r",
+            {
+                "number": 42,
+                "title": "Widget crashes",
+                "html_url": "https://github.com/o/r/issues/42",
+                "user": {"login": "alice"},
+                "state": "open",
+                "body": "Steps to reproduce.",
+            },
+            [{"body": "Confirmed.", "user": {"login": "bob"}, "created_at": "2026-01-01"}],
+        ),
+        review_pr.LinkedIssue(
+            "o/other",
+            {
+                "number": 9,
+                "title": "Upstream issue",
+                "html_url": "https://github.com/o/other/issues/9",
+                "user": {"login": "carol"},
+                "state": "closed",
+                "body": "",
+            },
+            [],
+        ),
+    ]
+    with_linked = review_pr.format_pr_context(
+        pr, [], [], [], merge_base=SHA_B, marker=marker, linked_issues=linked, pr_repo="o/r"
+    )
+    assert "## Linked Issues" in with_linked
+    assert "### Issue #42: Widget crashes" in with_linked
+    assert "Steps to reproduce." in with_linked
+    assert "##### Comment 1 by @bob (2026-01-01)" in with_linked
+    assert "Confirmed." in with_linked
+    assert "### Issue o/other#9: Upstream issue" in with_linked
+    assert "State: closed" in with_linked
 
 
 def test_check_review_current_cases() -> None:
@@ -359,6 +482,48 @@ def test_untrusted_pr_and_comments_filtered(
         "fetch_open_pr",
         lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), comments, reviews, inline),
     )
+    linked = [
+        review_pr.LinkedIssue(
+            "o/r",
+            {
+                "number": 42,
+                "title": "Linked bug",
+                "html_url": "https://github.com/o/r/issues/42",
+                "user": {"login": "alice"},
+                "state": "open",
+                "body": "Linked issue details.",
+                **OWNER,
+            },
+            [
+                {
+                    "body": "bot plan on issue",
+                    "user": {"login": "github-actions[bot]", "type": "Bot"},
+                    "created_at": "2026-01-01",
+                    "author_association": "NONE",
+                },
+                {
+                    "body": "untrusted issue comment",
+                    "user": {"login": "mallory"},
+                    "created_at": "2026-01-01",
+                    "author_association": "NONE",
+                },
+            ],
+        ),
+        review_pr.LinkedIssue(
+            "o/r",
+            {
+                "number": 99,
+                "title": "Untrusted issue",
+                "html_url": "https://github.com/o/r/issues/99",
+                "user": {"login": "mallory"},
+                "state": "open",
+                "body": "Untrusted issue body.",
+                "author_association": "NONE",
+            },
+            [],
+        ),
+    ]
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: linked)
     prompts: list[str] = []
 
     def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
@@ -371,13 +536,19 @@ def test_untrusted_pr_and_comments_filtered(
     assert "Warning: skipping comment by @mallory because the author is untrusted." in captured.err
     assert "Warning: skipping review by @mallory because the author is untrusted." in captured.err
     assert "Warning: skipping review comment by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping linked issue #42 comment by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping linked issue #99 by @mallory because the author is untrusted." in captured.err
     assert "trusted comment" in prompts[0]
     assert "bot coverage comment" in prompts[0]
     assert "bot review summary" in prompts[0]
     assert "bot inline suggestion" in prompts[0]
+    assert "Linked issue details." in prompts[0]
+    assert "bot plan on issue" in prompts[0]
     assert "untrusted comment" not in prompts[0]
     assert "untrusted review" not in prompts[0]
     assert "untrusted inline" not in prompts[0]
+    assert "untrusted issue comment" not in prompts[0]
+    assert "Untrusted issue body." not in prompts[0]
 
     # With --include-untrusted, all are included with no warnings.
     prompts.clear()
@@ -386,6 +557,8 @@ def test_untrusted_pr_and_comments_filtered(
     assert "untrusted comment" in prompts[0]
     assert "untrusted review" in prompts[0]
     assert "untrusted inline" in prompts[0]
+    assert "untrusted issue comment" in prompts[0]
+    assert "Untrusted issue body." in prompts[0]
 
 
 def test_skip_if_current_skips_clone_and_agy(

@@ -12,10 +12,13 @@ host's credentials, ``$GITHUB_TOKEN`` included.
 
 The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
-``comment-prefix`` setting. Unless given ``--include-untrusted`` (consider pairing
+``comment-prefix`` setting. The review prompt includes the pull request
+description, comments, reviews, inline review comments, and any linked closing
+issues and their comments. Unless given ``--include-untrusted`` (consider pairing
 with ``--isolate`` and ``--no-setup``), it refuses a pull request opened by anyone
-other than the repository's owner, members and collaborators, and leaves out
-comments and reviews from anyone other than those people and GitHub bots."""
+other than the repository's owner, members and collaborators, skips linked issues
+opened by anyone else, and leaves out comments and reviews from anyone other than
+those people and GitHub bots."""
 
 import argparse
 import os
@@ -26,7 +29,7 @@ import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from repoutils import agent_output, checkout, config, github, issue_agent
 from repoutils.commands import agy_sandbox
@@ -45,6 +48,30 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }
 """
+
+_CLOSING_ISSUES = """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          number
+          repository { nameWithOwner }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+class LinkedIssue(NamedTuple):
+    """A closing issue linked to a pull request, with its repository and comments."""
+
+    repo: str
+    issue: dict[str, Any]
+    comments: list[dict[str, Any]]
 
 
 def review_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
@@ -97,6 +124,68 @@ def fetch_pr_last_edited_at(repo: str, number: int, token: str) -> str | None:
     pr = repository.get("pullRequest") or {}
     last_edited_at = pr.get("lastEditedAt")
     return last_edited_at if isinstance(last_edited_at, str) and last_edited_at else None
+
+
+def fetch_closing_issues(repo: str, number: int, token: str) -> list[LinkedIssue]:
+    """Fetch issues linked to be closed by the pull request, along with their comments."""
+    owner, name = repo.split("/", 1)
+    refs: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    cursor: str | None = None
+    while True:
+        variables: dict[str, Any] = {"owner": owner, "name": name, "number": number, "cursor": cursor}
+        data = github.graphql(_CLOSING_ISSUES, variables, token)
+        pr = (data.get("repository") or {}).get("pullRequest") or {}
+        closing = pr.get("closingIssuesReferences") or {}
+        for node in closing.get("nodes") or ():
+            if not isinstance(node, dict):
+                continue
+            issue_num = node.get("number")
+            issue_repo = (node.get("repository") or {}).get("nameWithOwner")
+            if not isinstance(issue_num, int) or isinstance(issue_num, bool) or not isinstance(issue_repo, str):
+                continue
+            ref = (issue_repo, issue_num)
+            if ref not in seen:
+                seen.add(ref)
+                refs.append(ref)
+        page_info = closing.get("pageInfo") or {}
+        if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
+            break
+        cursor = page_info["endCursor"]
+    linked: list[LinkedIssue] = []
+    for issue_repo, issue_num in refs:
+        issue: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{issue_repo}/issues/{issue_num}", token)
+        issue_comments = github.issue_comments(issue_repo, issue_num, token)
+        linked.append(LinkedIssue(issue_repo, issue, issue_comments))
+    return linked
+
+
+def _issue_ref(issue_repo: str, issue_number: object, *, pr_repo: str) -> str:
+    return f"#{issue_number}" if not pr_repo or issue_repo == pr_repo else f"{issue_repo}#{issue_number}"
+
+
+def filter_linked_issues(
+    linked_issues: Sequence[LinkedIssue], *, pr_repo: str, include_untrusted: bool
+) -> list[LinkedIssue]:
+    """Keep linked issues from trusted authors (and their trusted or bot comments),
+    or all of them when ``include_untrusted`` is true, printing a warning for each skipped item."""
+    if include_untrusted:
+        return list(linked_issues)
+    kept: list[LinkedIssue] = []
+    for linked in linked_issues:
+        ref = _issue_ref(linked.repo, linked.issue.get("number"), pr_repo=pr_repo)
+        if not issue_agent.is_trusted(linked.issue):
+            author = _login(linked.issue)
+            print(
+                f"Warning: skipping linked issue {ref} by @{author} because the author is untrusted.",
+                file=sys.stderr,
+            )
+            continue
+        trusted_comments = issue_agent.filter_trusted_comments(
+            linked.comments, include_untrusted=False, label=f"linked issue {ref} comment"
+        )
+        kept.append(LinkedIssue(linked.repo, linked.issue, trusted_comments))
+    return kept
 
 
 def _parse_timestamp(value: object) -> datetime | None:
@@ -182,8 +271,10 @@ def format_pr_context(
     *,
     merge_base: str,
     marker: str | None = None,
+    linked_issues: Sequence[LinkedIssue] = (),
+    pr_repo: str = "",
 ) -> str:
-    """Format the pull request metadata, description, comments and reviews into Markdown."""
+    """Format the pull request metadata, description, linked issues, comments and reviews into Markdown."""
     base, head = pr.get("base") or {}, pr.get("head") or {}
     lines = [
         f"# Pull Request #{pr['number']}: {pr['title']}",
@@ -197,6 +288,32 @@ def format_pr_context(
         "## Description",
         (pr.get("body") or "").strip() or "_No description provided._",
     ]
+    if linked_issues:
+        lines.extend(["", "## Linked Issues"])
+        for linked in linked_issues:
+            ref = _issue_ref(linked.repo, linked.issue.get("number"), pr_repo=pr_repo)
+            lines.extend(
+                [
+                    "",
+                    f"### Issue {ref}: {linked.issue.get('title') or ''}",
+                    f"URL: {linked.issue.get('html_url', '')}",
+                    f"Author: @{_login(linked.issue)}",
+                    f"State: {linked.issue.get('state') or 'unknown'}",
+                    "",
+                    "#### Description",
+                    (linked.issue.get("body") or "").strip() or "_No description provided._",
+                ]
+            )
+            if linked.comments:
+                lines.extend(["", "#### Comments"])
+                for idx, c in enumerate(linked.comments, start=1):
+                    lines.extend(
+                        [
+                            f"##### Comment {idx} by @{_login(c)} ({c.get('created_at') or ''})",
+                            (c.get("body") or "").strip(),
+                            "",
+                        ]
+                    )
     kept_comments = [c for c in comments if marker is None or not (c.get("body") or "").startswith(marker)]
     if kept_comments:
         lines.extend(["", "## Comments"])
@@ -243,8 +360,8 @@ def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_ins
         f"2. Inspect the pull request changes with `git diff {merge_base}..HEAD` and "
         f"`git log {merge_base}..HEAD` (base branch `{base_ref}`), and read surrounding files as needed for context.\n"
         f"3. Do NOT modify any files or run destructive commands; this is a read-only code review pass.{env_note}\n"
-        "4. Review the changes for correctness, edge cases, security, adherence to repository "
-        "conventions, test coverage, and clarity.\n"
+        "4. Review the changes against the pull request description and any linked issues for "
+        "correctness, edge cases, security, adherence to repository conventions, test coverage, and clarity.\n"
         "5. End with your Markdown code review, written to be posted directly as a GitHub pull request comment, "
         f"preceded by a line containing only `{PR_REVIEW_START}` and followed by a line containing "
         f"only `{PR_REVIEW_END}` (not wrapped in a code fence). Everything outside those marker lines "
@@ -344,6 +461,9 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"Not posting: {repo}#{number} has no earlier comment to update.")
                 return 0
 
+    raw_linked_issues = fetch_closing_issues(repo, number, token)
+    linked_issues = filter_linked_issues(raw_linked_issues, pr_repo=repo, include_untrusted=args.include_untrusted)
+
     if args.isolate:
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
@@ -352,7 +472,14 @@ def _run(args: argparse.Namespace) -> int:
         head_sha, merge_base = _checkout_pr(repo, number, pr, repo_dir)
         base_ref = str((pr.get("base") or {}).get("ref") or "main")
         pr_context = format_pr_context(
-            pr, prompt_comments, prompt_reviews, prompt_review_comments, merge_base=merge_base, marker=marker
+            pr,
+            prompt_comments,
+            prompt_reviews,
+            prompt_review_comments,
+            merge_base=merge_base,
+            marker=marker,
+            linked_issues=linked_issues,
+            pr_repo=repo,
         )
         setup = agy_sandbox.setup_steps(args, repo_dir)
         memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY

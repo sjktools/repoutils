@@ -117,8 +117,9 @@ def test_repo_trusted_bots_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         raise _http_error(403)
 
     monkeypatch.setattr(github, "request", forbidden)
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(urllib.error.HTTPError) as raised:
         agent_trust.repo_trusted_bots("o/r", "tok")
+    raised.value.close()
 
     for text, message in [
         ("not = [toml", "o/r's pyproject.toml: "),

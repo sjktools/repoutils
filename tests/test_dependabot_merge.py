@@ -1098,22 +1098,28 @@ def test_autofix_skips_pull_request_that_closes(
     assert "Skipped #1: https://github.com/o/r/pull/1 is no longer open\n" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (urllib.error.URLError("Bad Gateway"), "<urlopen error Bad Gateway>"),
+        (RuntimeError("too many redirects for GET x"), "too many redirects for GET x"),
+    ],
+)
 def test_autofix_skips_pull_request_whose_new_head_it_cannot_read(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    error: Exception, detail: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
     FakeGitHub(monkeypatch, [pull])
     monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 0)
 
     def head(repo: str, token: str, number: int) -> str:
-        raise urllib.error.URLError("Bad Gateway")
+        raise error
 
     monkeypatch.setattr(dependabot_merge, "head", head)
     assert merge() == 1
-    assert (
-        "- https://github.com/o/r/pull/1: it conflicts with main "
-        "(couldn't read the new head: <urlopen error Bad Gateway>)\n"
-    ) in capsys.readouterr().out
+    assert f"- https://github.com/o/r/pull/1: it conflicts with main (couldn't read the new head: {detail})\n" in (
+        capsys.readouterr().out
+    )
 
 
 def test_autofix_failure_starts_again_when_default_branch_moved(

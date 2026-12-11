@@ -238,7 +238,10 @@ def run_autofix(repo: str, token: str, pull: Pull, *, interval: float, timeout: 
         raise AutofixFailed("autofix failed")
     try:
         new_head = head(repo, token, pull.number)
-    except OSError as e:
+    except Closed:
+        raise
+    # RuntimeError is github.request()'s error for too many redirects.
+    except (OSError, RuntimeError) as e:
         github.close_error(e)
         raise AutofixFailed(f"couldn't read the new head: {e}") from None
     if new_head == pull.head:

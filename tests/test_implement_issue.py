@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent, pull_request
+from repoutils import agent_trust, github, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
 
@@ -16,6 +16,12 @@ URL = "https://github.com/o/r/issues/7"
 OWNER = {"author_association": "OWNER"}
 MSB_0_7_14 = ["uvx", "microsandbox==0.7.14"]
 ISSUE = {"number": 7, "title": "Add a thing", "state": "open", "body": "Please.", **OWNER}
+
+
+@pytest.fixture(autouse=True)
+def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trust the default bots without reading the repository's pyproject.toml from GitHub."""
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, token: agent_trust.DEFAULT_TRUSTED_BOTS)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -385,84 +391,6 @@ def test_build_prompt_includes_context() -> None:
     with_env = implement_issue.build_prompt("# Issue #7: Add a thing", dev_env_installed=True)
     assert "locked environment is installed and on `PATH`" in with_env
     assert "uv run --no-project --with" in with_env
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (
-            "Updated [push_bundle.py](file:///home/agent/repo/src/repoutils/commands/push_bundle.py).",
-            "Updated `src/repoutils/commands/push_bundle.py`.",
-        ),
-        (
-            "See [`foo.py`](file:///home/agent/repo/src/foo.py#L10-L20) and [upper](FILE:///home/agent/repo/a.py).",
-            "See `src/foo.py#L10-L20` and upper (`a.py`).",
-        ),
-        ("Edited [my file.py](file://localhost/home/agent/repo/dir/my%20file.py).", "Edited `dir/my file.py`."),
-        (
-            "Changed [the parser](file:///home/agent/repo/src/x(1).py) and [b.py](file:///home/agent/repo/b.py#L1).",
-            "Changed the parser (`src/x(1).py`) and `b.py#L1`.",
-        ),
-        ("Root [the repo](file:///home/agent/repo/) and [](file:///home/agent/repo).", "Root the repo and `.`."),
-        (
-            "Keep [web](https://example.com), [rel](src/a.py), [other](file:///etc/hosts), "
-            "[remote](file://otherhost/home/agent/repo/a.py), and ![img](file:///home/agent/repo/a.png).",
-            "Keep [web](https://example.com), [rel](src/a.py), [other](file:///etc/hosts), "
-            "[remote](file://otherhost/home/agent/repo/a.py), and ![img](file:///home/agent/repo/a.png).",
-        ),
-        (
-            "Example `[a.py](file:///home/agent/repo/a.py)` and `` [`b.py`](file:///home/agent/repo/b.py) `` "
-            "plus [c.py](file:///home/agent/repo/c.py).",
-            "Example `[a.py](file:///home/agent/repo/a.py)` and `` [`b.py`](file:///home/agent/repo/b.py) `` "
-            "plus `c.py`.",
-        ),
-        (
-            "Before [a.py](file:///home/agent/repo/a.py)\n```markdown\n[b.py](file:///home/agent/repo/b.py)\n"
-            "~~~not-closing\n```\n~~~\n[c.py](file:///home/agent/repo/c.py)\n~~~\n"
-            "After [d.py](file:///home/agent/repo/d.py)\n",
-            "Before `a.py`\n```markdown\n[b.py](file:///home/agent/repo/b.py)\n"
-            "~~~not-closing\n```\n~~~\n[c.py](file:///home/agent/repo/c.py)\n~~~\nAfter `d.py`\n",
-        ),
-        (
-            "Kept [up](file:///home/agent/repo/../../etc/passwd), and [down](file:///home/agent/repo/x/../a.py).",
-            "Kept [up](file:///home/agent/repo/../../etc/passwd), and down (`a.py`).",
-        ),
-        (
-            "Ticks [a`b.py](file:///home/agent/repo/a%60b.py) and [](file:///home/agent/repo/%60b).",
-            "Ticks ``a`b.py`` and `` `b ``.",
-        ),
-        (
-            "Auto <file:///home/agent/repo/a.py>, <FILE:///home/agent/repo/> and <file:///etc/hosts>.",
-            "Auto `a.py`, `.` and <file:///etc/hosts>.",
-        ),
-        (
-            "Bare file:///home/agent/repo/a.py#L2, (file:///home/agent/repo/b.py) and file:///etc/hosts.",
-            "Bare `a.py#L2`, (`b.py`) and file:///etc/hosts.",
-        ),
-        (
-            "Wrapped `[a.py](file:///home/agent/repo/a.py)\n[b.py](file:///home/agent/repo/b.py)` and\n"
-            "[c.py](file:///home/agent/repo/c.py) `x\n\ny` [d.py](file:///home/agent/repo/d.py)\n",
-            "Wrapped `[a.py](file:///home/agent/repo/a.py)\n[b.py](file:///home/agent/repo/b.py)` and\n"
-            "`c.py` `x\n\ny` `d.py`\n",
-        ),
-        (
-            "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
-            "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
-        ),
-    ],
-)
-def test_rewrite_file_links(text: str, expected: str) -> None:
-    assert implement_issue.rewrite_file_links(text, [Path("/home/agent/repo")]) == expected
-
-
-def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
-    real = tmp_path / "real"
-    real.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(real)
-    text = f"Both [a.py](file://{link}/a.py) and [b.py](file://{real}/b.py)."
-    assert implement_issue.rewrite_file_links(text, []) == text
-    assert implement_issue.rewrite_file_links(text, (link, link.resolve())) == "Both `a.py` and `b.py`."
 
 
 @pytest.mark.parametrize(

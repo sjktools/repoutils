@@ -11,26 +11,25 @@ without picking up another repository's ``comment-prefix`` setting.
 Unless given ``--include-untrusted`` (consider pairing with ``--isolate``), it
 refuses an issue opened by anyone other than the repository's owner, members and
 collaborators, and leaves out comments from anyone other than those people and
-GitHub bots."""
+the bots that ``[tool.repoutils.agy] trusted-bots`` names on the default branch
+(by default ``github-actions[bot]``)."""
 
 import argparse
 import os
-import re
 import shlex
 import sys
 import tempfile
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
-from repoutils import checkout, config, github, issue_agent
+from repoutils import agent_comments, agent_trust, checkout, github, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils plan-issue"
 DEFAULT_MARKER_NAME = "implementation-plan"
-PLAN_COMMIT_RE = re.compile(r"^<!-- repoutils-plan-commit: ([0-9a-f]{40,64}) -->$")
+PLAN_COMMIT_KIND = "plan-commit"
 
 _PLAN_STATE = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -44,21 +43,17 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 def plan_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
     """Return the hidden HTML comment marker for a plan comment."""
-    return f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{marker_name} -->"
+    return agent_comments.marker(marker_name)
 
 
 def format_plan_comment(marker: str, commit: str, plan_md: str) -> str:
     """Format a plan comment body with its marker and recorded commit SHA."""
-    return f"{marker}\n<!-- repoutils-plan-commit: {commit} -->\n{plan_md}\n"
+    return agent_comments.format_comment(marker, PLAN_COMMIT_KIND, commit, plan_md)
 
 
 def extract_plan_commit(body: str, marker: str) -> str | None:
     """Return the recorded commit SHA from a marked plan comment, or None."""
-    lines = body.splitlines()
-    if len(lines) < 2 or lines[0] != marker:
-        return None
-    match = PLAN_COMMIT_RE.match(lines[1])
-    return match.group(1) if match else None
+    return agent_comments.recorded_commit(body, marker, PLAN_COMMIT_KIND)
 
 
 def _head_commit(repo_dir: Path) -> str:
@@ -82,39 +77,19 @@ def fetch_plan_state(repo: str, number: int, token: str) -> tuple[str | None, st
     )
 
 
-def _parse_timestamp(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+def latest_plan_comment(
+    comments: Sequence[dict[str, Any]], marker: str, *, trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS
+) -> dict[str, Any] | None:
+    """Return the newest comment starting with ``marker`` from a trusted author or one of ``trusted_bots``, or None."""
+    return agent_comments.latest(comments, marker, trusted_bots=trusted_bots)
 
 
-def _comment_time(comment: dict[str, Any]) -> datetime | None:
-    return _parse_timestamp(comment.get("updated_at") or comment.get("created_at"))
-
-
-def latest_plan_comment(comments: Sequence[dict[str, Any]], marker: str) -> dict[str, Any] | None:
-    """Return the newest trusted comment starting with ``marker``, or None."""
-    best: tuple[datetime, int, dict[str, Any]] | None = None
-    epoch = datetime.min.replace(tzinfo=UTC)
-    for idx, comment in enumerate(comments):
-        if not issue_agent.is_trusted_comment(comment):
-            continue
-        if not str(comment.get("body") or "").startswith(marker):
-            continue
-        key = (_comment_time(comment) or epoch, idx)
-        if best is None or key > (best[0], best[1]):
-            best = (key[0], key[1], comment)
-    return best[2] if best is not None else None
-
-
-def _latest_plan_only(comments: Sequence[dict[str, Any]], marker: str) -> list[dict[str, Any]]:
+def _latest_plan_only(
+    comments: Sequence[dict[str, Any]], marker: str, trusted_bots: Collection[str]
+) -> list[dict[str, Any]]:
     """Return ``comments`` without the plans that the newest trusted plan supersedes,
     such as another author's, which posting a plan doesn't replace."""
-    latest = latest_plan_comment(comments, marker)
+    latest = latest_plan_comment(comments, marker, trusted_bots=trusted_bots)
     return [
         comment for comment in comments if comment is latest or not str(comment.get("body") or "").startswith(marker)
     ]
@@ -127,9 +102,10 @@ def check_plan_current(
     marker: str,
     default_branch_sha: str | None,
     issue_last_edited_at: str | None,
+    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
 ) -> tuple[dict[str, Any] | None, str]:
     """Return ``(plan_comment, reason)`` if a current trusted plan exists, else ``(None, reason)``."""
-    plan = latest_plan_comment(comments, marker)
+    plan = latest_plan_comment(comments, marker, trusted_bots=trusted_bots)
     if plan is None:
         return None, "no existing plan"
     plan_commit = extract_plan_commit(str(plan.get("body") or ""), marker)
@@ -139,17 +115,17 @@ def check_plan_current(
         return None, "default branch has no commit"
     if plan_commit != default_branch_sha:
         return None, f"default branch moved from {plan_commit[:12]} to {default_branch_sha[:12]}"
-    plan_time = _comment_time(plan)
+    plan_time = agent_comments.item_time(plan)
     if plan_time is None:
         return None, "existing plan has no valid timestamp"
     if issue_last_edited_at is not None:
-        edited_time = _parse_timestamp(issue_last_edited_at)
+        edited_time = agent_comments.parse_timestamp(issue_last_edited_at)
         if edited_time is None or edited_time > plan_time:
             return None, "issue description was edited after the plan"
     for comment in relevant_comments:
-        if str(comment.get("body") or "").startswith(marker):
+        if agent_comments.is_marked(comment, marker):
             continue
-        comment_time = _comment_time(comment)
+        comment_time = agent_comments.item_time(comment)
         if comment_time is None or comment_time > plan_time:
             return None, "newer comment posted after the plan"
     return plan, f"reusing current plan for {plan_commit[:12]}"
@@ -211,6 +187,7 @@ def ensure_plan(
     agy_cmd: list[str],
     msb_cmd: Sequence[str],
     token: str,
+    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
 ) -> tuple[dict[str, Any], str]:
     """Ensure the issue has a current plan (planning and posting if needed)
     and return ``(issue, issue_context)`` for implementation."""
@@ -218,7 +195,7 @@ def ensure_plan(
     if args.replan:
         need_plan, reason = True, "--replan requested"
     elif args.reuse_plan:
-        existing = latest_plan_comment(comments, marker)
+        existing = latest_plan_comment(comments, marker, trusted_bots=trusted_bots)
         need_plan = existing is None
         reason = "reusing existing plan (--reuse-plan)" if existing is not None else "no existing plan"
     else:
@@ -229,12 +206,13 @@ def ensure_plan(
             marker=marker,
             default_branch_sha=default_sha,
             issue_last_edited_at=last_edited_at,
+            trusted_bots=trusted_bots,
         )
         need_plan = current is None
 
     if not need_plan:
         print(f"Skipping planning for {repo}#{number}: {reason}.", file=sys.stderr)
-        return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker))
+        return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
     resolved_author = None if args.dry_run else github.comment_author(args.author, token)
@@ -258,10 +236,16 @@ def ensure_plan(
     print(f"Posting plan to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
     github.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
-    prompt_comments = issue_agent.prompt_comments(
-        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="implement"
+    prompt_comments = agent_trust.prompt_comments(
+        repo,
+        number,
+        issue,
+        comments,
+        include_untrusted=args.include_untrusted,
+        verb="implement",
+        trusted_bots=trusted_bots,
     )
-    return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker))
+    return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
 
 def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
@@ -310,10 +294,17 @@ def _run(args: argparse.Namespace) -> int:
 
     print(f"Checking issue {repo}#{number}...", file=sys.stderr)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
+    trusted_bots = agent_trust.repo_trusted_bots(repo, token)
     # The update-only check below reads every comment, as the token's own
     # earlier plan may be a bot's, which isn't a collaborator.
-    prompt_comments = issue_agent.prompt_comments(
-        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="plan"
+    prompt_comments = agent_trust.prompt_comments(
+        repo,
+        number,
+        issue,
+        comments,
+        include_untrusted=args.include_untrusted,
+        verb="plan",
+        trusted_bots=trusted_bots,
     )
 
     if args.skip_if_current:
@@ -324,6 +315,7 @@ def _run(args: argparse.Namespace) -> int:
             marker=marker,
             default_branch_sha=default_sha,
             issue_last_edited_at=last_edited_at,
+            trusted_bots=trusted_bots,
         )
         if current is not None:
             commit = extract_plan_commit(str(current.get("body") or ""), marker) or ""
@@ -447,7 +439,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Plan an issue opened by someone who isn't an owner, member or collaborator, "
-        "and include comments from untrusted authors (bots are always included; consider pairing with --isolate)",
+        "and include comments from untrusted authors and bots (consider pairing with --isolate)",
     )
     parser.add_argument(
         "--dry-run",

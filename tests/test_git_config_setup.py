@@ -59,3 +59,19 @@ def test_a_failing_config_read_is_an_error(tmp_path: Path) -> None:
     failed = subprocess.CompletedProcess(["git"], 3, stdout="", stderr="bad config")
     with mock.patch.object(git_config_setup, "_git", return_value=failed), pytest.raises(RuntimeError, match="bad"):
         git_config_setup.ensure_setting(tmp_path, "a.b", "c")
+
+
+@pytest.mark.parametrize("version", [(2, 53), (2, 52)])
+def test_an_unwritable_config_only_warns(
+    version: tuple[int, int], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # As in a checkout mounted read-only, where a recipe should still run.
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "config", "--local", "blame.ignoreRevsFile", ".git-blame-ignore-revs"], cwd=repo, check=True)
+    (repo / ".git" / "config.lock").write_text("")
+    with mock.patch.object(git_config_setup, "git_version", return_value=version):
+        assert git_config_setup.main(repo) == 0
+    err = capsys.readouterr().err
+    assert "WARNING: git config --local" in err
+    assert "INFO:" not in err
+    assert _setting(repo) == ".git-blame-ignore-revs"

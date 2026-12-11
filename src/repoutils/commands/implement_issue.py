@@ -13,8 +13,9 @@ credentials, ``$GITHUB_TOKEN`` included.
 
 Unless given ``--include-untrusted``, it refuses an issue opened by anyone other
 than the repository's owner, members and collaborators, and leaves out comments
-from anyone other than those people and GitHub bots. It refuses an issue that an
-open pull request closes or mentions, unless given ``--force``. If a step fails
+from anyone other than those people and the bots that ``[tool.repoutils.agy]
+trusted-bots`` names (by default ``github-actions[bot]``). It refuses an issue that
+an open pull request closes or mentions, unless given ``--force``. If a step fails
 once ``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
 
 import argparse
@@ -27,8 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from repoutils import agent_changes, agent_output, checkout, github, issue_agent, pull_request
-from repoutils.agent_output import rewrite_file_links as rewrite_file_links
+from repoutils import agent_changes, agent_output, agent_trust, checkout, github, issue_agent, pull_request
 from repoutils.commands import agy_sandbox, plan_issue
 from repoutils.docstrings import summary
 
@@ -142,7 +142,7 @@ def extract_pr_description(text: str) -> str:
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:
     """Build the pull request body from agy's summary, extracting the delimited description,
     rewriting working-copy links and dropping a duplicate close."""
-    rewritten = rewrite_file_links(extract_pr_description(summary_text), work_dirs).strip()
+    rewritten = agent_output.rewrite_file_links(extract_pr_description(summary_text), work_dirs).strip()
     closing_re = re.compile(
         rf"^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:{re.escape(repo)})?#{number}[.:]?\s*$",
         re.IGNORECASE,
@@ -197,8 +197,15 @@ def _run(args: argparse.Namespace) -> int:
 
     print(f"Checking issue {repo}#{number}...", file=sys.stderr)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
-    prompt_comments = issue_agent.prompt_comments(
-        repo, number, issue, comments, include_untrusted=args.include_untrusted, verb="implement"
+    trusted_bots = agent_trust.repo_trusted_bots(repo, token)
+    prompt_comments = agent_trust.prompt_comments(
+        repo,
+        number,
+        issue,
+        comments,
+        include_untrusted=args.include_untrusted,
+        verb="implement",
+        trusted_bots=trusted_bots,
     )
     _check_linked(repo, number, branch, token, force=args.force)
 
@@ -207,7 +214,16 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.plan:
         issue, issue_context = plan_issue.ensure_plan(
-            repo, number, issue, comments, prompt_comments, args=args, agy_cmd=agy_cmd, msb_cmd=msb_cmd, token=token
+            repo,
+            number,
+            issue,
+            comments,
+            prompt_comments,
+            args=args,
+            agy_cmd=agy_cmd,
+            msb_cmd=msb_cmd,
+            token=token,
+            trusted_bots=trusted_bots,
         )
     else:
         # Unlike plan-issue, it keeps a plan-issue plan in the prompt.
@@ -362,7 +378,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Implement an issue opened by someone who isn't an owner, member or collaborator, "
-        "and include comments from untrusted authors (bots are always included; consider pairing with --isolate)",
+        "and include comments from untrusted authors and bots (consider pairing with --isolate)",
     )
     parser.add_argument(
         "--force",

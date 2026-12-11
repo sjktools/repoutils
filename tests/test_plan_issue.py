@@ -6,12 +6,18 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent
+from repoutils import agent_trust, github, issue_agent
 from repoutils.commands import agy_sandbox, plan_issue
 
 OWNER = {"author_association": "OWNER"}
 SHA_A = "a" * 40
 SHA_B = "b" * 40
+
+
+@pytest.fixture(autouse=True)
+def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trust the default bots without reading the repository's pyproject.toml from GitHub."""
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, token: agent_trust.DEFAULT_TRUSTED_BOTS)
 
 
 def test_main_update_only_skips_clone_and_agy_when_no_earlier_comment(

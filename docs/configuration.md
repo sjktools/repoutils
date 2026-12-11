@@ -53,9 +53,13 @@ dir = "screenshots"
 # microVM before agy, with --isolate; they replace the default setup (pinned
 # rust-just and uv, and `uv sync --locked`), and --setup and --no-setup override them.
 # memory is the microVM's memory (default "4G"), which --memory overrides.
+# trusted-bots are the bots whose comments go into agy's prompt (default
+# ["github-actions[bot]"]); these commands read it from the default branch of
+# the issue's or pull request's repository, not from the current directory.
 [tool.repoutils.agy]
 setup = ["uv tool install rust-just"]
 memory = "8G"
+trusted-bots = ["github-actions[bot]", "coderabbitai[bot]"]
 
 # The standard recipes and dependencies the justfile leaves out on purpose; see docs/checks.md.
 [tool.repoutils.justfile]

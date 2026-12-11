@@ -1,8 +1,9 @@
 """The code that commands running Antigravity (``agy``) on a GitHub issue or pull request share.
 
-It reads the issue and its comments, keeps text from people the repository
-trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
-progress in its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it."""
+It parses issue and pull request URLs, reads the issue and its comments, runs
+``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
+its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it.
+``agent_trust`` decides whose text goes into the prompt."""
 
 import contextlib
 import errno
@@ -15,7 +16,7 @@ import sys
 import time
 from collections.abc import Generator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 from repoutils import github
@@ -24,8 +25,6 @@ from repoutils.commands import agy_sandbox
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 PR_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/pull/(\d+)(?:/(?:files|commits|checks))?/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
-# The author associations whose issues and comments go into the prompt.
-TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # Parameter keys in agy's tool_info.parameters to surface in progress logs, in priority order.
 TOOL_DETAIL_KEYS = (
     "CommandLine",
@@ -115,59 +114,6 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
     return issue, comments
 
 
-def is_trusted(item: dict[str, Any]) -> bool:
-    """Whether an issue, pull request, comment or review's author is an owner, member or collaborator."""
-    return item.get("author_association") in TRUSTED_ASSOCIATIONS
-
-
-def is_bot(item: dict[str, Any]) -> bool:
-    """Whether an issue, pull request, comment or review's author is a GitHub bot."""
-    return (item.get("user") or {}).get("type") == "Bot"
-
-
-def is_trusted_comment(item: dict[str, Any]) -> bool:
-    """Whether a comment or review's author is trusted (owner, member, collaborator or bot)."""
-    return is_trusted(item) or is_bot(item)
-
-
-def filter_trusted_comments(
-    items: Sequence[dict[str, Any]], *, include_untrusted: bool, label: str = "comment"
-) -> list[dict[str, Any]]:
-    """Return all ``items`` when ``include_untrusted`` is true, else only those from
-    trusted authors or bots, printing a warning to stderr for each skipped item."""
-    if include_untrusted:
-        return list(items)
-    trusted: list[dict[str, Any]] = []
-    for item in items:
-        if is_trusted_comment(item):
-            trusted.append(item)
-        else:
-            author = (item.get("user") or {}).get("login") or "unknown"
-            print(
-                f"Warning: skipping {label} by @{author} because the author is untrusted.",
-                file=sys.stderr,
-            )
-    return trusted
-
-
-def prompt_comments(
-    repo: str, number: int, issue: dict[str, Any], comments: list[dict[str, Any]], *, include_untrusted: bool, verb: str
-) -> list[dict[str, Any]]:
-    """The comments whose text goes into the prompt: every one with ``include_untrusted``,
-    else only those of trusted authors and bots. Without ``include_untrusted``, raises
-    RuntimeError if the issue or pull request's own author isn't trusted, saying that
-    --include-untrusted would ``verb`` it anyway."""
-    if include_untrusted:
-        return comments
-    if not is_trusted(issue):
-        author = (issue.get("user") or {}).get("login") or "unknown"
-        raise RuntimeError(
-            f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
-            f"of the repository (pass --include-untrusted to {verb} it anyway)."
-        )
-    return filter_trusted_comments(comments, include_untrusted=False, label="comment")
-
-
 def format_issue_context(
     issue: dict[str, Any],
     comments: list[dict[str, Any]],
@@ -255,6 +201,13 @@ def _format_tool_detail(step: dict[str, Any], *, repo_dir: Path | None = None) -
             detail = f"{detail[: limit - 3]}..."
         return f"{detail}{line_range}"
     return None
+
+
+def _init_model(event: dict[str, Any]) -> str | None:
+    """The model an ``init`` event names, which agy gives only when run with ``--model``."""
+    init = event.get("init") if event.get("event") == "init" else None
+    model = init.get("model") if isinstance(init, dict) else None
+    return model if isinstance(model, str) and model else None
 
 
 def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None) -> dict[str, Any] | None:
@@ -377,7 +330,19 @@ def isolated_sandbox(
             )
 
 
-def run_antigravity(
+class AgyRun(NamedTuple):
+    """agy's response, and the model its stream-json output names (only when given ``--model``), or None."""
+
+    response: str
+    model: str | None
+
+
+def run_antigravity(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
+    """``run_antigravity_result``'s response alone."""
+    return run_antigravity_result(repo_dir, prompt, **kwargs).response
+
+
+def run_antigravity_result(
     repo_dir: Path,
     prompt: str,
     *,
@@ -392,8 +357,9 @@ def run_antigravity(
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
-) -> str:
-    """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
+) -> AgyRun:
+    """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response
+    and the model it names, falling back to ``model``.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
@@ -417,8 +383,10 @@ def run_antigravity(
             msb_cmd=msb_cmd,
         )
         if sandbox_name is not None:
-            return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
-        return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+            run = _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
+        else:
+            run = _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+    return run if run.model else run._replace(model=model)
 
 
 def format_duration(seconds: float) -> str:
@@ -444,9 +412,9 @@ def exit_error(returncode: int, *, isolated: bool) -> str:
     return f"Antigravity exited with code {returncode}."
 
 
-def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path, isolated: bool = False) -> str:
+def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path, isolated: bool = False) -> AgyRun:
     """Run ``cmd``, log the progress in its stream-json output, log how long
-    it ran, and return the response. ``isolated`` says ``cmd`` runs agy with
+    it ran, and return the response and the model its ``init`` event names. ``isolated`` says ``cmd`` runs agy with
     ``microsandbox exec``."""
     start = time.monotonic()
     try:
@@ -467,6 +435,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
         raise
 
     result_payload: dict[str, Any] | None = None
+    model: str | None = None
     with proc:
         try:
             assert proc.stdout is not None
@@ -483,6 +452,7 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                 if not isinstance(event, dict):
                     print(f"[agy] {line}", file=sys.stderr)
                     continue
+                model = _init_model(event) or model
                 payload = _handle_stream_event(event, repo_dir=display_repo_dir)
                 if payload is not None:
                     result_payload = payload
@@ -511,4 +481,4 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
     response = str(result_payload.get("response") or "").strip()
     if not response:
         raise RuntimeError("Antigravity returned an empty response.")
-    return response
+    return AgyRun(response, model)

@@ -14,30 +14,31 @@ The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
 ``comment-prefix`` setting. The review prompt includes the pull request
 description, comments, reviews, inline review comments, and any linked closing
-issues and their comments. Unless given ``--include-untrusted`` (consider pairing
-with ``--isolate`` and ``--no-setup``), it refuses a pull request opened by anyone
-other than the repository's owner, members and collaborators, skips linked issues
-opened by anyone else, and leaves out comments and reviews from anyone other than
-those people and GitHub bots."""
+issues and their comments. The comment ends with a footer saying that agy wrote it.
+
+Unless given ``--include-untrusted`` (which needs ``--isolate``; consider pairing
+it with ``--no-setup``), it refuses a pull request opened by anyone other than the
+repository's owner, members and collaborators, skips linked issues opened by anyone
+else or in another repository, and leaves out comments and reviews from anyone
+other than those people and the bots that ``[tool.repoutils.agy] trusted-bots``
+names on the default branch (by default ``github-actions[bot]``)."""
 
 import argparse
 import os
-import re
 import shlex
 import sys
 import tempfile
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from repoutils import agent_output, checkout, config, github, issue_agent
+from repoutils import agent_comments, agent_output, agent_trust, checkout, github, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils review-pr"
 DEFAULT_MARKER_NAME = "pr-review"
-REVIEW_COMMIT_RE = re.compile(r"^<!-- repoutils-review-commit: ([0-9a-f]{40,64}) -->$")
+REVIEW_COMMIT_KIND = "review-commit"
 PR_REVIEW_START = "BEGIN-PR-REVIEW"
 PR_REVIEW_END = "END-PR-REVIEW"
 
@@ -57,6 +58,7 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
         pageInfo { hasNextPage endCursor }
         nodes {
           number
+          lastEditedAt
           repository { nameWithOwner }
         }
       }
@@ -67,30 +69,29 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
 
 
 class LinkedIssue(NamedTuple):
-    """A closing issue linked to a pull request, with its repository and comments."""
+    """A closing issue linked to a pull request, with its repository, comments,
+    and when its description was last edited (None if never)."""
 
     repo: str
     issue: dict[str, Any]
     comments: list[dict[str, Any]]
+    last_edited_at: str | None = None
 
 
 def review_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
     """Return the hidden HTML comment marker for a review comment."""
-    return f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{marker_name} -->"
+    return agent_comments.marker(marker_name)
 
 
-def format_review_comment(marker: str, commit: str, review_md: str) -> str:
-    """Format a review comment body with its marker and recorded commit SHA."""
-    return f"{marker}\n<!-- repoutils-review-commit: {commit} -->\n{review_md}\n"
+def format_review_comment(marker: str, commit: str, review_md: str, *, model: str | None = None) -> str:
+    """Format a review comment body with its marker, recorded commit SHA, and a footer naming ``model``."""
+    footer = agent_comments.footer("review-pr", model)
+    return agent_comments.format_comment(marker, REVIEW_COMMIT_KIND, commit, review_md, footer_text=footer)
 
 
 def extract_review_commit(body: str, marker: str) -> str | None:
     """Return the recorded commit SHA from a marked review comment, or None."""
-    lines = body.splitlines()
-    if len(lines) < 2 or lines[0] != marker:
-        return None
-    match = REVIEW_COMMIT_RE.match(lines[1])
-    return match.group(1) if match else None
+    return agent_comments.recorded_commit(body, marker, REVIEW_COMMIT_KIND)
 
 
 def extract_pr_review(text: str) -> str:
@@ -104,14 +105,15 @@ def extract_pr_review(text: str) -> str:
 def fetch_open_pr(
     repo: str, number: int, token: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch a pull request, its conversation comments, reviews, and inline review comments,
+    """Fetch a pull request, its conversation comments, submitted reviews, and inline review comments,
     ensuring the pull request is open."""
     pr: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{repo}/pulls/{number}", token)
     state = str(pr.get("state", "")).upper()
     if state != "OPEN":
         raise RuntimeError(f"Pull request {repo}#{number} is not open (current state: {state or 'UNKNOWN'}).")
     comments = github.issue_comments(repo, number, token)
-    reviews = github.pull_request_reviews(repo, number, token)
+    # A pending review is the token's own unsubmitted draft, which nobody else can see yet.
+    reviews = [r for r in github.pull_request_reviews(repo, number, token) if r.get("state") != "PENDING"]
     review_comments = github.pull_request_review_comments(repo, number, token)
     return pr, comments, reviews, review_comments
 
@@ -129,8 +131,7 @@ def fetch_pr_last_edited_at(repo: str, number: int, token: str) -> str | None:
 def fetch_closing_issues(repo: str, number: int, token: str) -> list[LinkedIssue]:
     """Fetch issues linked to be closed by the pull request, along with their comments."""
     owner, name = repo.split("/", 1)
-    refs: list[tuple[str, int]] = []
-    seen: set[tuple[str, int]] = set()
+    refs: dict[tuple[str, int], str | None] = {}
     cursor: str | None = None
     while True:
         variables: dict[str, Any] = {"owner": owner, "name": name, "number": number, "cursor": cursor}
@@ -144,77 +145,63 @@ def fetch_closing_issues(repo: str, number: int, token: str) -> list[LinkedIssue
             issue_repo = (node.get("repository") or {}).get("nameWithOwner")
             if not isinstance(issue_num, int) or isinstance(issue_num, bool) or not isinstance(issue_repo, str):
                 continue
-            ref = (issue_repo, issue_num)
-            if ref not in seen:
-                seen.add(ref)
-                refs.append(ref)
+            edited = node.get("lastEditedAt")
+            refs.setdefault((issue_repo, issue_num), edited if isinstance(edited, str) and edited else None)
         page_info = closing.get("pageInfo") or {}
         if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
             break
         cursor = page_info["endCursor"]
     linked: list[LinkedIssue] = []
-    for issue_repo, issue_num in refs:
+    for (issue_repo, issue_num), edited in refs.items():
         issue: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{issue_repo}/issues/{issue_num}", token)
         issue_comments = github.issue_comments(issue_repo, issue_num, token)
-        linked.append(LinkedIssue(issue_repo, issue, issue_comments))
+        linked.append(LinkedIssue(issue_repo, issue, issue_comments, edited))
     return linked
 
 
 def _issue_ref(issue_repo: str, issue_number: object, *, pr_repo: str) -> str:
-    return f"#{issue_number}" if not pr_repo or issue_repo == pr_repo else f"{issue_repo}#{issue_number}"
+    same_repo = not pr_repo or issue_repo.lower() == pr_repo.lower()
+    return f"#{issue_number}" if same_repo else f"{issue_repo}#{issue_number}"
 
 
 def filter_linked_issues(
-    linked_issues: Sequence[LinkedIssue], *, pr_repo: str, include_untrusted: bool
+    linked_issues: Sequence[LinkedIssue],
+    *,
+    pr_repo: str,
+    include_untrusted: bool,
+    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
 ) -> list[LinkedIssue]:
-    """Keep linked issues from trusted authors (and their trusted or bot comments),
-    or all of them when ``include_untrusted`` is true, printing a warning for each skipped item."""
+    """Keep linked issues in ``pr_repo`` from trusted authors (and their comments from trusted authors
+    and ``trusted_bots``), or all of them when ``include_untrusted`` is true, printing a warning for
+    each skipped item. An issue in another repository is skipped, as its author association says
+    nothing about ``pr_repo``."""
     if include_untrusted:
         return list(linked_issues)
     kept: list[LinkedIssue] = []
     for linked in linked_issues:
         ref = _issue_ref(linked.repo, linked.issue.get("number"), pr_repo=pr_repo)
-        if not issue_agent.is_trusted(linked.issue):
-            author = _login(linked.issue)
+        if linked.repo.lower() != pr_repo.lower():
+            print(f"Warning: skipping linked issue {ref} because it is in another repository.", file=sys.stderr)
+            continue
+        if not agent_trust.is_trusted(linked.issue):
             print(
-                f"Warning: skipping linked issue {ref} by @{author} because the author is untrusted.",
+                f"Warning: skipping linked issue {ref} by @{agent_trust.login(linked.issue)} "
+                "because the author is untrusted.",
                 file=sys.stderr,
             )
             continue
-        trusted_comments = issue_agent.filter_trusted_comments(
-            linked.comments, include_untrusted=False, label=f"linked issue {ref} comment"
+        trusted_comments = agent_trust.filter_trusted_comments(
+            linked.comments,
+            include_untrusted=False,
+            trusted_bots=trusted_bots,
+            label=f"linked issue {ref} comment",
         )
-        kept.append(LinkedIssue(linked.repo, linked.issue, trusted_comments))
+        kept.append(linked._replace(comments=trusted_comments))
     return kept
 
 
-def _parse_timestamp(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def _item_time(item: dict[str, Any]) -> datetime | None:
-    return _parse_timestamp(item.get("updated_at") or item.get("submitted_at") or item.get("created_at"))
-
-
-def latest_review_comment(comments: Sequence[dict[str, Any]], marker: str) -> dict[str, Any] | None:
-    """Return the newest trusted comment starting with ``marker``, or None."""
-    best: tuple[datetime, int, dict[str, Any]] | None = None
-    epoch = datetime.min.replace(tzinfo=UTC)
-    for idx, comment in enumerate(comments):
-        if not issue_agent.is_trusted_comment(comment):
-            continue
-        if not str(comment.get("body") or "").startswith(marker):
-            continue
-        key = (_item_time(comment) or epoch, idx)
-        if best is None or key > (best[0], best[1]):
-            best = (key[0], key[1], comment)
-    return best[2] if best is not None else None
+def _has_body(item: dict[str, Any]) -> bool:
+    return bool(str(item.get("body") or "").strip())
 
 
 def check_review_current(
@@ -226,9 +213,14 @@ def check_review_current(
     marker: str,
     head_sha: str | None,
     pr_last_edited_at: str | None,
+    linked_issues: Sequence[LinkedIssue] = (),
+    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Return ``(review_comment, reason)`` if a current trusted review exists, else ``(None, reason)``."""
-    review = latest_review_comment(comments, marker)
+    """Return ``(review_comment, reason)`` if a current trusted review exists, else ``(None, reason)``.
+
+    It is current if it reviewed ``head_sha``, and nothing that goes into the prompt has changed since:
+    the description, the relevant comments and reviews with a body, and the linked issues and their comments."""
+    review = agent_comments.latest(comments, marker, trusted_bots=trusted_bots)
     if review is None:
         return None, "no existing review"
     review_commit = extract_review_commit(str(review.get("body") or ""), marker)
@@ -238,29 +230,33 @@ def check_review_current(
         return None, "pull request has no head commit"
     if review_commit != head_sha:
         return None, f"pull request head moved from {review_commit[:12]} to {head_sha[:12]}"
-    review_time = _item_time(review)
+    review_time = agent_comments.item_time(review)
     if review_time is None:
         return None, "existing review has no valid timestamp"
-    if pr_last_edited_at is not None:
-        edited_time = _parse_timestamp(pr_last_edited_at)
-        if edited_time is None or edited_time > review_time:
-            return None, "pull request description was edited after the review"
+    edits = [(pr_last_edited_at, "pull request description was edited after the review")]
+    edits += [
+        (linked.last_edited_at, "linked issue description was edited after the review") for linked in linked_issues
+    ]
+    for edited_at, reason in edits:
+        if edited_at is not None:
+            edited_time = agent_comments.parse_timestamp(edited_at)
+            if edited_time is None or edited_time > review_time:
+                return None, reason
+    linked_comments = [comment for linked in linked_issues for comment in linked.comments]
     for items, reason in (
         (relevant_comments, "newer comment posted after the review"),
         (relevant_reviews, "newer review submitted after the review"),
         (relevant_review_comments, "newer review comment posted after the review"),
+        (linked_comments, "newer comment on a linked issue posted after the review"),
     ):
         for item in items:
-            if items is relevant_comments and str(item.get("body") or "").startswith(marker):
+            # Only what goes into the prompt counts: not a review comment, nor a review without a body.
+            if agent_comments.is_marked(item, marker) or (items is relevant_reviews and not _has_body(item)):
                 continue
-            item_time = _item_time(item)
+            item_time = agent_comments.item_time(item)
             if item_time is None or item_time > review_time:
                 return None, reason
     return review, f"existing review is current for {review_commit[:12]}"
-
-
-def _login(item: dict[str, Any]) -> str:
-    return str((item.get("user") or {}).get("login") or "unknown")
 
 
 def format_pr_context(
@@ -269,6 +265,7 @@ def format_pr_context(
     reviews: Sequence[dict[str, Any]],
     review_comments: Sequence[dict[str, Any]],
     *,
+    head_sha: str,
     merge_base: str,
     marker: str | None = None,
     linked_issues: Sequence[LinkedIssue] = (),
@@ -279,10 +276,10 @@ def format_pr_context(
     lines = [
         f"# Pull Request #{pr['number']}: {pr['title']}",
         f"URL: {pr.get('html_url', '')}",
-        f"Author: @{_login(pr)}",
+        f"Author: @{agent_trust.login(pr)}",
         f"Draft: {'yes' if pr.get('draft') else 'no'}",
         f"Base: {base.get('ref') or 'unknown'} ({base.get('sha') or ''})",
-        f"Head: {head.get('label') or head.get('ref') or 'unknown'} ({head.get('sha') or ''})",
+        f"Head: {head.get('label') or head.get('ref') or 'unknown'} ({head_sha})",
         f"Merge base: {merge_base}",
         "",
         "## Description",
@@ -297,7 +294,7 @@ def format_pr_context(
                     "",
                     f"### Issue {ref}: {linked.issue.get('title') or ''}",
                     f"URL: {linked.issue.get('html_url', '')}",
-                    f"Author: @{_login(linked.issue)}",
+                    f"Author: @{agent_trust.login(linked.issue)}",
                     f"State: {linked.issue.get('state') or 'unknown'}",
                     "",
                     "#### Description",
@@ -309,7 +306,7 @@ def format_pr_context(
                 for idx, c in enumerate(linked.comments, start=1):
                     lines.extend(
                         [
-                            f"##### Comment {idx} by @{_login(c)} ({c.get('created_at') or ''})",
+                            f"##### Comment {idx} by @{agent_trust.login(c)} ({c.get('created_at') or ''})",
                             (c.get("body") or "").strip(),
                             "",
                         ]
@@ -319,24 +316,27 @@ def format_pr_context(
         lines.extend(["", "## Comments"])
         for idx, c in enumerate(kept_comments, start=1):
             lines.extend(
-                [f"### Comment {idx} by @{_login(c)} ({c.get('created_at') or ''})", (c.get("body") or "").strip(), ""]
+                [
+                    f"### Comment {idx} by @{agent_trust.login(c)} ({c.get('created_at') or ''})",
+                    (c.get("body") or "").strip(),
+                    "",
+                ]
             )
-    non_empty_reviews = [r for r in reviews if (r.get("body") or "").strip()]
+    non_empty_reviews = [r for r in reviews if _has_body(r)]
     if non_empty_reviews:
         lines.extend(["", "## Reviews"])
         for idx, r in enumerate(non_empty_reviews, start=1):
-            header = (
-                f"### Review {idx} by @{_login(r)} ({r.get('state') or 'COMMENTED'}, {r.get('submitted_at') or ''})"
-            )
+            state, submitted = r.get("state") or "COMMENTED", r.get("submitted_at") or ""
+            header = f"### Review {idx} by @{agent_trust.login(r)} ({state}, {submitted})"
             lines.extend([header, (r.get("body") or "").strip(), ""])
-    non_empty_inline = [c for c in review_comments if (c.get("body") or "").strip()]
+    non_empty_inline = [c for c in review_comments if _has_body(c)]
     if non_empty_inline:
         lines.extend(["", "## Inline Review Comments"])
         for idx, c in enumerate(non_empty_inline, start=1):
             c_line = c.get("line") or c.get("original_line")
             c_created = c.get("created_at") or ""
             loc = f"line {c_line}, {c_created}" if c_line is not None else str(c_created)
-            header = f"### Inline Comment {idx} by @{_login(c)} on `{c.get('path') or 'unknown'}` ({loc})"
+            header = f"### Inline Comment {idx} by @{agent_trust.login(c)} on `{c.get('path') or 'unknown'}` ({loc})"
             lines.extend([header, (c.get("body") or "").strip(), ""])
     return "\n".join(lines)
 
@@ -344,9 +344,11 @@ def format_pr_context(
 def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False) -> str:
     """Build the headless Antigravity code review prompt."""
     env_note = (
-        " The project's locked environment is installed and on `PATH`; if you run read-only "
-        "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
-        "and `just test`) rather than with `uv run --no-project --with`."
+        " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
+        "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
+        "than with `uv run --no-project --with`. The repository is mounted read-only, so keep caches out "
+        "of it, for example with `PYTEST_ADDOPTS='-p no:cacheprovider'`, and don't take a failure to "
+        "write a file in it as a problem with the pull request."
         if dev_env_installed
         else ""
     )
@@ -374,39 +376,42 @@ def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_ins
 
 
 def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> tuple[str, str]:
-    """Clone ``repo`` into ``repo_dir``, check out the PR head detached, and return ``(head_sha, merge_base)``."""
+    """Clone ``repo`` into ``repo_dir`` (with every branch, the base included), check out the PR head
+    detached, and return ``(head_sha, merge_base)``."""
     env = checkout.git_env()
     print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
     issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir)], env=env)
-
-    base = pr.get("base") or {}
-    base_ref = str(base.get("ref") or "")
-    base_sha = str(base.get("sha") or "")
-    if base_ref:
-        issue_agent.run_cmd(
-            ["git", "fetch", "origin", f"refs/heads/{base_ref}:refs/remotes/origin/{base_ref}"],
-            cwd=repo_dir,
-            env=env,
-        )
     issue_agent.run_cmd(["git", "fetch", "origin", f"refs/pull/{number}/head"], cwd=repo_dir, env=env)
     issue_agent.run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=repo_dir, env=env)
 
     head_sha = issue_agent.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo_dir, env=env).stdout.strip()
-    merge_base = base_sha
-    if base_ref:
-        try:
-            merge_base = issue_agent.run_cmd(
-                ["git", "merge-base", f"origin/{base_ref}", "HEAD"],
-                cwd=repo_dir,
-                env=env,
-            ).stdout.strip()
-        except RuntimeError:
-            merge_base = base_sha
+    expected = pr["head"]["sha"]
+    if head_sha != expected:
+        print(
+            f"Warning: {repo}#{number}'s head moved from {expected[:12]} to {head_sha[:12]} since it was read; "
+            f"reviewing {head_sha[:12]}.",
+            file=sys.stderr,
+        )
+    base = pr["base"]
+    try:
+        merge_base = issue_agent.run_cmd(
+            ["git", "merge-base", f"origin/{base['ref']}", "HEAD"], cwd=repo_dir, env=env
+        ).stdout.strip()
+    except RuntimeError:
+        print(
+            f"Warning: found no merge base of origin/{base['ref']} and {head_sha[:12]}, "
+            f"so diffing against the base commit {base['sha'][:12]}.",
+            file=sys.stderr,
+        )
+        merge_base = base["sha"]
     return head_sha, merge_base
 
 
 def _run(args: argparse.Namespace) -> int:
     repo, number = issue_agent.parse_pr_url(args.pr_url)
+    if args.include_untrusted and not args.isolate:
+        # agy may run the pull request's code, such as its tests, and on the host that code would get its credentials.
+        raise ValueError("--include-untrusted needs --isolate, as agy may run the pull request's code.")
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
@@ -421,20 +426,33 @@ def _run(args: argparse.Namespace) -> int:
 
     print(f"Checking pull request {repo}#{number}...", file=sys.stderr)
     pr, comments, reviews, review_comments = fetch_open_pr(repo, number, token)
-    prompt_comments = issue_agent.prompt_comments(
-        repo, number, pr, comments, include_untrusted=args.include_untrusted, verb="review"
+    trusted_bots = agent_trust.repo_trusted_bots(repo, token)
+    prompt_comments = agent_trust.prompt_comments(
+        repo,
+        number,
+        pr,
+        comments,
+        include_untrusted=args.include_untrusted,
+        verb="review",
+        trusted_bots=trusted_bots,
     )
-    prompt_reviews = issue_agent.filter_trusted_comments(
-        reviews, include_untrusted=args.include_untrusted, label="review"
+    prompt_reviews = agent_trust.filter_trusted_comments(
+        reviews, include_untrusted=args.include_untrusted, trusted_bots=trusted_bots, label="review"
     )
-    prompt_review_comments = issue_agent.filter_trusted_comments(
-        review_comments, include_untrusted=args.include_untrusted, label="review comment"
+    prompt_review_comments = agent_trust.filter_trusted_comments(
+        review_comments, include_untrusted=args.include_untrusted, trusted_bots=trusted_bots, label="review comment"
+    )
+    linked_issues = filter_linked_issues(
+        fetch_closing_issues(repo, number, token),
+        pr_repo=repo,
+        include_untrusted=args.include_untrusted,
+        trusted_bots=trusted_bots,
     )
 
     if args.skip_if_current:
         pr_head_sha = str((pr.get("head") or {}).get("sha") or "") or None
         last_edited_at = fetch_pr_last_edited_at(repo, number, token)
-        current, _reason = check_review_current(
+        current, reason = check_review_current(
             comments,
             prompt_comments,
             prompt_reviews,
@@ -442,11 +460,14 @@ def _run(args: argparse.Namespace) -> int:
             marker=marker,
             head_sha=pr_head_sha,
             pr_last_edited_at=last_edited_at,
+            linked_issues=linked_issues,
+            trusted_bots=trusted_bots,
         )
         if current is not None:
             commit = extract_review_commit(str(current.get("body") or ""), marker) or ""
             print(f"Skipping: {repo}#{number} already has a current review for {commit[:12]}.")
             return 0
+        print(f"Reviewing {repo}#{number}: {reason}.", file=sys.stderr)
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
@@ -461,21 +482,19 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"Not posting: {repo}#{number} has no earlier comment to update.")
                 return 0
 
-    raw_linked_issues = fetch_closing_issues(repo, number, token)
-    linked_issues = filter_linked_issues(raw_linked_issues, pr_repo=repo, include_untrusted=args.include_untrusted)
-
     if args.isolate:
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
         repo_dir = Path(tmp) / "repo"
         head_sha, merge_base = _checkout_pr(repo, number, pr, repo_dir)
-        base_ref = str((pr.get("base") or {}).get("ref") or "main")
+        base_ref = str(pr["base"]["ref"])
         pr_context = format_pr_context(
             pr,
             prompt_comments,
             prompt_reviews,
             prompt_review_comments,
+            head_sha=head_sha,
             merge_base=merge_base,
             marker=marker,
             linked_issues=linked_issues,
@@ -493,7 +512,7 @@ def _run(args: argparse.Namespace) -> int:
         model_label = args.model or "default"
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
-        raw_output = issue_agent.run_antigravity(
+        agy_run = issue_agent.run_antigravity_result(
             repo_dir,
             prompt,
             model=args.model,
@@ -509,14 +528,14 @@ def _run(args: argparse.Namespace) -> int:
             msb_cmd=msb_cmd,
         )
         work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
-        review_md = agent_output.rewrite_file_links(extract_pr_review(raw_output), work_dirs).strip()
+        review_md = agent_output.rewrite_file_links(extract_pr_review(agy_run.response), work_dirs).strip()
 
     if args.dry_run:
         print(review_md)
         return 0
 
     print(f"Posting review to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    comment_body = format_review_comment(marker, head_sha, review_md)
+    comment_body = format_review_comment(marker, head_sha, review_md, model=agy_run.model)
     hidden = github.post_marked_comment(
         repo, number, marker, comment_body, token, mode=args.post_mode, author=resolved_author
     )
@@ -594,8 +613,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Review a pull request opened by someone who isn't an owner, member or collaborator, "
-        "and include comments and reviews from untrusted authors (bots are always included; "
-        "consider pairing with --isolate and --no-setup)",
+        "and include comments and reviews from untrusted authors and bots (needs --isolate; "
+        "consider pairing with --no-setup)",
     )
     parser.add_argument(
         "--dry-run",

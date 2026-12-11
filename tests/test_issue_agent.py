@@ -213,43 +213,6 @@ def test_format_issue_context_filters_marker_and_handles_missing_fields() -> Non
     assert "## Comments" not in only_marked
 
 
-def test_is_bot_and_filter_trusted_comments(capsys: pytest.CaptureFixture[str]) -> None:
-    bot = {"user": {"login": "coderabbitai[bot]", "type": "Bot"}, "author_association": "NONE"}
-    human_untrusted = {"user": {"login": "mallory", "type": "User"}, "author_association": "NONE"}
-    no_user: dict[str, Any] = {"user": None, "author_association": "NONE"}
-    member = {"user": {"login": "alice", "type": "User"}, "author_association": "MEMBER"}
-
-    assert issue_agent.is_bot(bot) is True
-    assert issue_agent.is_bot(human_untrusted) is False
-    assert issue_agent.is_bot(no_user) is False
-    assert issue_agent.is_trusted(bot) is False
-    assert issue_agent.is_trusted_comment(bot) is True
-    assert issue_agent.is_trusted_comment(member) is True
-    assert issue_agent.is_trusted_comment(human_untrusted) is False
-
-    kept = issue_agent.filter_trusted_comments([member, bot, human_untrusted, no_user], include_untrusted=False)
-    assert kept == [member, bot]
-    err = capsys.readouterr().err
-    assert "Warning: skipping comment by @mallory because the author is untrusted." in err
-    assert "Warning: skipping comment by @unknown because the author is untrusted." in err
-
-    # With include_untrusted=True, everything is kept and no warnings are printed.
-    kept_all = issue_agent.filter_trusted_comments([member, bot, human_untrusted], include_untrusted=True)
-    assert kept_all == [member, bot, human_untrusted]
-    assert capsys.readouterr().err == ""
-
-    # A bot-opened issue/PR is still refused without --include-untrusted.
-    with pytest.raises(RuntimeError, match="opened by @dependabot\\[bot\\]"):
-        issue_agent.prompt_comments(
-            "o/r",
-            1,
-            {"user": {"login": "dependabot[bot]", "type": "Bot"}, "author_association": "NONE"},
-            [],
-            include_untrusted=False,
-            verb="review",
-        )
-
-
 def test_run_antigravity_success_and_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -260,7 +223,7 @@ def test_run_antigravity_success_and_flags(
         "not json\n",
         "[1, 2, 3]\n",
         json.dumps({"event": "unknown_event"}) + "\n",
-        json.dumps({"event": "init", "conversation_id": "conv-1"}) + "\n",
+        json.dumps({"event": "init", "conversation_id": "conv-1", "init": {"model": "agy-model"}}) + "\n",
         json.dumps({"event": "step_update", "step_update": "not-a-dict"}) + "\n",
         json.dumps({"event": "step_update", "step_update": {"step_type": "thinking", "state": "ACTIVE"}}) + "\n",
         json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "tool_name": "rg"}})
@@ -320,6 +283,15 @@ def test_run_antigravity_success_and_flags(
     assert "--model" not in seen_cmd
     assert "--sandbox" in seen_cmd
     assert "--dangerously-skip-permissions" in seen_cmd
+
+    # The model the init event names wins over the one given; without one, the one given stands.
+    run = issue_agent.run_antigravity_result(tmp_path, "p", model="m1", effort="low", agy_cmd=["agy"])
+    assert run == issue_agent.AgyRun("## Plan\nStep 1", "agy-model")
+    stream[4] = json.dumps({"event": "init", "init": "not-a-dict"}) + "\n"
+    run = issue_agent.run_antigravity_result(tmp_path, "p", model="m1", effort="low", agy_cmd=["agy"])
+    assert run == issue_agent.AgyRun("## Plan\nStep 1", "m1")
+    run = issue_agent.run_antigravity_result(tmp_path, "p", model=None, effort="low", agy_cmd=["agy"])
+    assert run.model is None
 
 
 REPO = Path("/repo")

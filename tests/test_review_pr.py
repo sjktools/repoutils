@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent
+from repoutils import agent_trust, github, issue_agent
 from repoutils.checkout import git_env
 from repoutils.commands import agy_sandbox, review_pr
 
@@ -15,6 +15,12 @@ OWNER = {"author_association": "OWNER"}
 MSB_0_7_14 = ["uvx", "microsandbox==0.7.14"]
 SHA_A = "a" * 40
 SHA_B = "b" * 40
+
+
+@pytest.fixture(autouse=True)
+def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trust the default bots without reading the repository's pyproject.toml from GitHub."""
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, token: agent_trust.DEFAULT_TRUSTED_BOTS)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -122,6 +128,7 @@ def test_parse_args_requires_isolate_or_on_host() -> None:
         ([URL, "--isolate", "--setup", "a", "--no-setup"], "--setup cannot be combined with --no-setup"),
         ([URL, "--on-host", "--memory", "8G"], "--memory needs --isolate"),
         ([URL, "--on-host", "--microsandbox-version", "0.7.14"], "--microsandbox-version needs --isolate"),
+        ([URL, "--on-host", "--include-untrusted"], "--include-untrusted needs --isolate"),
     ],
 )
 def test_argument_validation_errors(argv: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -173,7 +180,11 @@ def test_fetch_closing_issues_paginates_and_deduplicates(monkeypatch: pytest.Mon
                             "nodes": [
                                 None,
                                 {"number": True, "repository": {"nameWithOwner": "o/r"}},
-                                {"number": 42, "repository": {"nameWithOwner": "o/r"}},
+                                {
+                                    "number": 42,
+                                    "lastEditedAt": "2026-01-05T00:00:00Z",
+                                    "repository": {"nameWithOwner": "o/r"},
+                                },
                             ],
                         }
                     }
@@ -207,9 +218,9 @@ def test_fetch_closing_issues_paginates_and_deduplicates(monkeypatch: pytest.Mon
 
     linked = review_pr.fetch_closing_issues("o/r", 7, "tok")
     assert cursors == [None, "c1"]
-    assert [(item.repo, item.issue["number"], item.comments) for item in linked] == [
-        ("o/r", 42, [{"body": "comment on o/r#42"}]),
-        ("o/other", 9, [{"body": "comment on o/other#9"}]),
+    assert [(item.repo, item.issue["number"], item.comments, item.last_edited_at) for item in linked] == [
+        ("o/r", 42, [{"body": "comment on o/r#42"}], "2026-01-05T00:00:00Z"),
+        ("o/other", 9, [{"body": "comment on o/other#9"}], None),
     ]
 
 
@@ -224,27 +235,46 @@ def test_filter_linked_issues(capsys: pytest.CaptureFixture[str]) -> None:
         ],
     )
     untrusted_issue = review_pr.LinkedIssue(
-        "o/other",
-        {"number": 9, "title": "U", "user": {"login": "mallory"}, "author_association": "NONE"},
+        "o/r",
+        {"number": 8, "title": "U", "user": {"login": "mallory"}, "author_association": "NONE"},
         [{"body": "ignored", "user": {"login": "alice"}, **OWNER}],
     )
+    # An owner of another repository is no one this repository trusts.
+    other_repo_issue = review_pr.LinkedIssue(
+        "o/other",
+        {"number": 9, "title": "X", "user": {"login": "olga"}, **OWNER},
+        [{"body": "ignored", "user": {"login": "olga"}, **OWNER}],
+    )
+    issues = [trusted_issue, untrusted_issue, other_repo_issue]
 
-    kept = review_pr.filter_linked_issues([trusted_issue, untrusted_issue], pr_repo="o/r", include_untrusted=False)
+    kept = review_pr.filter_linked_issues(issues, pr_repo="O/R", include_untrusted=False)
     assert len(kept) == 1
     assert kept[0].repo == "o/r"
     assert [c["body"] for c in kept[0].comments] == ["owner note", "bot plan"]
     err = capsys.readouterr().err
     assert "Warning: skipping linked issue #42 comment by @eve because the author is untrusted." in err
-    assert "Warning: skipping linked issue o/other#9 by @mallory because the author is untrusted." in err
+    assert "Warning: skipping linked issue #8 by @mallory because the author is untrusted." in err
+    assert "Warning: skipping linked issue o/other#9 because it is in another repository." in err
 
-    kept_all = review_pr.filter_linked_issues([trusted_issue, untrusted_issue], pr_repo="o/r", include_untrusted=True)
-    assert kept_all == [trusted_issue, untrusted_issue]
+    kept = review_pr.filter_linked_issues(
+        [trusted_issue], pr_repo="o/r", include_untrusted=False, trusted_bots=["other[bot]"]
+    )
+    assert [c["body"] for c in kept[0].comments] == ["owner note"]
+    capsys.readouterr()
+
+    kept_all = review_pr.filter_linked_issues(issues, pr_repo="o/r", include_untrusted=True)
+    assert kept_all == issues
     assert capsys.readouterr().err == ""
 
 
 def test_extract_review_commit_and_format() -> None:
     marker = review_pr.review_marker()
     body = review_pr.format_review_comment(marker, SHA_A, "## Looks good")
+    assert body == (
+        f"{marker}\n<!-- repoutils-review-commit: {SHA_A} -->\n## Looks good\n\n"
+        "---\n_Generated by AI: Antigravity (`agy`) with its default model, run by `repoutils review-pr`._\n"
+    )
+    assert "with model `gemini-x`," in review_pr.format_review_comment(marker, SHA_A, "ok", model="gemini-x")
     assert review_pr.extract_review_commit(body, marker) == SHA_A
     assert review_pr.extract_review_commit(f"{marker}\nno commit line", marker) is None
     assert review_pr.extract_review_commit("other\n<!-- repoutils-review-commit: " + SHA_A + " -->", marker) is None
@@ -288,7 +318,7 @@ def test_format_pr_context_includes_sections_and_skips_marker() -> None:
         },
     ]
 
-    text = review_pr.format_pr_context(pr, comments, reviews, inline, merge_base=SHA_B, marker=marker)
+    text = review_pr.format_pr_context(pr, comments, reviews, inline, head_sha=SHA_B, merge_base=SHA_B, marker=marker)
     assert "# Pull Request #7: Improve widget" in text
     assert "Author: @unknown" in text
     assert "Draft: yes" in text
@@ -331,8 +361,10 @@ def test_format_pr_context_includes_sections_and_skips_marker() -> None:
         ),
     ]
     with_linked = review_pr.format_pr_context(
-        pr, [], [], [], merge_base=SHA_B, marker=marker, linked_issues=linked, pr_repo="o/r"
+        pr, [], [], [], head_sha=SHA_A, merge_base=SHA_B, marker=marker, linked_issues=linked, pr_repo="o/r"
     )
+    # The head is the commit that was checked out, which may be newer than the one the API gave.
+    assert f"Head: fork:feature ({SHA_A})" in with_linked
     assert "## Linked Issues" in with_linked
     assert "### Issue #42: Widget crashes" in with_linked
     assert "Steps to reproduce." in with_linked
@@ -422,6 +454,31 @@ def test_check_review_current_cases() -> None:
     assert found is valid
     assert f"current for {SHA_A[:12]}" in reason
 
+    # A newer review without a body isn't in the prompt, so it doesn't count.
+    empty_review = {"body": "", "state": "APPROVED", "submitted_at": "2026-01-02T11:00:00Z", **OWNER}
+    found, _ = review_pr.check_review_current(
+        [valid], [valid], [empty_review], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None
+    )
+    assert found is valid
+    # Nor does a bot that the project doesn't trust.
+    assert review_pr.check_review_current(
+        [bot_review], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None, trusted_bots=()
+    ) == (None, "no existing review")
+    # A linked issue's description edit or newer comment makes the review stale.
+    linked = review_pr.LinkedIssue("o/r", {"number": 42}, [], "2026-01-02T11:00:00Z")
+    assert review_pr.check_review_current(
+        [valid], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None, linked_issues=[linked]
+    ) == (None, "linked issue description was edited after the review")
+    linked = review_pr.LinkedIssue("o/r", {"number": 42}, [newer_comment], "2026-01-02T09:00:00Z")
+    assert review_pr.check_review_current(
+        [valid], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None, linked_issues=[linked]
+    ) == (None, "newer comment on a linked issue posted after the review")
+    linked = review_pr.LinkedIssue("o/r", {"number": 42}, [older_comment], "2026-01-02T09:00:00Z")
+    found, _ = review_pr.check_review_current(
+        [valid], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None, linked_issues=[linked]
+    )
+    assert found is valid
+
 
 def test_untrusted_pr_and_comments_filtered(
     origin: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -436,7 +493,7 @@ def test_untrusted_pr_and_comments_filtered(
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 1
     assert "--include-untrusted to review it anyway" in capsys.readouterr().err
 
-    # Trusted PR keeps bot comments/reviews/inline comments and filters out untrusted human ones with warnings.
+    # A trusted PR keeps the comments of trusted bots, and leaves out other bots' and untrusted people's, with warnings.
     comments = [
         {"body": "trusted comment", "user": {"login": "alice"}, "created_at": "2026-01-01", **OWNER},
         {
@@ -526,22 +583,24 @@ def test_untrusted_pr_and_comments_filtered(
     monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: linked)
     prompts: list[str] = []
 
-    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
         prompts.append(prompt)
-        return "BEGIN-PR-REVIEW\n## Review\nEND-PR-REVIEW"
+        return issue_agent.AgyRun("BEGIN-PR-REVIEW\n## Review\nEND-PR-REVIEW", None)
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_antigravity_result", fake_agy)
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 0
     captured = capsys.readouterr()
     assert "Warning: skipping comment by @mallory because the author is untrusted." in captured.err
     assert "Warning: skipping review by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping review by @coderabbitai[bot] because the author is untrusted." in captured.err
     assert "Warning: skipping review comment by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping review comment by @coderabbitai[bot] because the author is untrusted." in captured.err
     assert "Warning: skipping linked issue #42 comment by @mallory because the author is untrusted." in captured.err
     assert "Warning: skipping linked issue #99 by @mallory because the author is untrusted." in captured.err
     assert "trusted comment" in prompts[0]
     assert "bot coverage comment" in prompts[0]
-    assert "bot review summary" in prompts[0]
-    assert "bot inline suggestion" in prompts[0]
+    assert "bot review summary" not in prompts[0]
+    assert "bot inline suggestion" not in prompts[0]
     assert "Linked issue details." in prompts[0]
     assert "bot plan on issue" in prompts[0]
     assert "untrusted comment" not in prompts[0]
@@ -550,9 +609,19 @@ def test_untrusted_pr_and_comments_filtered(
     assert "untrusted issue comment" not in prompts[0]
     assert "Untrusted issue body." not in prompts[0]
 
-    # With --include-untrusted, all are included with no warnings.
+    # A bot that the default branch's pyproject.toml names is trusted.
     prompts.clear()
-    assert review_pr.main([URL, "--on-host", "--dry-run", "--include-untrusted"]) == 0
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, tok: ("coderabbitai[bot]",))
+    assert review_pr.main([URL, "--on-host", "--dry-run"]) == 0
+    assert "bot review summary" in prompts[0]
+    assert "bot inline suggestion" in prompts[0]
+    assert "bot coverage comment" not in prompts[0]
+    capsys.readouterr()
+
+    # With --include-untrusted (which needs --isolate), all are included with no warnings.
+    prompts.clear()
+    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
+    assert review_pr.main([URL, "--isolate", "--no-setup", "--dry-run", "--include-untrusted"]) == 0
     assert "Warning: skipping" not in capsys.readouterr().err
     assert "untrusted comment" in prompts[0]
     assert "untrusted review" in prompts[0]
@@ -572,12 +641,15 @@ def test_skip_if_current_skips_clone_and_agy(
         **OWNER,
     }
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(head_sha=SHA_A), [existing], [], []))
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
     monkeypatch.setattr(review_pr, "fetch_pr_last_edited_at", lambda repo, num, tok: None)
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run agy"))
+        issue_agent,
+        "run_antigravity_result",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run agy")),
     )
     assert review_pr.main([URL, "--on-host", "--skip-if-current"]) == 0
     assert f"Skipping: o/r#7 already has a current review for {SHA_A[:12]}." in capsys.readouterr().out
@@ -588,12 +660,15 @@ def test_update_only_skips_when_no_earlier_comment(
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
     monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run agy"))
+        issue_agent,
+        "run_antigravity_result",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run agy")),
     )
     assert review_pr.main([URL, "--on-host", "--post-mode", "update-only"]) == 0
     assert "Not posting: o/r#7 has no earlier comment to update." in capsys.readouterr().out
@@ -604,6 +679,7 @@ def test_replace_resolves_author_before_cloning(
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
     monkeypatch.setattr(github, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user")))
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
@@ -620,18 +696,19 @@ def test_main_isolated_and_posts_hide_previous(
     monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"]))
     calls: list[dict[str, Any]] = []
 
-    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
         calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
         assert _git(repo_dir, "rev-parse", "HEAD") == pr_head_sha
         assert (repo_dir / "app.py").read_text() == "x = 2\n"
-        return (
+        response = (
             "Thinking...\n"
             "BEGIN-PR-REVIEW\n"
             f"## Review\n\nCheck [app.py](file://{agy_sandbox.GUEST_REPO_DIR}/app.py#L1).\n"
             "END-PR-REVIEW\n"
         )
+        return issue_agent.AgyRun(response, "gemini-x")
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_antigravity_result", fake_agy)
     posted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def fake_post(*args: Any, **kwargs: Any) -> int:
@@ -657,11 +734,15 @@ def test_main_isolated_and_posts_hide_previous(
     assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
     assert f"git diff {merge_base_sha}..HEAD" in calls[0]["prompt"]
     assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
+    assert "mounted read-only" in calls[0]["prompt"]
     # Temporary directory cleaned up after run.
     assert not calls[0]["repo_dir"].parent.exists()
 
     marker = review_pr.review_marker()
-    expected_body = f"{marker}\n<!-- repoutils-review-commit: {pr_head_sha} -->\n## Review\n\nCheck `app.py#L1`.\n"
+    expected_body = (
+        f"{marker}\n<!-- repoutils-review-commit: {pr_head_sha} -->\n## Review\n\nCheck `app.py#L1`.\n\n"
+        "---\n_Generated by AI: Antigravity (`agy`) with model `gemini-x`, run by `repoutils review-pr`._\n"
+    )
     assert posted[0][0] == ("o/r", 7, marker, expected_body, "tok")
     assert posted[0][1] == {"mode": "hide-previous", "author": None}
 
@@ -671,11 +752,11 @@ def test_main_on_host_dry_run_rewrites_host_links_and_cleans_up_on_error(
 ) -> None:
     calls: list[dict[str, Any]] = []
 
-    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
         calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
-        return f"BEGIN-PR-REVIEW\nLook at [app.py](file://{repo_dir}/app.py).\nEND-PR-REVIEW"
+        return issue_agent.AgyRun(f"BEGIN-PR-REVIEW\nLook at [app.py](file://{repo_dir}/app.py).\nEND-PR-REVIEW", None)
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_antigravity_result", fake_agy)
     monkeypatch.setattr(
         github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
     )
@@ -691,11 +772,11 @@ def test_main_on_host_dry_run_rewrites_host_links_and_cleans_up_on_error(
     # On failure, temp dir is still cleaned up.
     failed_dirs: list[Path] = []
 
-    def fail_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
+    def fail_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
         failed_dirs.append(repo_dir)
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fail_agy)
+    monkeypatch.setattr(issue_agent, "run_antigravity_result", fail_agy)
     assert review_pr.main([URL, "--on-host"]) == 1
     assert "boom" in capsys.readouterr().err
     assert not failed_dirs[0].parent.exists()
@@ -726,13 +807,19 @@ def test_main_reports_post_modes(
         lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), earlier, [], []),
     )
     monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
-    monkeypatch.setattr(issue_agent, "run_antigravity", lambda *a, **kw: "BEGIN-PR-REVIEW\n## Review\nEND-PR-REVIEW")
+    monkeypatch.setattr(
+        issue_agent,
+        "run_antigravity_result",
+        lambda *a, **kw: issue_agent.AgyRun("BEGIN-PR-REVIEW\n## Review\nEND-PR-REVIEW", None),
+    )
     monkeypatch.setattr(github, "post_marked_comment", lambda *a, **kw: hidden)
     assert review_pr.main([URL, "--on-host", "--post-mode", mode]) == 0
     assert capsys.readouterr().out.strip() == out
 
 
-def test_checkout_pr_falls_back_when_merge_base_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_checkout_pr_falls_back_when_merge_base_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         if cmd[:2] == ["git", "rev-parse"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=f"{SHA_A}\n", stderr="")
@@ -744,3 +831,46 @@ def test_checkout_pr_falls_back_when_merge_base_fails(tmp_path: Path, monkeypatc
     head_sha, merge_base = review_pr._checkout_pr("o/r", 7, _pr(head_sha=SHA_A, base_sha=SHA_B), tmp_path / "repo")
     assert head_sha == SHA_A
     assert merge_base == SHA_B
+    err = capsys.readouterr().err
+    assert (
+        f"found no merge base of origin/main and {SHA_A[:12]}, so diffing against the base commit {SHA_B[:12]}." in err
+    )
+    assert "moved" not in err
+
+    # The head GitHub gave may have moved by the time it is fetched: the fetched one is reviewed.
+    head_sha, _ = review_pr._checkout_pr("o/r", 7, _pr(head_sha=SHA_B, base_sha=SHA_B), tmp_path / "repo")
+    assert head_sha == SHA_A
+    assert f"o/r#7's head moved from {SHA_B[:12]} to {SHA_A[:12]} since it was read" in capsys.readouterr().err
+
+
+def test_fetch_open_pr_leaves_out_pending_reviews(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github, "request", lambda method, url, tok: _pr())
+    monkeypatch.setattr(github, "issue_comments", lambda repo, num, tok: [])
+    submitted = {"id": 1, "state": "COMMENTED", "body": "done"}
+    pending = {"id": 2, "state": "PENDING", "body": "draft", "submitted_at": None}
+    monkeypatch.setattr(github, "pull_request_reviews", lambda repo, num, tok: [submitted, pending])
+    monkeypatch.setattr(github, "pull_request_review_comments", lambda repo, num, tok: [])
+    assert review_pr.fetch_open_pr("o/r", 7, "tok")[2] == [submitted]
+
+
+def test_skip_if_current_reviews_again_when_the_review_is_stale(
+    origin: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, pr_head_sha, merge_base_sha = origin
+    marker = review_pr.review_marker()
+    stale = {"body": review_pr.format_review_comment(marker, SHA_A, "## Old"), "updated_at": "2026-01-02", **OWNER}
+    monkeypatch.setattr(
+        review_pr,
+        "fetch_open_pr",
+        lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), [stale], [], []),
+    )
+    monkeypatch.setattr(review_pr, "fetch_pr_last_edited_at", lambda repo, num, tok: None)
+    monkeypatch.setattr(
+        issue_agent,
+        "run_antigravity_result",
+        lambda *a, **kw: issue_agent.AgyRun("BEGIN-PR-REVIEW\n## New\nEND-PR-REVIEW", None),
+    )
+    assert review_pr.main([URL, "--on-host", "--skip-if-current", "--dry-run"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "## New\n"
+    assert f"Reviewing o/r#7: pull request head moved from {SHA_A[:12]} to {pr_head_sha[:12]}." in captured.err

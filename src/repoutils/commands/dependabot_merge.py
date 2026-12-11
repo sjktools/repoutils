@@ -28,10 +28,11 @@ skipped until its head changes, such as when Dependabot rebases it. Before it
 gives up on a conflicting pull request that only --author has pushed to, it
 waits --rebase-grace seconds for Dependabot to rebase it, as Dependabot does
 by itself after a merge, and with --ask-rebase, asks it to. For a conflicting
-pull request that Dependabot won't rebase, it runs the project's PR Fixes
-workflow (fix.yml and fix-push.yml) once for each commit of the default
-branch, to resolve lock-file-only conflicts, then looks at the new head, and
-skips the pull request if that fails or pushes nothing. It keeps no state
+pull request that Dependabot won't rebase, and that no review keeps from
+merging, it runs the project's PR Fixes workflow (fix.yml and fix-push.yml),
+at most once for each commit of the default branch, to resolve lock-file-only
+conflicts, then looks at the new head, and skips the pull request if that
+fails or pushes nothing. It keeps no state
 outside GitHub, so it can be stopped at any point and run again.
 Stdlib-only, like every repoutils module."""
 

@@ -270,6 +270,7 @@ A skipped pull request stays skipped until its head changes, for example when De
 Before the command gives up on a conflicting pull request that only Dependabot has pushed to, it waits `--rebase-grace` seconds (default `180`) for Dependabot to rebase it.
 With `--ask-rebase`, it first comments `@dependabot rebase` on the pull request, which needs the default `--author`.
 For a conflicting pull request that Dependabot will not rebase, the command runs [PR Fixes](autofix.md) on it, which resolves conflicts that are only in lock files, and then looks at the new head.
+It does not run PR Fixes on a pull request whose reviews keep it from merging, or whose base is no longer the default branch.
 It runs PR Fixes on a pull request at most once for each commit of the default branch, and skips the pull request if PR Fixes fails or pushes no changes.
 That needs the `fix.yml` and `fix-push.yml` workflows of the project, and the Actions `write` permission.
 With `--retries <N>`, it re-runs the failed jobs of a pull request up to `N` times, but only when every failed check is a GitHub Actions job.
@@ -315,7 +316,7 @@ on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Sync and merge nothing, and stop at the first pull request it would sync or merge
+        description: Sync, merge and run PR Fixes on nothing, and stop at the first pull request it would sync, merge or run PR Fixes on
         type: boolean
         default: false
       ask-rebase:

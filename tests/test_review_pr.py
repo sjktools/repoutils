@@ -96,7 +96,8 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         if cmd[:3] == ["gh", "repo", "clone"]:
             assert cmd[3] == "github.com/o/r"
-            return real_run_cmd(["git", "clone", "--quiet", str(bare), cmd[4]])
+            assert cmd[5:] == ["--", "--origin", "origin"]
+            return real_run_cmd(["git", "clone", "--quiet", *cmd[6:], str(bare), cmd[4]])
         return real_run_cmd(cmd, **kw)
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)
@@ -802,6 +803,15 @@ def test_main_on_host_dry_run_rewrites_host_links_and_cleans_up_on_error(
     assert review_pr.main([URL, "--on-host"]) == 1
     assert "boom" in capsys.readouterr().err
     assert not failed_dirs[0].parent.exists()
+
+    # An empty review isn't posted.
+    monkeypatch.setattr(
+        issue_agent,
+        "run_antigravity_result",
+        lambda *a, **kw: issue_agent.AgyRun("BEGIN-PR-REVIEW\nEND-PR-REVIEW", None),
+    )
+    assert review_pr.main([URL, "--on-host"]) == 1
+    assert "agy's review of o/r#7 is empty." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

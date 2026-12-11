@@ -394,7 +394,10 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
     detached, and return ``(head_sha, merge_base)``."""
     env = checkout.git_env()
     print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
-    issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir)], env=env)
+    # --origin, as the fetch below needs that name whatever clone.defaultRemoteName says.
+    issue_agent.run_cmd(
+        ["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--origin", "origin"], env=env
+    )
     issue_agent.run_cmd(["git", "fetch", "origin", f"refs/pull/{number}/head"], cwd=repo_dir, env=env)
     issue_agent.run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=repo_dir, env=env)
 
@@ -554,6 +557,9 @@ def _run(args: argparse.Namespace) -> int:
         )
         work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
         review_md = agent_output.rewrite_file_links(extract_pr_review(agy_run.response), work_dirs).strip()
+    if not review_md:
+        # Posting it would hide the earlier reviews, and --skip-if-current would then skip this head.
+        raise RuntimeError(f"agy's review of {repo}#{number} is empty.")
 
     if args.dry_run:
         print(review_md)
@@ -638,8 +644,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Review a pull request opened by someone who isn't an owner, member or collaborator, "
-        "and include comments and reviews from untrusted authors and bots (needs --isolate; "
-        "consider pairing with --no-setup)",
+        "and include comments and reviews from untrusted authors and bots (needs --isolate, "
+        "and --no-setup or --setup, as the default setup comes from the pull request)",
     )
     parser.add_argument(
         "--dry-run",

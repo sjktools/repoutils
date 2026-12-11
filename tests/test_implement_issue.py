@@ -379,6 +379,8 @@ def test_build_prompt_includes_context() -> None:
     assert "repository-relative path in inline code formatting" in prompt
     assert "`file://`" in prompt
     assert "Do not add a `Closes` line" in prompt
+    assert implement_issue.PR_DESCRIPTION_START in prompt
+    assert implement_issue.PR_DESCRIPTION_END in prompt
 
     with_env = implement_issue.build_prompt("# Issue #7: Add a thing", dev_env_installed=True)
     assert "locked environment is installed and on `PATH`" in with_env
@@ -464,6 +466,61 @@ def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Waiting for the test suite to finish.\n"
+            "Static checks passed; waiting for tests.\n"
+            "BEGIN-PR-DESCRIPTION\n"
+            "## Summary\n\nReplaced the field.\n"
+            "END-PR-DESCRIPTION",
+            "## Summary\n\nReplaced the field.",
+        ),
+        (
+            "Preamble.\nBEGIN-PR-DESCRIPTION\nBody line 1.\nBody line 2.\nEND-PR-DESCRIPTION\nTrailing note.",
+            "Body line 1.\nBody line 2.",
+        ),
+        (
+            "Waiting for checks.\nBEGIN-PR-DESCRIPTION\nBody without end marker.\nStill body.",
+            "Body without end marker.\nStill body.",
+        ),
+        ("Plain summary without markers.\nSecond line.", "Plain summary without markers.\nSecond line."),
+        (
+            "Preamble.\n   BEGIN-PR-DESCRIPTION  \nBody.\n\tEND-PR-DESCRIPTION \nAfter.",
+            "Body.",
+        ),
+        (
+            "Draft:\nBEGIN-PR-DESCRIPTION\nOld draft.\nEND-PR-DESCRIPTION\n"
+            "Retrying tests.\nBEGIN-PR-DESCRIPTION\nFinal summary.\nEND-PR-DESCRIPTION\nDone.",
+            "Final summary.",
+        ),
+        (
+            "```markdown\nBEGIN-PR-DESCRIPTION\nFenced example.\nEND-PR-DESCRIPTION\n```\n"
+            "Waiting.\nBEGIN-PR-DESCRIPTION\n"
+            "Added markers:\n```\nEND-PR-DESCRIPTION\n```\n"
+            "And tilde fence:\n~~~\nEND-PR-DESCRIPTION\n~~~\n"
+            "END-PR-DESCRIPTION\nTrailing.",
+            "Added markers:\n```\nEND-PR-DESCRIPTION\n```\nAnd tilde fence:\n~~~\nEND-PR-DESCRIPTION\n~~~",
+        ),
+        (
+            "```markdown\nBEGIN-PR-DESCRIPTION\nOnly fenced.\nEND-PR-DESCRIPTION\n```",
+            "```markdown\nBEGIN-PR-DESCRIPTION\nOnly fenced.\nEND-PR-DESCRIPTION\n```",
+        ),
+        (
+            "Mentioned `BEGIN-PR-DESCRIPTION` inline.\n"
+            "BEGIN-PR-DESCRIPTION\nAdded `BEGIN-PR-DESCRIPTION` and `END-PR-DESCRIPTION` support.\n"
+            "END-PR-DESCRIPTION",
+            "Added `BEGIN-PR-DESCRIPTION` and `END-PR-DESCRIPTION` support.",
+        ),
+        ("Preamble.\nBEGIN-PR-DESCRIPTION\nEND-PR-DESCRIPTION\nTrailing.", ""),
+        ("Preamble.\nBEGIN-PR-DESCRIPTION\n   \nEND-PR-DESCRIPTION\nTrailing.", "   "),
+    ],
+)
+def test_extract_pr_description(text: str, expected: str) -> None:
+    assert implement_issue.extract_pr_description(text) == expected
+
+
+@pytest.mark.parametrize(
     ("summary_text", "expected"),
     [
         ("Closes #7.\n\n## Summary\n\nDone.", "Closes #7.\n\n## Summary\n\nDone.\n"),
@@ -475,6 +532,12 @@ def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
         ("Closes #8.\n\nDone.", "Closes #7.\n\nCloses #8.\n\nDone.\n"),
         ("Closes #7 by adding a helper.", "Closes #7.\n\nCloses #7 by adding a helper.\n"),
         ("Done.\n\nCloses #7.", "Closes #7.\n\nDone.\n\nCloses #7.\n"),
+        (
+            "Waiting for tests.\nBEGIN-PR-DESCRIPTION\nCloses #7.\n\n"
+            "Updated [a.py](file:///home/agent/repo/src/a.py).\nEND-PR-DESCRIPTION\nDone!",
+            "Closes #7.\n\nUpdated `src/a.py`.\n",
+        ),
+        ("Waiting for tests.\nBEGIN-PR-DESCRIPTION\n   \nEND-PR-DESCRIPTION\n", "Closes #7.\n"),
     ],
 )
 def test_format_pr_body(summary_text: str, expected: str) -> None:
@@ -485,7 +548,13 @@ def test_format_pr_body(summary_text: str, expected: str) -> None:
 @pytest.mark.usefixtures("no_links", "origin")
 def test_main_sanitizes_pr_body_on_host(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
-    response = "Closes #7.\n\nUpdated [app.py](file://{repo_dir}/app.py#L1)."
+    response = (
+        "Waiting for tests to finish.\n"
+        "BEGIN-PR-DESCRIPTION\n"
+        "Closes #7.\n\nUpdated [app.py](file://{repo_dir}/app.py#L1).\n"
+        "END-PR-DESCRIPTION\n"
+        "All done."
+    )
     monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls, response=response))
     created: list[dict[str, Any]] = []
 
@@ -502,7 +571,13 @@ def test_main_sanitizes_pr_body_on_host(monkeypatch: pytest.MonkeyPatch) -> None
 @pytest.mark.usefixtures("no_links", "origin")
 def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     calls: list[dict[str, Any]] = []
-    response = "Closes o/r#7.\n\nAdded [file.py](file:///home/agent/repo/new/file.py)."
+    response = (
+        "Static checks passed; waiting for test suite.\n"
+        "BEGIN-PR-DESCRIPTION\n"
+        "Closes o/r#7.\n\nAdded [file.py](file:///home/agent/repo/new/file.py).\n"
+        "END-PR-DESCRIPTION\n"
+        "Finished."
+    )
     monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
     monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
 

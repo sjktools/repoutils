@@ -35,6 +35,8 @@ from repoutils.commands import agy_sandbox, plan_issue
 from repoutils.docstrings import summary
 
 PROG = "repoutils implement-issue"
+PR_DESCRIPTION_START = "BEGIN-PR-DESCRIPTION"
+PR_DESCRIPTION_END = "END-PR-DESCRIPTION"
 
 # The file:// URLs that rewrite_file_links rewrites: a link's, an autolink's and a bare one's.
 # Code spans (which may wrap over a paragraph's lines), link reference definitions and images come first,
@@ -133,8 +135,11 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         f"updating tests and documentation as `AGENTS.md` asks. {check_step}\n"
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
         "the changes are committed for you once you finish.\n"
-        "5. End with ONLY a Markdown summary of the change (no preamble or conversational filler), "
-        "written to be the body of the pull request. Say what changed and why, and how it was tested. "
+        f"5. End with a Markdown summary of the change, written to be the body of the pull request, "
+        f"preceded by a line containing only `{PR_DESCRIPTION_START}` and followed by a line containing "
+        f"only `{PR_DESCRIPTION_END}` (not wrapped in a code fence). Everything outside those marker lines "
+        "is discarded, so put only the pull request description between them. "
+        "Say what changed and why, and how it was tested. "
         "Refer to files by their repository-relative path in inline code formatting "
         "(for example, `src/example.py`), rather than as links or `file://` URLs. "
         "Do not add a `Closes` line; the command prepends one to the pull request body.\n"
@@ -203,9 +208,28 @@ def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
     return "".join(out)
 
 
+def extract_pr_description(text: str) -> str:
+    """Return the section between the last unfenced ``PR_DESCRIPTION_START`` line and the first
+    unfenced ``PR_DESCRIPTION_END`` line after it, or ``text`` unchanged if no start marker appears."""
+    lines = text.splitlines()
+    fenced_lines = list(markdown.fenced(lines))
+    start: int | None = None
+    for index, (line, in_fence) in enumerate(fenced_lines):
+        if not in_fence and line.strip() == PR_DESCRIPTION_START:
+            start = index
+    if start is None:
+        return text
+    for index in range(start + 1, len(fenced_lines)):
+        line, in_fence = fenced_lines[index]
+        if not in_fence and line.strip() == PR_DESCRIPTION_END:
+            return "\n".join(lines[start + 1 : index])
+    return "\n".join(lines[start + 1 :])
+
+
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:
-    """Build the pull request body from agy's summary, rewriting working-copy links and dropping a duplicate close."""
-    rewritten = rewrite_file_links(summary_text, work_dirs).strip()
+    """Build the pull request body from agy's summary, extracting the delimited description,
+    rewriting working-copy links and dropping a duplicate close."""
+    rewritten = rewrite_file_links(extract_pr_description(summary_text), work_dirs).strip()
     closing_re = re.compile(
         rf"^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:{re.escape(repo)})?#{number}[.:]?\s*$",
         re.IGNORECASE,

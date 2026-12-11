@@ -76,13 +76,19 @@ def repo_trusted_bots(repo: str, token: str) -> tuple[str, ...]:
         github.close_error(error)
         return DEFAULT_TRUSTED_BOTS
     where = f"{repo}'s {config.PYPROJECT}"
+    encoded = content.get("content") if isinstance(content, dict) else None
+    if not isinstance(encoded, str):
+        raise config.ConfigError(f"{where}: GitHub didn't give its content, as for a file")
     try:
-        pyproject = tomllib.loads(base64.b64decode("".join(content["content"].split()), validate=True).decode())
+        pyproject = tomllib.loads(base64.b64decode("".join(encoded.split()), validate=True).decode())
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, binascii.Error) as error:
         raise config.ConfigError(f"{where}: {error}") from error
-    table = ((pyproject.get("tool") or {}).get("repoutils") or {}).get("agy") or {}
-    if not isinstance(table, dict):
-        raise config.ConfigError(f"{where}: [tool.repoutils.agy] must be a table")
+    table: dict[str, Any] = pyproject
+    for name, key in (("[tool]", "tool"), ("[tool.repoutils]", "repoutils"), ("[tool.repoutils.agy]", "agy")):
+        value = table.get(key, {})
+        if not isinstance(value, dict):
+            raise config.ConfigError(f"{where}: {name} must be a table")
+        table = value
     return tuple(
         config.string_list(table, "trusted-bots", list(DEFAULT_TRUSTED_BOTS), f"{where}: [tool.repoutils.agy]")
     )

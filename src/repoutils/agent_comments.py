@@ -3,7 +3,8 @@
 Each comment starts with a hidden marker, ``<!-- repoutils-<name> -->``, then a
 hidden line recording the commit agy worked from, such as
 ``<!-- repoutils-plan-commit: <sha> -->``, so a later run can tell whether it is
-still current. It ends with a footer saying that agy wrote it, and with which model."""
+still current. A review-pr comment ends with a footer saying that agy wrote it, and with
+which model."""
 
 import re
 from collections.abc import Collection, Sequence

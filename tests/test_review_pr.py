@@ -105,7 +105,7 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, 
         "fetch_open_pr",
         lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), [], [], []),
     )
-    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
     return bare, pr_head_sha, merge_base_sha
 
 
@@ -129,6 +129,7 @@ def test_parse_args_requires_isolate_or_on_host() -> None:
         ([URL, "--on-host", "--memory", "8G"], "--memory needs --isolate"),
         ([URL, "--on-host", "--microsandbox-version", "0.7.14"], "--microsandbox-version needs --isolate"),
         ([URL, "--on-host", "--include-untrusted"], "--include-untrusted needs --isolate"),
+        ([URL, "--isolate", "--include-untrusted"], "--include-untrusted needs --no-setup or --setup"),
     ],
 )
 def test_argument_validation_errors(argv: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -581,7 +582,7 @@ def test_untrusted_pr_and_comments_filtered(
             [],
         ),
     ]
-    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: linked)
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok, **kw: linked)
     prompts: list[str] = []
 
     def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
@@ -622,7 +623,18 @@ def test_untrusted_pr_and_comments_filtered(
     # With --include-untrusted (which needs --isolate), all are included with no warnings.
     prompts.clear()
     monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
+    # The pull request's own [tool.repoutils.agy] memory isn't read.
+    monkeypatch.setattr(agy_sandbox, "memory", lambda *a: (_ for _ in ()).throw(AssertionError("read the PR's config")))
+    seen: list[dict[str, Any]] = []
+
+    def isolated_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgyRun:
+        seen.append(kw)
+        return fake_agy(repo_dir, prompt, **kw)
+
+    monkeypatch.setattr(issue_agent, "run_antigravity_result", isolated_agy)
     assert review_pr.main([URL, "--isolate", "--no-setup", "--dry-run", "--include-untrusted"]) == 0
+    assert seen[0]["memory"] == agy_sandbox.DEFAULT_MEMORY
+    assert seen[0]["setup"] == []
     assert "Warning: skipping" not in capsys.readouterr().err
     assert "untrusted comment" in prompts[0]
     assert "untrusted review" in prompts[0]
@@ -642,7 +654,7 @@ def test_skip_if_current_skips_clone_and_agy(
         **OWNER,
     }
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(head_sha=SHA_A), [existing], [], []))
-    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
     monkeypatch.setattr(review_pr, "fetch_pr_last_edited_at", lambda repo, num, tok: None)
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
@@ -661,7 +673,7 @@ def test_update_only_skips_when_no_earlier_comment(
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
-    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
     monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
@@ -680,7 +692,7 @@ def test_replace_resolves_author_before_cloning(
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
-    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok: [])
+    monkeypatch.setattr(review_pr, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
     monkeypatch.setattr(github, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user")))
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
@@ -732,6 +744,7 @@ def test_main_isolated_and_posts_hide_previous(
     assert calls[0]["effort"] == "high"
     assert calls[0]["memory"] == "8G"
     assert calls[0]["msb_cmd"] == MSB_0_7_14
+    assert calls[0]["ask_model"] is True
     assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
     assert f"git diff {merge_base_sha}..HEAD" in calls[0]["prompt"]
     assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
@@ -768,6 +781,8 @@ def test_main_on_host_dry_run_rewrites_host_links_and_cleans_up_on_error(
     assert calls[0]["sandbox"] is True
     assert calls[0]["dangerously_skip_permissions"] is False
     assert calls[0]["read_only"] is True
+    # A dry run prints no footer, so it doesn't ask agy for its model.
+    assert calls[0]["ask_model"] is False
     assert "locked environment is installed and on `PATH`" not in calls[0]["prompt"]
     assert not calls[0]["repo_dir"].parent.exists()
 
@@ -876,3 +891,28 @@ def test_skip_if_current_reviews_again_when_the_review_is_stale(
     captured = capsys.readouterr()
     assert captured.out == "## New\n"
     assert f"Reviewing o/r#7: pull request head moved from {SHA_A[:12]} to {pr_head_sha[:12]}." in captured.err
+
+
+def test_fetch_closing_issues_can_skip_other_repositories(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nodes = [
+        {"number": 42, "repository": {"nameWithOwner": "O/R"}},
+        {"number": 9, "repository": {"nameWithOwner": "o/other"}},
+    ]
+    page = {"pageInfo": {"hasNextPage": False}, "nodes": nodes}
+    monkeypatch.setattr(
+        github, "graphql", lambda q, v, tok: {"repository": {"pullRequest": {"closingIssuesReferences": page}}}
+    )
+    urls: list[str] = []
+
+    def fake_request(method: str, url: str, tok: str) -> dict[str, Any]:
+        urls.append(url)
+        return {"number": int(url.rsplit("/", 1)[1])}
+
+    monkeypatch.setattr(github, "request", fake_request)
+    monkeypatch.setattr(github, "issue_comments", lambda repo, num, tok: [])
+    linked = review_pr.fetch_closing_issues("o/r", 7, "tok", other_repos=False)
+    assert [item.repo for item in linked] == ["O/R"]
+    assert urls == [f"{github.API_URL}/repos/O/R/issues/42"]
+    assert "skipping linked issue o/other#9 because it is in another repository" in capsys.readouterr().err

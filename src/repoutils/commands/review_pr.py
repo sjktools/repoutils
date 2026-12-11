@@ -131,8 +131,10 @@ def fetch_pr_last_edited_at(repo: str, number: int, token: str) -> str | None:
     return last_edited_at if isinstance(last_edited_at, str) and last_edited_at else None
 
 
-def fetch_closing_issues(repo: str, number: int, token: str) -> list[LinkedIssue]:
-    """Fetch issues linked to be closed by the pull request, along with their comments."""
+def fetch_closing_issues(repo: str, number: int, token: str, *, other_repos: bool = True) -> list[LinkedIssue]:
+    """Fetch issues linked to be closed by the pull request, along with their comments.
+    Without ``other_repos``, it skips an issue in another repository, with a warning, before reading it,
+    as the token may not reach that repository, and ``filter_linked_issues`` would leave it out."""
     owner, name = repo.split("/", 1)
     refs: dict[tuple[str, int], str | None] = {}
     cursor: str | None = None
@@ -147,6 +149,12 @@ def fetch_closing_issues(repo: str, number: int, token: str) -> list[LinkedIssue
             issue_num = node.get("number")
             issue_repo = (node.get("repository") or {}).get("nameWithOwner")
             if not isinstance(issue_num, int) or isinstance(issue_num, bool) or not isinstance(issue_repo, str):
+                continue
+            if not other_repos and issue_repo.lower() != repo.lower():
+                print(
+                    f"Warning: skipping linked issue {issue_repo}#{issue_num} because it is in another repository.",
+                    file=sys.stderr,
+                )
                 continue
             edited = node.get("lastEditedAt")
             refs.setdefault((issue_repo, issue_num), edited if isinstance(edited, str) and edited else None)
@@ -314,7 +322,7 @@ def format_pr_context(
                             "",
                         ]
                     )
-    kept_comments = [c for c in comments if marker is None or not (c.get("body") or "").startswith(marker)]
+    kept_comments = [c for c in comments if marker is None or not agent_comments.is_marked(c, marker)]
     if kept_comments:
         lines.extend(["", "## Comments"])
         for idx, c in enumerate(kept_comments, start=1):
@@ -415,6 +423,11 @@ def _run(args: argparse.Namespace) -> int:
     if args.include_untrusted and not args.isolate:
         # agy may run the pull request's code, such as its tests, and on the host that code would get its credentials.
         raise ValueError("--include-untrusted needs --isolate, as agy may run the pull request's code.")
+    if args.include_untrusted and args.setup is None and not args.no_setup:
+        # Its default setup comes from the pull request's own [tool.repoutils.agy] setup, or builds its code.
+        raise ValueError(
+            "--include-untrusted needs --no-setup or --setup, as the default setup comes from the pull request."
+        )
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
@@ -446,7 +459,7 @@ def _run(args: argparse.Namespace) -> int:
         review_comments, include_untrusted=args.include_untrusted, trusted_bots=trusted_bots, label="review comment"
     )
     linked_issues = filter_linked_issues(
-        fetch_closing_issues(repo, number, token),
+        fetch_closing_issues(repo, number, token, other_repos=args.include_untrusted),
         pr_repo=repo,
         include_untrusted=args.include_untrusted,
         trusted_bots=trusted_bots,
@@ -477,7 +490,7 @@ def _run(args: argparse.Namespace) -> int:
         resolved_author = github.comment_author(args.author, token)
         if args.post_mode == "update-only":
             has_earlier = any(
-                (comment.get("body") or "").startswith(marker)
+                agent_comments.is_marked(comment, marker)
                 and (comment.get("user") or {}).get("login") == resolved_author
                 for comment in comments
             )
@@ -504,7 +517,11 @@ def _run(args: argparse.Namespace) -> int:
             pr_repo=repo,
         )
         setup = agy_sandbox.setup_steps(args, repo_dir)
-        memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
+        # An untrusted pull request's own [tool.repoutils.agy] memory doesn't count.
+        trusted_config = args.isolate and not args.include_untrusted
+        memory = (
+            agy_sandbox.memory(args.memory, repo_dir) if trusted_config else (args.memory or agy_sandbox.DEFAULT_MEMORY)
+        )
         prompt = build_prompt(
             pr_context,
             base_ref=base_ref,
@@ -529,6 +546,8 @@ def _run(args: argparse.Namespace) -> int:
             setup=setup,
             memory=memory,
             msb_cmd=msb_cmd,
+            # A dry run prints no footer.
+            ask_model=not args.dry_run,
         )
         work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
         review_md = agent_output.rewrite_file_links(extract_pr_review(agy_run.response), work_dirs).strip()

@@ -76,7 +76,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue` and `review-pr` share, kept apart from the commands for length.
   It parses issue and PR URLs, reads issues and comments, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
   `src/repoutils/agent_trust.py` tells trusted authors from the rest, including the bots that `[tool.repoutils.agy] trusted-bots` names on the repository's default branch.
-  `src/repoutils/agent_comments.py` is the format of the marked comments that `plan-issue` and `review-pr` post, with the commit each records and its AI footer.
+  `src/repoutils/agent_comments.py` is the format of the marked comments that `plan-issue` and `review-pr` post, with the commit each records, and the AI footer that `review-pr` adds.
   In the VM, it sets `UV_PROJECT_ENVIRONMENT` to `/home/agent/.venv` with its `bin` on `PATH`, and first runs the setup commands that `agy_sandbox.setup_steps` gives.
   `src/repoutils/commands/plan_issue.py` also holds the plan-freshness check and planning runner (`ensure_plan`) that `implement-issue --plan` calls.
 - `src/repoutils/commands/agy_sandbox.py` holds those setup commands, which `agy-sandbox --project` also runs before the command it's given, such as `bash`.

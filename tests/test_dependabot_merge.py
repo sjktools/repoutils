@@ -1017,6 +1017,7 @@ def test_autofix_failure_skips_pull_request_and_merges_next(
         ),
         (ValueError("PR #1 is from a fork"), "PR #1 is from a fork"),
         (TimeoutError("timed out waiting for fix.yml"), "timed out waiting for fix.yml"),
+        (urllib.error.URLError("Bad Gateway"), "<urlopen error Bad Gateway>"),
         (RuntimeError(""), "RuntimeError"),
     ],
 )
@@ -1095,3 +1096,66 @@ def test_autofix_skips_pull_request_that_closes(
     monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
     assert merge() == 0
     assert "Skipped #1: https://github.com/o/r/pull/1 is no longer open\n" in capsys.readouterr().out
+
+
+def test_autofix_skips_pull_request_whose_new_head_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 0)
+
+    def head(repo: str, token: str, number: int) -> str:
+        raise urllib.error.URLError("Bad Gateway")
+
+    monkeypatch.setattr(dependabot_merge, "head", head)
+    assert merge() == 1
+    assert (
+        "- https://github.com/o/r/pull/1: it conflicts with main "
+        "(couldn't read the new head: <urlopen error Bad Gateway>)\n"
+    ) in capsys.readouterr().out
+
+
+def test_autofix_failure_starts_again_when_default_branch_moved(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    fake = FakeGitHub(monkeypatch, [pull])
+    calls: list[str] = []
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        calls.append(fake.main)
+        fake.main = "m2"
+        return 1
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge() == 1
+    # It tried again at the new commit of main, then skipped the pull request.
+    assert calls == ["m1", "m2"]
+    out = capsys.readouterr().out
+    assert (
+        "Autofix failed on https://github.com/o/r/pull/1 (autofix failed), "
+        "and main moved meanwhile, so it starts again\n"
+    ) in out
+    assert "Waiting for the checks on main at m2\n" in out
+
+
+def test_autofix_expects_the_checks_of_the_head_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        pull.head, pull.mergeable, pull.reads = "h1+m1", ["MERGEABLE"], 0
+        return 0
+
+    waited: list[tuple[str, set[str]]] = []
+    wait_pull = command.Merger._wait_pull
+
+    def spy(self: command.Merger, pull: Any, sha: str, expected: set[str], deadline: float) -> Any:
+        waited.append((sha, expected))
+        return wait_pull(self, pull, sha, expected, deadline)
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    monkeypatch.setattr(command.Merger, "_wait_pull", spy)
+    assert merge() == 0
+    assert waited == [("h1+m1", {"test", "lint", "review"})]

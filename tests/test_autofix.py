@@ -475,6 +475,23 @@ def test_starts_no_push_run_after_the_timeout(monkeypatch: pytest.MonkeyPatch, s
     assert len(fake.posts()) == 1
 
 
+def test_starts_no_push_run_if_the_timeout_passes_while_it_reads_the_default_branch(
+    monkeypatch: pytest.MonkeyPatch, slept: list[float]
+) -> None:
+    fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[]], push_runs=[])
+    _install(monkeypatch, fake)
+
+    def slow_default_branch(repo: str, token: str) -> str:
+        # The deadline passes while it reads.
+        monkeypatch.setattr(autofix_start, "monotonic", lambda: float("inf"))
+        return "main"
+
+    monkeypatch.setattr(workflow_summaries, "default_branch", slow_default_branch)
+    with pytest.raises(TimeoutError, match="Gave up before starting fix-push.yml for run 7"):
+        autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600)
+    assert len(fake.posts()) == 1
+
+
 def test_times_out(monkeypatch: pytest.MonkeyPatch, slept: list[float]) -> None:
     fake = FakeGitHub(
         prs=[_pr()], fix_runs=[{"status": "in_progress", "html_url": FIX_PAGE}], push_lists=[[]], push_runs=[]

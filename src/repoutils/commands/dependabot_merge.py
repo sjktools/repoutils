@@ -100,6 +100,8 @@ class Merger:
     skipped: dict[int, Skip] = field(default_factory=dict[int, Skip])
     merged: list[int] = field(default_factory=list[int])
     autofixed: set[tuple[int, str]] = field(default_factory=set[tuple[int, str]])
+    # The check names to expect on the head that autofix pushed, from the head before it, as after a sync.
+    autofix_expected: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
 
     @property
     def branch(self) -> str:
@@ -224,14 +226,19 @@ class Merger:
                 )
                 return Step.WOULD
             self.autofixed.add((pull.number, base))
+            expected = self._names(pull.head)
             print(f"Running autofix on {pull.url} to resolve its conflict with {self.branch}")
             try:
                 new_head = dependabot_merge.run_autofix(
                     self.repo, self.token, pull, interval=self.poll, timeout=self.timeout
                 )
             except dependabot_merge.AutofixFailed as e:
+                if self._commit(self.branch)["sha"] != base:
+                    print(f"Autofix failed on {pull.url} ({e}), and {self.branch} moved meanwhile, so it starts again")
+                    return Step.AGAIN
                 return Skip(pull.head, f"it conflicts with {self.branch} ({e})")
             print(f"Autofix moved {pull.url} to {new_head}")
+            self.autofix_expected[new_head] = expected
             if self._commit(self.branch)["sha"] != base:
                 print(f"{self.branch} moved while autofix ran, so it starts again")
                 return Step.AGAIN
@@ -269,7 +276,7 @@ class Merger:
                 return Skip(pull.head, str(e))
             print(f"Synced {pull.url} with {self.branch}, so its head is now {sha}")
         else:
-            expected = set()
+            expected = self.autofix_expected.pop(sha, set())
         print(f"Waiting for the checks on {pull.url} at {sha}")
         outcome = self._wait_pull(pull, sha, expected, deadline)
         if outcome.failed:

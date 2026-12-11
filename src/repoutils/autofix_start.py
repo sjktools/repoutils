@@ -197,6 +197,8 @@ def start_push(
     if monotonic() >= deadline:
         raise TimeoutError(f"Gave up before starting {push_workflow} for run {fix_run_id}")
     default_branch = workflow_summaries.default_branch(repo, token)
+    if monotonic() >= deadline:
+        raise TimeoutError(f"Gave up before starting {push_workflow} for run {fix_run_id}")
     return dispatch(repo, push_workflow, default_branch, token, {"run-id": str(fix_run_id)}, progress)
 
 

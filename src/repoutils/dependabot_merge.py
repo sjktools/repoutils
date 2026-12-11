@@ -226,15 +226,21 @@ def ask_rebase(repo: str, token: str, number: int) -> None:
 def run_autofix(repo: str, token: str, pull: Pull, *, interval: float, timeout: float) -> str:
     """Run PR Fixes on pull to resolve a lock-file-only conflict and return
     the new head commit. Raises AutofixFailed if autofix fails, can't start,
-    times out, or pushes no changes, and Closed if the pull request closes."""
+    times out, pushes no changes, or a request to GitHub fails, so that only
+    this pull request is skipped, and Closed if the pull request closes."""
     try:
         code = autofix_start.autofix(repo, pull.number, token, interval=interval, timeout=timeout)
-    except (ValueError, RuntimeError, TimeoutError) as e:
+    except (ValueError, RuntimeError, OSError) as e:
+        github.close_error(e)
         detail = str(e).strip()
         raise AutofixFailed(detail.splitlines()[0] if detail else type(e).__name__) from None
     if code != 0:
         raise AutofixFailed("autofix failed")
-    new_head = head(repo, token, pull.number)
+    try:
+        new_head = head(repo, token, pull.number)
+    except OSError as e:
+        github.close_error(e)
+        raise AutofixFailed(f"couldn't read the new head: {e}") from None
     if new_head == pull.head:
         raise AutofixFailed("autofix pushed no changes")
     return new_head

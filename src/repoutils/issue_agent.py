@@ -116,17 +116,47 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
 
 
 def is_trusted(item: dict[str, Any]) -> bool:
-    """Whether an issue or comment's author is the repository's owner, a member or a collaborator."""
+    """Whether an issue, pull request, comment or review's author is an owner, member or collaborator."""
     return item.get("author_association") in TRUSTED_ASSOCIATIONS
+
+
+def is_bot(item: dict[str, Any]) -> bool:
+    """Whether an issue, pull request, comment or review's author is a GitHub bot."""
+    return (item.get("user") or {}).get("type") == "Bot"
+
+
+def is_trusted_comment(item: dict[str, Any]) -> bool:
+    """Whether a comment or review's author is trusted (owner, member, collaborator or bot)."""
+    return is_trusted(item) or is_bot(item)
+
+
+def filter_trusted_comments(
+    items: Sequence[dict[str, Any]], *, include_untrusted: bool, label: str = "comment"
+) -> list[dict[str, Any]]:
+    """Return all ``items`` when ``include_untrusted`` is true, else only those from
+    trusted authors or bots, printing a warning to stderr for each skipped item."""
+    if include_untrusted:
+        return list(items)
+    trusted: list[dict[str, Any]] = []
+    for item in items:
+        if is_trusted_comment(item):
+            trusted.append(item)
+        else:
+            author = (item.get("user") or {}).get("login") or "unknown"
+            print(
+                f"Warning: skipping {label} by @{author} because the author is untrusted.",
+                file=sys.stderr,
+            )
+    return trusted
 
 
 def prompt_comments(
     repo: str, number: int, issue: dict[str, Any], comments: list[dict[str, Any]], *, include_untrusted: bool, verb: str
 ) -> list[dict[str, Any]]:
     """The comments whose text goes into the prompt: every one with ``include_untrusted``,
-    else only those of trusted authors. Without ``include_untrusted``, raises RuntimeError
-    if the issue's own author isn't trusted, saying that --include-untrusted would
-    ``verb`` it anyway."""
+    else only those of trusted authors and bots. Without ``include_untrusted``, raises
+    RuntimeError if the issue or pull request's own author isn't trusted, saying that
+    --include-untrusted would ``verb`` it anyway."""
     if include_untrusted:
         return comments
     if not is_trusted(issue):
@@ -135,14 +165,7 @@ def prompt_comments(
             f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
             f"of the repository (pass --include-untrusted to {verb} it anyway)."
         )
-    trusted = [comment for comment in comments if is_trusted(comment)]
-    if len(trusted) < len(comments):
-        print(
-            f"Leaving out {len(comments) - len(trusted)} comment(s) by people who aren't owners, "
-            "members or collaborators.",
-            file=sys.stderr,
-        )
-    return trusted
+    return filter_trusted_comments(comments, include_untrusted=False, label="comment")
 
 
 def format_issue_context(

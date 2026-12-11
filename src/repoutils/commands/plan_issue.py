@@ -8,9 +8,10 @@ microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
 without picking up another repository's ``comment-prefix`` setting.
 
-Only text from the repository's owner, members and collaborators goes into the
-prompt: it refuses an issue anyone else opened, and leaves out their comments,
-unless given ``--include-untrusted`` (consider pairing with ``--isolate``)."""
+Unless given ``--include-untrusted`` (consider pairing with ``--isolate``), it
+refuses an issue opened by anyone other than the repository's owner, members and
+collaborators, and leaves out comments from anyone other than those people and
+GitHub bots."""
 
 import argparse
 import os
@@ -100,7 +101,7 @@ def latest_plan_comment(comments: Sequence[dict[str, Any]], marker: str) -> dict
     best: tuple[datetime, int, dict[str, Any]] | None = None
     epoch = datetime.min.replace(tzinfo=UTC)
     for idx, comment in enumerate(comments):
-        if not issue_agent.is_trusted(comment):
+        if not issue_agent.is_trusted_comment(comment):
             continue
         if not str(comment.get("body") or "").startswith(marker):
             continue
@@ -446,7 +447,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Plan an issue opened by someone who isn't an owner, member or collaborator, "
-        "and include such people's comments (consider pairing with --isolate)",
+        "and include comments from untrusted authors (bots are always included; consider pairing with --isolate)",
     )
     parser.add_argument(
         "--dry-run",

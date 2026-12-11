@@ -11,11 +11,11 @@ on the host, so with ``--isolate`` ``agy`` never gets a token. With
 ``--on-host``, ``agy`` runs with this process's environment and the host's
 credentials, ``$GITHUB_TOKEN`` included.
 
-Only text from the repository's owner, members and collaborators goes into the
-prompt: it refuses an issue anyone else opened, and leaves out their comments,
-unless given ``--include-untrusted``. It refuses an issue that an open pull
-request closes or mentions, unless given ``--force``. If a step fails once
-``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
+Unless given ``--include-untrusted``, it refuses an issue opened by anyone other
+than the repository's owner, members and collaborators, and leaves out comments
+from anyone other than those people and GitHub bots. It refuses an issue that an
+open pull request closes or mentions, unless given ``--force``. If a step fails
+once ``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
 
 import argparse
 import os
@@ -362,7 +362,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Implement an issue opened by someone who isn't an owner, member or collaborator, "
-        "and include such people's comments (consider pairing with --isolate)",
+        "and include comments from untrusted authors (bots are always included; consider pairing with --isolate)",
     )
     parser.add_argument(
         "--force",

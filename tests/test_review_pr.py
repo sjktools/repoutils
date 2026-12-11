@@ -234,6 +234,16 @@ def test_check_review_current_cases() -> None:
     assert review_pr.check_review_current(
         [untrusted], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None
     ) == (None, "no existing review")
+    # Bot-authored marked review (e.g. github-actions[bot]) counts as trusted.
+    bot_review = {
+        "body": body,
+        "updated_at": "2026-01-02T10:00:00Z",
+        "user": {"login": "github-actions[bot]", "type": "Bot"},
+        "author_association": "NONE",
+    }
+    assert review_pr.check_review_current(
+        [bot_review], [bot_review], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None
+    ) == (bot_review, f"existing review is current for {SHA_A[:12]}")
     # Missing commit line.
     no_commit = {"body": f"{marker}\nold", "updated_at": "2026-01-02T10:00:00Z", **OWNER}
     assert review_pr.check_review_current(
@@ -303,9 +313,15 @@ def test_untrusted_pr_and_comments_filtered(
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 1
     assert "--include-untrusted to review it anyway" in capsys.readouterr().err
 
-    # Trusted PR with untrusted comment, review, and inline review comment filters them out.
+    # Trusted PR keeps bot comments/reviews/inline comments and filters out untrusted human ones with warnings.
     comments = [
         {"body": "trusted comment", "user": {"login": "alice"}, "created_at": "2026-01-01", **OWNER},
+        {
+            "body": "bot coverage comment",
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+            "created_at": "2026-01-01",
+            "author_association": "NONE",
+        },
         {
             "body": "untrusted comment",
             "user": {"login": "mallory"},
@@ -314,9 +330,22 @@ def test_untrusted_pr_and_comments_filtered(
         },
     ]
     reviews = [
+        {
+            "body": "bot review summary",
+            "state": "COMMENTED",
+            "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
         {"body": "untrusted review", "state": "COMMENTED", "user": {"login": "mallory"}, "author_association": "NONE"},
     ]
     inline = [
+        {
+            "body": "bot inline suggestion",
+            "path": "app.py",
+            "line": 2,
+            "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
         {
             "body": "untrusted inline",
             "path": "app.py",
@@ -339,18 +368,21 @@ def test_untrusted_pr_and_comments_filtered(
     monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 0
     captured = capsys.readouterr()
-    assert "Leaving out 1 comment(s)" in captured.err
-    assert "Leaving out 1 review(s)" in captured.err
-    assert "Leaving out 1 review comment(s)" in captured.err
+    assert "Warning: skipping comment by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping review by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping review comment by @mallory because the author is untrusted." in captured.err
     assert "trusted comment" in prompts[0]
+    assert "bot coverage comment" in prompts[0]
+    assert "bot review summary" in prompts[0]
+    assert "bot inline suggestion" in prompts[0]
     assert "untrusted comment" not in prompts[0]
     assert "untrusted review" not in prompts[0]
     assert "untrusted inline" not in prompts[0]
 
-    # With --include-untrusted, all are included.
+    # With --include-untrusted, all are included with no warnings.
     prompts.clear()
     assert review_pr.main([URL, "--on-host", "--dry-run", "--include-untrusted"]) == 0
-    capsys.readouterr()
+    assert "Warning: skipping" not in capsys.readouterr().err
     assert "untrusted comment" in prompts[0]
     assert "untrusted review" in prompts[0]
     assert "untrusted inline" in prompts[0]

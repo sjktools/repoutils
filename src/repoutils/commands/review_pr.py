@@ -12,11 +12,10 @@ host's credentials, ``$GITHUB_TOKEN`` included.
 
 The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
-``comment-prefix`` setting. Only text from the repository's owner, members and
-collaborators goes into the prompt: it refuses a pull request anyone else
-opened, and leaves out their comments and reviews, unless given
-``--include-untrusted`` (consider pairing with ``--isolate`` and
-``--no-setup``)."""
+``comment-prefix`` setting. Unless given ``--include-untrusted`` (consider pairing
+with ``--isolate`` and ``--no-setup``), it refuses a pull request opened by anyone
+other than the repository's owner, members and collaborators, and leaves out
+comments and reviews from anyone other than those people and GitHub bots."""
 
 import argparse
 import os
@@ -119,7 +118,7 @@ def latest_review_comment(comments: Sequence[dict[str, Any]], marker: str) -> di
     best: tuple[datetime, int, dict[str, Any]] | None = None
     epoch = datetime.min.replace(tzinfo=UTC)
     for idx, comment in enumerate(comments):
-        if not issue_agent.is_trusted(comment):
+        if not issue_agent.is_trusted_comment(comment):
             continue
         if not str(comment.get("body") or "").startswith(marker):
             continue
@@ -169,18 +168,6 @@ def check_review_current(
             if item_time is None or item_time > review_time:
                 return None, reason
     return review, f"existing review is current for {review_commit[:12]}"
-
-
-def _filter_trusted(items: list[dict[str, Any]], *, include_untrusted: bool, label: str) -> list[dict[str, Any]]:
-    if include_untrusted:
-        return items
-    trusted = [item for item in items if issue_agent.is_trusted(item)]
-    if len(trusted) < len(items):
-        print(
-            f"Leaving out {len(items) - len(trusted)} {label} by people who aren't owners, members or collaborators.",
-            file=sys.stderr,
-        )
-    return trusted
 
 
 def _login(item: dict[str, Any]) -> str:
@@ -320,9 +307,11 @@ def _run(args: argparse.Namespace) -> int:
     prompt_comments = issue_agent.prompt_comments(
         repo, number, pr, comments, include_untrusted=args.include_untrusted, verb="review"
     )
-    prompt_reviews = _filter_trusted(reviews, include_untrusted=args.include_untrusted, label="review(s)")
-    prompt_review_comments = _filter_trusted(
-        review_comments, include_untrusted=args.include_untrusted, label="review comment(s)"
+    prompt_reviews = issue_agent.filter_trusted_comments(
+        reviews, include_untrusted=args.include_untrusted, label="review"
+    )
+    prompt_review_comments = issue_agent.filter_trusted_comments(
+        review_comments, include_untrusted=args.include_untrusted, label="review comment"
     )
 
     if args.skip_if_current:
@@ -478,7 +467,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--include-untrusted",
         action="store_true",
         help="Review a pull request opened by someone who isn't an owner, member or collaborator, "
-        "and include such people's comments and reviews (consider pairing with --isolate and --no-setup)",
+        "and include comments and reviews from untrusted authors (bots are always included; "
+        "consider pairing with --isolate and --no-setup)",
     )
     parser.add_argument(
         "--dry-run",

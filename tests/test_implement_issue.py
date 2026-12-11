@@ -502,9 +502,10 @@ def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
             "END-PR-DESCRIPTION\nTrailing.",
             "Added markers:\n```\nEND-PR-DESCRIPTION\n```\nAnd tilde fence:\n~~~\nEND-PR-DESCRIPTION\n~~~",
         ),
+        ("```markdown\nBEGIN-PR-DESCRIPTION\nOnly fenced.\nEND-PR-DESCRIPTION\n```", "Only fenced."),
         (
-            "```markdown\nBEGIN-PR-DESCRIPTION\nOnly fenced.\nEND-PR-DESCRIPTION\n```",
-            "```markdown\nBEGIN-PR-DESCRIPTION\nOnly fenced.\nEND-PR-DESCRIPTION\n```",
+            "Ran:\n```\nUnclosed fence.\nBEGIN-PR-DESCRIPTION\nBody.\nEND-PR-DESCRIPTION\nAfter.",
+            "Body.",
         ),
         (
             "Mentioned `BEGIN-PR-DESCRIPTION` inline.\n"
@@ -518,6 +519,13 @@ def test_rewrite_file_links_work_dirs(tmp_path: Path) -> None:
 )
 def test_extract_pr_description(text: str, expected: str) -> None:
     assert implement_issue.extract_pr_description(text) == expected
+
+
+def test_extract_pr_description_warns_without_markers(capsys: pytest.CaptureFixture[str]) -> None:
+    assert implement_issue.extract_pr_description("Waiting.\nSummary.") == "Waiting.\nSummary."
+    assert "no BEGIN-PR-DESCRIPTION line" in capsys.readouterr().err
+    assert implement_issue.extract_pr_description("BEGIN-PR-DESCRIPTION\nSummary.") == "Summary."
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize(

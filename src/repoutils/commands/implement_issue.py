@@ -209,21 +209,31 @@ def rewrite_file_links(text: str, work_dirs: Sequence[Path]) -> str:
 
 
 def extract_pr_description(text: str) -> str:
-    """Return the section between the last unfenced ``PR_DESCRIPTION_START`` line and the first
-    unfenced ``PR_DESCRIPTION_END`` line after it, or ``text`` unchanged if no start marker appears."""
+    """Return the section between the last ``PR_DESCRIPTION_START`` line and the first
+    ``PR_DESCRIPTION_END`` line after it, or ``text`` unchanged, with a warning, if no start marker appears.
+
+    Markers in a code fence don't count, unless no start marker lies outside one,
+    as an unclosed fence in agy's commentary would otherwise hide the description's markers."""
     lines = text.splitlines()
     fenced_lines = list(markdown.fenced(lines))
-    start: int | None = None
-    for index, (line, in_fence) in enumerate(fenced_lines):
-        if not in_fence and line.strip() == PR_DESCRIPTION_START:
-            start = index
-    if start is None:
-        return text
-    for index in range(start + 1, len(fenced_lines)):
-        line, in_fence = fenced_lines[index]
-        if not in_fence and line.strip() == PR_DESCRIPTION_END:
-            return "\n".join(lines[start + 1 : index])
-    return "\n".join(lines[start + 1 :])
+    for marked in (fenced_lines, [(line, False) for line in lines]):
+        starts = [
+            index
+            for index, (line, in_fence) in enumerate(marked)
+            if not in_fence and line.strip() == PR_DESCRIPTION_START
+        ]
+        if starts:
+            start = starts[-1]
+            for index in range(start + 1, len(marked)):
+                line, in_fence = marked[index]
+                if not in_fence and line.strip() == PR_DESCRIPTION_END:
+                    return "\n".join(lines[start + 1 : index])
+            return "\n".join(lines[start + 1 :])
+    print(
+        f"agy's output has no {PR_DESCRIPTION_START} line, so all of it goes into the pull request body.",
+        file=sys.stderr,
+    )
+    return text
 
 
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:

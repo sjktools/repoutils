@@ -93,6 +93,40 @@ def test_parse_issue_url_invalid(url: str) -> None:
         issue_agent.parse_issue_url(url)
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/owner/repo/pull/42", ("owner/repo", 42)),
+        ("http://www.github.com/owner/repo/pull/7/", ("owner/repo", 7)),
+        ("  https://GitHub.com/owner/repo/pull/123/files  ", ("owner/repo", 123)),
+        ("https://github.com/owner/repo/pull/123/commits/", ("owner/repo", 123)),
+        ("https://github.com/owner/repo/pull/123/checks", ("owner/repo", 123)),
+        ("https://github.com/my-org/.github/pull/9", ("my-org/.github", 9)),
+    ],
+)
+def test_parse_pr_url_valid(url: str, expected: tuple[str, int]) -> None:
+    assert issue_agent.parse_pr_url(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/owner/repo/pull/1",
+        "ftp://github.com/owner/repo/pull/1",
+        "https://github.com/owner/repo/issues/1",
+        "https://github.com/owner/repo/pull/abc",
+        "https://github.com/owner/repo/pull/1/other",
+        "https://github.com/-owner/repo/pull/1",
+        "https://github.com/owner/./pull/1",
+        "https://github.com/owner/../pull/1",
+        "not-a-url",
+    ],
+)
+def test_parse_pr_url_invalid(url: str) -> None:
+    with pytest.raises(ValueError):
+        issue_agent.parse_pr_url(url)
+
+
 def test_run_cmd_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def raise_missing(*args: Any, **kwargs: Any) -> Any:
         raise FileNotFoundError("nope")

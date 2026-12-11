@@ -49,9 +49,9 @@ max-words-per-sentence = 18
 [tool.repoutils.screenshots]
 dir = "screenshots"
 
-# The shell commands `plan-issue` and `implement-issue` run in the microVM
-# before agy, with --isolate; they replace the default setup (pinned rust-just
-# and uv, and `uv sync --locked`), and --setup and --no-setup override them.
+# The shell commands `plan-issue`, `implement-issue` and `review-pr` run in the
+# microVM before agy, with --isolate; they replace the default setup (pinned
+# rust-just and uv, and `uv sync --locked`), and --setup and --no-setup override them.
 # memory is the microVM's memory (default "4G"), which --memory overrides.
 [tool.repoutils.agy]
 setup = ["uv tool install rust-just"]

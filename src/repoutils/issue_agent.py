@@ -1,8 +1,8 @@
-"""The code that commands running Antigravity (``agy``) on a GitHub issue share.
+"""The code that commands running Antigravity (``agy``) on a GitHub issue or pull request share.
 
 It reads the issue and its comments, keeps text from people the repository
 trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
-progress in its stream-json output. ``plan-issue`` and ``implement-issue`` use it."""
+progress in its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it."""
 
 import contextlib
 import errno
@@ -22,6 +22,7 @@ from repoutils import github
 from repoutils.commands import agy_sandbox
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
+PR_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/pull/(\d+)(?:/(?:files|commits|checks))?/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
 # The author associations whose issues and comments go into the prompt.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -43,24 +44,37 @@ PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPa
 MAX_TOOL_DETAIL_LEN = 120
 
 
-def parse_issue_url(url: str) -> tuple[str, int]:
-    """Return ``('owner/repo', issue_number)`` from a GitHub issue URL."""
+def _parse_github_url(url: str, *, pattern: re.Pattern[str], kind: str, example: str) -> tuple[str, int]:
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or parsed.netloc.lower() not in {
         "github.com",
         "www.github.com",
     }:
-        raise ValueError(f"Not a GitHub issue URL: {url}")
+        raise ValueError(f"Not a GitHub {kind} URL: {url}")
 
-    match = ISSUE_URL_RE.match(parsed.path)
+    match = pattern.match(parsed.path)
     if not match:
-        raise ValueError(f"Expected URL of the form https://github.com/owner/repo/issues/123, got: {url}")
+        raise ValueError(f"Expected URL of the form {example}, got: {url}")
 
     owner, repo, number = match.groups()
     if repo in {".", ".."}:
         raise ValueError(f"Invalid repository name in URL: {url}")
     return f"{owner}/{repo}", int(number)
+
+
+def parse_issue_url(url: str) -> tuple[str, int]:
+    """Return ``('owner/repo', issue_number)`` from a GitHub issue URL."""
+    return _parse_github_url(
+        url, pattern=ISSUE_URL_RE, kind="issue", example="https://github.com/owner/repo/issues/123"
+    )
+
+
+def parse_pr_url(url: str) -> tuple[str, int]:
+    """Return ``('owner/repo', pr_number)`` from a GitHub pull request URL."""
+    return _parse_github_url(
+        url, pattern=PR_URL_RE, kind="pull request", example="https://github.com/owner/repo/pull/123"
+    )
 
 
 def run_cmd(

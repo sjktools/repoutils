@@ -155,20 +155,30 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
     return 1
 
 
-def issue_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
-    """Every comment on number (an issue or PR), oldest first."""
-    comments: list[dict[str, Any]] = []
+def _paginated_get(url: str, token: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
     page = 1
     while True:
-        batch = request(
-            "GET",
-            f"{API_URL}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}",
-            token,
-        )
-        comments += batch
+        batch = request("GET", f"{url}?per_page=100&page={page}", token)
+        items += batch
         if len(batch) < 100:
-            return comments
+            return items
         page += 1
+
+
+def issue_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
+    """Every comment on number (an issue or PR), oldest first."""
+    return _paginated_get(f"{API_URL}/repos/{repo}/issues/{number}/comments", token)
+
+
+def pull_request_reviews(repo: str, number: int, token: str) -> list[dict[str, Any]]:
+    """Every review submitted on pull request number, oldest first."""
+    return _paginated_get(f"{API_URL}/repos/{repo}/pulls/{number}/reviews", token)
+
+
+def pull_request_review_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
+    """Every inline review comment on pull request number, oldest first."""
+    return _paginated_get(f"{API_URL}/repos/{repo}/pulls/{number}/comments", token)
 
 
 def marked_comments(repo: str, pr: int, author: str | None, marker: str, token: str) -> list[dict[str, Any]]:

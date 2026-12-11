@@ -1,0 +1,496 @@
+"""Clone a GitHub pull request's repository, review the pull request with the
+Antigravity CLI (``agy``), and post the code review as a marked comment.
+
+Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
+image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
+with the cloned repository mounted read-only; with ``--on-host``, it runs an
+authenticated ``agy`` from ``PATH`` on this machine. One of the two is required.
+Reads the pull request and posts comments with ``$GITHUB_TOKEN``, defaulting to
+``gh auth token``, all on the host, so with ``--isolate`` ``agy`` never gets a
+token. With ``--on-host``, ``agy`` runs with this process's environment and the
+host's credentials, ``$GITHUB_TOKEN`` included.
+
+The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
+runs can hide or update it without picking up another repository's
+``comment-prefix`` setting. Only text from the repository's owner, members and
+collaborators goes into the prompt: it refuses a pull request anyone else
+opened, and leaves out their comments and reviews, unless given
+``--include-untrusted`` (consider pairing with ``--isolate`` and
+``--no-setup``)."""
+
+import argparse
+import os
+import re
+import shlex
+import sys
+import tempfile
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from repoutils import agent_output, checkout, config, github, issue_agent
+from repoutils.commands import agy_sandbox
+from repoutils.docstrings import summary
+
+PROG = "repoutils review-pr"
+DEFAULT_MARKER_NAME = "pr-review"
+REVIEW_COMMIT_RE = re.compile(r"^<!-- repoutils-review-commit: ([0-9a-f]{40,64}) -->$")
+PR_REVIEW_START = "BEGIN-PR-REVIEW"
+PR_REVIEW_END = "END-PR-REVIEW"
+
+_PR_STATE = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { lastEditedAt }
+  }
+}
+"""
+
+
+def review_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
+    """Return the hidden HTML comment marker for a review comment."""
+    return f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{marker_name} -->"
+
+
+def format_review_comment(marker: str, commit: str, review_md: str) -> str:
+    """Format a review comment body with its marker and recorded commit SHA."""
+    return f"{marker}\n<!-- repoutils-review-commit: {commit} -->\n{review_md}\n"
+
+
+def extract_review_commit(body: str, marker: str) -> str | None:
+    """Return the recorded commit SHA from a marked review comment, or None."""
+    lines = body.splitlines()
+    if len(lines) < 2 or lines[0] != marker:
+        return None
+    match = REVIEW_COMMIT_RE.match(lines[1])
+    return match.group(1) if match else None
+
+
+def extract_pr_review(text: str) -> str:
+    """Return the section between the last ``PR_REVIEW_START`` line and the first
+    ``PR_REVIEW_END`` line after it, or ``text`` unchanged, with a warning, if no start marker appears."""
+    return agent_output.extract_delimited_section(
+        text, PR_REVIEW_START, PR_REVIEW_END, target_label="pull request review"
+    )
+
+
+def fetch_open_pr(
+    repo: str, number: int, token: str
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch a pull request, its conversation comments, reviews, and inline review comments,
+    ensuring the pull request is open."""
+    pr: dict[str, Any] = github.request("GET", f"{github.API_URL}/repos/{repo}/pulls/{number}", token)
+    state = str(pr.get("state", "")).upper()
+    if state != "OPEN":
+        raise RuntimeError(f"Pull request {repo}#{number} is not open (current state: {state or 'UNKNOWN'}).")
+    comments = github.issue_comments(repo, number, token)
+    reviews = github.pull_request_reviews(repo, number, token)
+    review_comments = github.pull_request_review_comments(repo, number, token)
+    return pr, comments, reviews, review_comments
+
+
+def fetch_pr_last_edited_at(repo: str, number: int, token: str) -> str | None:
+    """Return the pull request description's ``lastEditedAt`` timestamp from GitHub's GraphQL API."""
+    owner, name = repo.split("/", 1)
+    data = github.graphql(_PR_STATE, {"owner": owner, "name": name, "number": number}, token)
+    repository = data.get("repository") or {}
+    pr = repository.get("pullRequest") or {}
+    last_edited_at = pr.get("lastEditedAt")
+    return last_edited_at if isinstance(last_edited_at, str) and last_edited_at else None
+
+
+def _parse_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _item_time(item: dict[str, Any]) -> datetime | None:
+    return _parse_timestamp(item.get("updated_at") or item.get("submitted_at") or item.get("created_at"))
+
+
+def latest_review_comment(comments: Sequence[dict[str, Any]], marker: str) -> dict[str, Any] | None:
+    """Return the newest trusted comment starting with ``marker``, or None."""
+    best: tuple[datetime, int, dict[str, Any]] | None = None
+    epoch = datetime.min.replace(tzinfo=UTC)
+    for idx, comment in enumerate(comments):
+        if not issue_agent.is_trusted(comment):
+            continue
+        if not str(comment.get("body") or "").startswith(marker):
+            continue
+        key = (_item_time(comment) or epoch, idx)
+        if best is None or key > (best[0], best[1]):
+            best = (key[0], key[1], comment)
+    return best[2] if best is not None else None
+
+
+def check_review_current(
+    comments: Sequence[dict[str, Any]],
+    relevant_comments: Sequence[dict[str, Any]],
+    relevant_reviews: Sequence[dict[str, Any]],
+    relevant_review_comments: Sequence[dict[str, Any]],
+    *,
+    marker: str,
+    head_sha: str | None,
+    pr_last_edited_at: str | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Return ``(review_comment, reason)`` if a current trusted review exists, else ``(None, reason)``."""
+    review = latest_review_comment(comments, marker)
+    if review is None:
+        return None, "no existing review"
+    review_commit = extract_review_commit(str(review.get("body") or ""), marker)
+    if review_commit is None:
+        return None, "existing review has no recorded commit"
+    if not head_sha:
+        return None, "pull request has no head commit"
+    if review_commit != head_sha:
+        return None, f"pull request head moved from {review_commit[:12]} to {head_sha[:12]}"
+    review_time = _item_time(review)
+    if review_time is None:
+        return None, "existing review has no valid timestamp"
+    if pr_last_edited_at is not None:
+        edited_time = _parse_timestamp(pr_last_edited_at)
+        if edited_time is None or edited_time > review_time:
+            return None, "pull request description was edited after the review"
+    for items, reason in (
+        (relevant_comments, "newer comment posted after the review"),
+        (relevant_reviews, "newer review submitted after the review"),
+        (relevant_review_comments, "newer review comment posted after the review"),
+    ):
+        for item in items:
+            if items is relevant_comments and str(item.get("body") or "").startswith(marker):
+                continue
+            item_time = _item_time(item)
+            if item_time is None or item_time > review_time:
+                return None, reason
+    return review, f"existing review is current for {review_commit[:12]}"
+
+
+def _filter_trusted(items: list[dict[str, Any]], *, include_untrusted: bool, label: str) -> list[dict[str, Any]]:
+    if include_untrusted:
+        return items
+    trusted = [item for item in items if issue_agent.is_trusted(item)]
+    if len(trusted) < len(items):
+        print(
+            f"Leaving out {len(items) - len(trusted)} {label} by people who aren't owners, members or collaborators.",
+            file=sys.stderr,
+        )
+    return trusted
+
+
+def _login(item: dict[str, Any]) -> str:
+    return str((item.get("user") or {}).get("login") or "unknown")
+
+
+def format_pr_context(
+    pr: dict[str, Any],
+    comments: Sequence[dict[str, Any]],
+    reviews: Sequence[dict[str, Any]],
+    review_comments: Sequence[dict[str, Any]],
+    *,
+    merge_base: str,
+    marker: str | None = None,
+) -> str:
+    """Format the pull request metadata, description, comments and reviews into Markdown."""
+    base, head = pr.get("base") or {}, pr.get("head") or {}
+    lines = [
+        f"# Pull Request #{pr['number']}: {pr['title']}",
+        f"URL: {pr.get('html_url', '')}",
+        f"Author: @{_login(pr)}",
+        f"Draft: {'yes' if pr.get('draft') else 'no'}",
+        f"Base: {base.get('ref') or 'unknown'} ({base.get('sha') or ''})",
+        f"Head: {head.get('label') or head.get('ref') or 'unknown'} ({head.get('sha') or ''})",
+        f"Merge base: {merge_base}",
+        "",
+        "## Description",
+        (pr.get("body") or "").strip() or "_No description provided._",
+    ]
+    kept_comments = [c for c in comments if marker is None or not (c.get("body") or "").startswith(marker)]
+    if kept_comments:
+        lines.extend(["", "## Comments"])
+        for idx, c in enumerate(kept_comments, start=1):
+            lines.extend(
+                [f"### Comment {idx} by @{_login(c)} ({c.get('created_at') or ''})", (c.get("body") or "").strip(), ""]
+            )
+    non_empty_reviews = [r for r in reviews if (r.get("body") or "").strip()]
+    if non_empty_reviews:
+        lines.extend(["", "## Reviews"])
+        for idx, r in enumerate(non_empty_reviews, start=1):
+            header = (
+                f"### Review {idx} by @{_login(r)} ({r.get('state') or 'COMMENTED'}, {r.get('submitted_at') or ''})"
+            )
+            lines.extend([header, (r.get("body") or "").strip(), ""])
+    non_empty_inline = [c for c in review_comments if (c.get("body") or "").strip()]
+    if non_empty_inline:
+        lines.extend(["", "## Inline Review Comments"])
+        for idx, c in enumerate(non_empty_inline, start=1):
+            c_line = c.get("line") or c.get("original_line")
+            c_created = c.get("created_at") or ""
+            loc = f"line {c_line}, {c_created}" if c_line is not None else str(c_created)
+            header = f"### Inline Comment {idx} by @{_login(c)} on `{c.get('path') or 'unknown'}` ({loc})"
+            lines.extend([header, (c.get("body") or "").strip(), ""])
+    return "\n".join(lines)
+
+
+def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False) -> str:
+    """Build the headless Antigravity code review prompt."""
+    env_note = (
+        " The project's locked environment is installed and on `PATH`; if you run read-only "
+        "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
+        "and `just test`) rather than with `uv run --no-project --with`."
+        if dev_env_installed
+        else ""
+    )
+    return (
+        "You are tasked with reviewing the GitHub pull request below in the repository in the "
+        "current working directory.\n"
+        "\n"
+        "Instructions:\n"
+        "1. Follow the repository's root `AGENTS.md` (loaded automatically) and check for "
+        "any relevant `AGENTS.md` files in subdirectories you inspect.\n"
+        f"2. Inspect the pull request changes with `git diff {merge_base}..HEAD` and "
+        f"`git log {merge_base}..HEAD` (base branch `{base_ref}`), and read surrounding files as needed for context.\n"
+        f"3. Do NOT modify any files or run destructive commands; this is a read-only code review pass.{env_note}\n"
+        "4. Review the changes for correctness, edge cases, security, adherence to repository "
+        "conventions, test coverage, and clarity.\n"
+        "5. End with your Markdown code review, written to be posted directly as a GitHub pull request comment, "
+        f"preceded by a line containing only `{PR_REVIEW_START}` and followed by a line containing "
+        f"only `{PR_REVIEW_END}` (not wrapped in a code fence). Everything outside those marker lines "
+        "is discarded, so put only the review between them. "
+        "Refer to files by their repository-relative path in inline code formatting "
+        "(for example, `src/example.py`), rather than as links or `file://` URLs.\n"
+        "\n"
+        f"{pr_context}\n"
+    )
+
+
+def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> tuple[str, str]:
+    """Clone ``repo`` into ``repo_dir``, check out the PR head detached, and return ``(head_sha, merge_base)``."""
+    env = checkout.git_env()
+    print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
+    issue_agent.run_cmd(["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir)], env=env)
+
+    base = pr.get("base") or {}
+    base_ref = str(base.get("ref") or "")
+    base_sha = str(base.get("sha") or "")
+    if base_ref:
+        issue_agent.run_cmd(
+            ["git", "fetch", "origin", f"refs/heads/{base_ref}:refs/remotes/origin/{base_ref}"],
+            cwd=repo_dir,
+            env=env,
+        )
+    issue_agent.run_cmd(["git", "fetch", "origin", f"refs/pull/{number}/head"], cwd=repo_dir, env=env)
+    issue_agent.run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=repo_dir, env=env)
+
+    head_sha = issue_agent.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo_dir, env=env).stdout.strip()
+    merge_base = base_sha
+    if base_ref:
+        try:
+            merge_base = issue_agent.run_cmd(
+                ["git", "merge-base", f"origin/{base_ref}", "HEAD"],
+                cwd=repo_dir,
+                env=env,
+            ).stdout.strip()
+        except RuntimeError:
+            merge_base = base_sha
+    return head_sha, merge_base
+
+
+def _run(args: argparse.Namespace) -> int:
+    repo, number = issue_agent.parse_pr_url(args.pr_url)
+    if args.isolate and args.agy_cmd is not None:
+        raise ValueError("--isolate cannot be combined with --agy-cmd.")
+    agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
+    if not agy_cmd:
+        raise ValueError("--agy-cmd must not be empty.")
+    agy_sandbox.validate_setup_args(args)
+    agy_sandbox.validate_memory_args(args)
+    agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
+    msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
+    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+    marker = review_marker(args.marker_name)
+
+    print(f"Checking pull request {repo}#{number}...", file=sys.stderr)
+    pr, comments, reviews, review_comments = fetch_open_pr(repo, number, token)
+    prompt_comments = issue_agent.prompt_comments(
+        repo, number, pr, comments, include_untrusted=args.include_untrusted, verb="review"
+    )
+    prompt_reviews = _filter_trusted(reviews, include_untrusted=args.include_untrusted, label="review(s)")
+    prompt_review_comments = _filter_trusted(
+        review_comments, include_untrusted=args.include_untrusted, label="review comment(s)"
+    )
+
+    if args.skip_if_current:
+        pr_head_sha = str((pr.get("head") or {}).get("sha") or "") or None
+        last_edited_at = fetch_pr_last_edited_at(repo, number, token)
+        current, _reason = check_review_current(
+            comments,
+            prompt_comments,
+            prompt_reviews,
+            prompt_review_comments,
+            marker=marker,
+            head_sha=pr_head_sha,
+            pr_last_edited_at=last_edited_at,
+        )
+        if current is not None:
+            commit = extract_review_commit(str(current.get("body") or ""), marker) or ""
+            print(f"Skipping: {repo}#{number} already has a current review for {commit[:12]}.")
+            return 0
+
+    resolved_author: str | None = args.author
+    if args.post_mode in {"replace", "update-only"} and not args.dry_run:
+        resolved_author = github.comment_author(args.author, token)
+        if args.post_mode == "update-only":
+            has_earlier = any(
+                (comment.get("body") or "").startswith(marker)
+                and (comment.get("user") or {}).get("login") == resolved_author
+                for comment in comments
+            )
+            if not has_earlier:
+                print(f"Not posting: {repo}#{number} has no earlier comment to update.")
+                return 0
+
+    if args.isolate:
+        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+
+    with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
+        repo_dir = Path(tmp) / "repo"
+        head_sha, merge_base = _checkout_pr(repo, number, pr, repo_dir)
+        base_ref = str((pr.get("base") or {}).get("ref") or "main")
+        pr_context = format_pr_context(
+            pr, prompt_comments, prompt_reviews, prompt_review_comments, merge_base=merge_base, marker=marker
+        )
+        setup = agy_sandbox.setup_steps(args, repo_dir)
+        memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
+        prompt = build_prompt(
+            pr_context,
+            base_ref=base_ref,
+            merge_base=merge_base,
+            dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+        )
+
+        model_label = args.model or "default"
+        isolated_note = ", isolated in microsandbox" if args.isolate else ""
+        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
+        raw_output = issue_agent.run_antigravity(
+            repo_dir,
+            prompt,
+            model=args.model,
+            effort=args.effort,
+            agy_cmd=agy_cmd,
+            sandbox=args.sandbox,
+            dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
+            isolate=args.isolate,
+            name_prefix="review-pr",
+            read_only=True,
+            setup=setup,
+            memory=memory,
+            msb_cmd=msb_cmd,
+        )
+        work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
+        review_md = agent_output.rewrite_file_links(extract_pr_review(raw_output), work_dirs).strip()
+
+    if args.dry_run:
+        print(review_md)
+        return 0
+
+    print(f"Posting review to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
+    comment_body = format_review_comment(marker, head_sha, review_md)
+    hidden = github.post_marked_comment(
+        repo, number, marker, comment_body, token, mode=args.post_mode, author=resolved_author
+    )
+    if hidden is None:
+        print(f"Not posting: {repo}#{number} has no earlier comment to update.")
+    elif args.post_mode == "hide-previous":
+        print(f"Posted review to {repo}#{number}, and hid {hidden} earlier comment(s).")
+    else:
+        print(f"Posted review to {repo}#{number}.")
+    return 0
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description=summary(__doc__),
+        epilog="Reads the pull request and posts comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
+    )
+    parser.add_argument("pr_url", help="URL to the GitHub pull request")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument(
+        "--isolate",
+        action="store_true",
+        help="Run agy inside a microsandbox microVM using the agy-auth volume, with the cloned "
+        "repository mounted read-only, passing it --dangerously-skip-permissions",
+    )
+    where.add_argument("--on-host", action="store_true", help="Run agy on this machine")
+    parser.add_argument("--model", default=None, help="Antigravity model to use (default: agy's configured default)")
+    parser.add_argument(
+        "--effort",
+        choices=issue_agent.EFFORT_CHOICES,
+        default="medium",
+        help="Antigravity effort level (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--marker-name",
+        default=DEFAULT_MARKER_NAME,
+        help="Marker name for the comment (default: %(default)s -> <!-- repoutils-pr-review -->)",
+    )
+    parser.add_argument(
+        "--post-mode",
+        choices=github.COMMENT_MODES,
+        default="hide-previous",
+        help="How to handle an existing marked comment (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--skip-if-current",
+        action="store_true",
+        help="Skip reviewing if a trusted comment already holds a current review for the pull request's head commit",
+    )
+    parser.add_argument(
+        "--author",
+        help="Login the token comments as, e.g. github-actions[bot], to find the comment to edit "
+        "(default: looked up, which only works for a user token; used only by replace and update-only)",
+    )
+    parser.add_argument(
+        "--agy-cmd",
+        default=None,
+        help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
+    )
+    agy_sandbox.add_setup_arguments(parser)
+    agy_sandbox.add_memory_argument(parser)
+    agy_sandbox.add_microsandbox_version_argument(parser)
+    parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="Pass agy's own --sandbox for host terminal sandboxing (default: off; use --isolate for a microVM)",
+    )
+    parser.add_argument(
+        "--dangerously-skip-permissions",
+        action="store_true",
+        help="Pass --dangerously-skip-permissions to agy with --on-host (--isolate always passes it)",
+    )
+    parser.add_argument(
+        "--include-untrusted",
+        action="store_true",
+        help="Review a pull request opened by someone who isn't an owner, member or collaborator, "
+        "and include such people's comments and reviews (consider pairing with --isolate and --no-setup)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the generated review to stdout instead of posting to GitHub",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    return github.guarded(f"{github.annotation('error')}{PROG}: ", lambda: _run(args))
+
+
+run = main

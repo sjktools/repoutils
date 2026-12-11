@@ -14,7 +14,8 @@ The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
 ``comment-prefix`` setting. The review prompt includes the pull request
 description, comments, reviews, inline review comments, and any linked closing
-issues and their comments. The comment ends with a footer saying that agy wrote it.
+issues and their comments. The comment ends with a footer saying that agy wrote
+it, with the model that agy's ``/model`` names for the same options.
 
 Unless given ``--include-untrusted`` (which needs ``--isolate``; consider pairing
 it with ``--no-setup``), it refuses a pull request opened by anyone other than the
@@ -83,7 +84,9 @@ def review_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
     return agent_comments.marker(marker_name)
 
 
-def format_review_comment(marker: str, commit: str, review_md: str, *, model: str | None = None) -> str:
+def format_review_comment(
+    marker: str, commit: str, review_md: str, *, model: issue_agent.AgyModel | None = None
+) -> str:
     """Format a review comment body with its marker, recorded commit SHA, and a footer naming ``model``."""
     footer = agent_comments.footer("review-pr", model)
     return agent_comments.format_comment(marker, REVIEW_COMMIT_KIND, commit, review_md, footer_text=footer)

@@ -203,13 +203,6 @@ def _format_tool_detail(step: dict[str, Any], *, repo_dir: Path | None = None) -
     return None
 
 
-def _init_model(event: dict[str, Any]) -> str | None:
-    """The model an ``init`` event names, which agy gives only when run with ``--model``."""
-    init = event.get("init") if event.get("event") == "init" else None
-    model = init.get("model") if isinstance(init, dict) else None
-    return model if isinstance(model, str) and model else None
-
-
 def _handle_stream_event(event: dict[str, Any], *, repo_dir: Path | None = None) -> dict[str, Any] | None:
     """Log progress for one streaming event and return the result payload if present."""
     event_type = event.get("event")
@@ -270,6 +263,11 @@ def build_antigravity_command(
     if dangerously_skip_permissions:
         inner_cmd.append("--dangerously-skip-permissions")
     inner_cmd.extend(["--disable-slash-commands", "--output-format", "stream-json"])
+    return _in_sandbox(inner_cmd, sandbox_name, msb_cmd)
+
+
+def _in_sandbox(inner_cmd: list[str], sandbox_name: str | None, msb_cmd: Sequence[str]) -> list[str]:
+    """``inner_cmd``, run in the microsandbox VM ``sandbox_name`` with ``msb_cmd`` unless that is None."""
     if sandbox_name is None:
         return inner_cmd
     # `microsandbox run` holds back a command's output until it exits when stdin isn't a terminal,
@@ -284,6 +282,57 @@ def build_antigravity_command(
         sandbox_name,
     ]
     return [*exec_cmd, "--", "sh", "-c", f'{agy_sandbox.GUEST_ENV_EXPORT}; exec "$@"', "_", *inner_cmd]
+
+
+class AgyModel(NamedTuple):
+    """The model agy ran with: its ID, such as ``gemini-4-neon-medium``, and its label, if agy gives one."""
+
+    id: str
+    label: str | None = None
+
+
+def query_model(
+    *,
+    model: str | None,
+    effort: str,
+    agy_cmd: list[str],
+    cwd: Path | None,
+    sandbox_name: str | None = None,
+    msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
+) -> AgyModel | None:
+    """The model that agy runs with for ``model`` (its default if None) and ``effort``, from its ``/model``
+    command, or None, with a warning, if that fails, as the model only goes into a footer."""
+    inner_cmd = [*agy_cmd, "-p", "/model"]
+    if model is not None:
+        inner_cmd.extend(["--model", model])
+    inner_cmd.extend(["--effort", effort, "--output-format", "stream-json"])
+    try:
+        result = subprocess.run(
+            _in_sandbox(inner_cmd, sandbox_name, msb_cmd),
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Warning: couldn't ask agy for its model: {error}", file=sys.stderr)
+        return None
+    for line in result.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        command = event.get("command") if isinstance(event, dict) and event.get("event") == "command_result" else None
+        data = command.get("data") if isinstance(command, dict) else None
+        if not isinstance(data, dict):
+            continue
+        model_id, label = data.get("id"), data.get("label")
+        if isinstance(model_id, str) and model_id:
+            return AgyModel(model_id, label if isinstance(label, str) and label else None)
+    print(f"Warning: agy's /model gave no model (exit code {result.returncode}).", file=sys.stderr)
+    return None
 
 
 @contextlib.contextmanager
@@ -331,15 +380,15 @@ def isolated_sandbox(
 
 
 class AgyRun(NamedTuple):
-    """agy's response, and the model its stream-json output names (only when given ``--model``), or None."""
+    """agy's response, and the model it ran with, or None if agy couldn't say."""
 
     response: str
-    model: str | None
+    model: AgyModel | None
 
 
 def run_antigravity(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
-    """``run_antigravity_result``'s response alone."""
-    return run_antigravity_result(repo_dir, prompt, **kwargs).response
+    """``run_antigravity_result``'s response alone, without asking agy for its model."""
+    return run_antigravity_result(repo_dir, prompt, ask_model=False, **kwargs).response
 
 
 def run_antigravity_result(
@@ -357,9 +406,10 @@ def run_antigravity_result(
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
+    ask_model: bool = True,
 ) -> AgyRun:
     """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response
-    and the model it names, falling back to ``model``.
+    and the model it ran with, which it then asks agy for, unless ``ask_model`` is false.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
@@ -383,10 +433,25 @@ def run_antigravity_result(
             msb_cmd=msb_cmd,
         )
         if sandbox_name is not None:
-            run = _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
+            response = _stream_antigravity(
+                cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True
+            )
         else:
-            run = _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
-    return run if run.model else run._replace(model=model)
+            response = _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+        # agy's output names no model, unless given --model, so ask it the way it ran.
+        used = (
+            query_model(
+                model=model,
+                effort=effort,
+                agy_cmd=agy_cmd,
+                cwd=None if sandbox_name is not None else repo_dir,
+                sandbox_name=sandbox_name,
+                msb_cmd=msb_cmd,
+            )
+            if ask_model
+            else None
+        )
+    return AgyRun(response, used)
 
 
 def format_duration(seconds: float) -> str:
@@ -412,9 +477,9 @@ def exit_error(returncode: int, *, isolated: bool) -> str:
     return f"Antigravity exited with code {returncode}."
 
 
-def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path, isolated: bool = False) -> AgyRun:
+def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: Path, isolated: bool = False) -> str:
     """Run ``cmd``, log the progress in its stream-json output, log how long
-    it ran, and return the response and the model its ``init`` event names. ``isolated`` says ``cmd`` runs agy with
+    it ran, and return the response. ``isolated`` says ``cmd`` runs agy with
     ``microsandbox exec``."""
     start = time.monotonic()
     try:
@@ -435,7 +500,6 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
         raise
 
     result_payload: dict[str, Any] | None = None
-    model: str | None = None
     with proc:
         try:
             assert proc.stdout is not None
@@ -452,7 +516,6 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
                 if not isinstance(event, dict):
                     print(f"[agy] {line}", file=sys.stderr)
                     continue
-                model = _init_model(event) or model
                 payload = _handle_stream_event(event, repo_dir=display_repo_dir)
                 if payload is not None:
                     result_payload = payload
@@ -481,4 +544,4 @@ def _stream_antigravity(cmd: list[str], *, cwd: Path | None, display_repo_dir: P
     response = str(result_payload.get("response") or "").strip()
     if not response:
         raise RuntimeError("Antigravity returned an empty response.")
-    return AgyRun(response, model)
+    return response

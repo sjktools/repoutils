@@ -77,7 +77,8 @@ def repo_trusted_bots(repo: str, token: str) -> tuple[str, ...]:
         return DEFAULT_TRUSTED_BOTS
     where = f"{repo}'s {config.PYPROJECT}"
     encoded = content.get("content") if isinstance(content, dict) else None
-    if not isinstance(encoded, str):
+    # GitHub gives a file over 1 MB with encoding "none" and empty content.
+    if not isinstance(encoded, str) or content.get("encoding") != "base64":
         raise config.ConfigError(f"{where}: GitHub didn't give its content, as for a file")
     try:
         pyproject = tomllib.loads(base64.b64decode("".join(encoded.split()), validate=True).decode())

@@ -142,6 +142,11 @@ def test_rewrite_file_links_rewrites_links_autolinks_and_bare_urls() -> None:
             "`c.py` `x\n\ny` `d.py`\n",
         ),
         (
+            '<a href="file:///home/agent/repo/a.py">a</a> <!-- file:///home/agent/repo/b.py --> '
+            "<br/> file:///home/agent/repo/c.py",
+            '<a href="file:///home/agent/repo/a.py">a</a> <!-- file:///home/agent/repo/b.py --> <br/> `c.py`',
+        ),
+        (
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
         ),

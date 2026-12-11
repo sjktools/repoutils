@@ -15,12 +15,14 @@ from urllib.parse import unquote, urlparse
 from repoutils import markdown
 
 # The file:// URLs that rewrite_file_links rewrites: a link's, an autolink's and a bare one's.
-# Code spans (which may wrap over a paragraph's lines), link reference definitions and images come first,
-# so the URLs in them are left as they are.
+# Code spans (which may wrap over a paragraph's lines), link reference definitions, images, HTML comments
+# and HTML tags (whose attributes a code span would break) come first, so the URLs in them are left as they are.
 _FILE_LINK_RE = re.compile(
     rf"{markdown.WRAPPED_CODE_RE.pattern}"
     r"|^ {0,3}\[[^\]]+\]:[^\n]*"
     r"|!\[[^\]]*\]\([^)]*\)"
+    r"|<!--.*?-->"
+    r"|<[A-Za-z][\w-]*(?:\s[^>]*)?/?>"
     r"|\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://(?:[^()\s]|\([^()\s]*\))+)\)"
     r"|<(?P<autolink>(?i:file)://[^>\s]+)>"
     r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)",

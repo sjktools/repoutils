@@ -716,10 +716,7 @@ def test_query_model_in_the_vm_with_a_model(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(subprocess, "run", fake_run)
     issue_agent.query_model(model="m1", effort="low", agy_cmd=["agy"], cwd=None, sandbox_name="vm", msb_cmd=["msb"])
     assert seen[0][:7] == ["msb", "exec", "--stream", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, "vm"]
-    assert (
-        seen[0][-8:]
-        == ["agy", "-p", "/model", "--model", "m1", "--effort", "low", "--output-format", "stream-json"][-8:]
-    )
+    assert seen[0][-9:] == ["agy", "-p", "/model", "--model", "m1", "--effort", "low", "--output-format", "stream-json"]
 
 
 @pytest.mark.parametrize("error", [OSError("no agy"), subprocess.TimeoutExpired(["agy"], 120)])

@@ -190,5 +190,5 @@ def test_pull_request_review_helpers_paginate(monkeypatch: pytest.MonkeyPatch, f
     monkeypatch.setattr(github, "request", fake_request)
     func = getattr(github, func_name)
     result = func("o/r", 12, "tok")
-    assert len(result) == 101
+    assert result == page1 + page2
     assert seen == [f"{endpoint}?per_page=100&page=1", f"{endpoint}?per_page=100&page=2"]

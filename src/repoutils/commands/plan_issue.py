@@ -236,13 +236,15 @@ def ensure_plan(
         # An unposted plan on a dry run needs no footer.
         ask_model=not args.dry_run,
     )
-    plan_body = format_plan_comment(marker, plan_commit, plan_md, model=model, command="implement-issue --plan")
     if args.dry_run:
+        # The unposted plan goes only into the implementation prompt, so it gets no footer.
+        plan_body = agent_comments.format_comment(marker, PLAN_COMMIT_KIND, plan_commit, plan_md)
         print(f"Dry run: passing unposted plan for {repo}#{number} directly to implementation.", file=sys.stderr)
         kept = [c for c in prompt_comments if not (c.get("body") or "").startswith(marker)]
         kept.append({"body": plan_body, "user": {"login": "plan-issue"}, "created_at": "unposted"})
         return issue, issue_agent.format_issue_context(issue, kept)
 
+    plan_body = format_plan_comment(marker, plan_commit, plan_md, model=model, command="implement-issue --plan")
     print(f"Posting plan to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
     github.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)

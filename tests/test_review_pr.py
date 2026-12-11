@@ -462,6 +462,11 @@ def test_check_review_current_cases() -> None:
         [valid], [valid], [empty_review], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None
     )
     assert found is valid
+    # A newer review that starts with the marker is still in the prompt, so it counts.
+    marked_review = {"body": f"{marker}\nquoted", "submitted_at": "2026-01-02T11:00:00Z", **OWNER}
+    assert review_pr.check_review_current(
+        [valid], [valid], [marked_review], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None
+    ) == (None, "newer review submitted after the review")
     # Nor does a bot that the project doesn't trust.
     assert review_pr.check_review_current(
         [bot_review], [], [], [], marker=marker, head_sha=SHA_A, pr_last_edited_at=None, trusted_bots=()
@@ -829,9 +834,17 @@ def test_main_reports_post_modes(
         "run_antigravity_result",
         lambda *a, **kw: issue_agent.AgyRun("BEGIN-PR-REVIEW\n## Review\nEND-PR-REVIEW", None),
     )
-    monkeypatch.setattr(github, "post_marked_comment", lambda *a, **kw: hidden)
+    posts: list[dict[str, Any]] = []
+
+    def fake_post(*a: Any, **kw: Any) -> int | None:
+        posts.append(kw)
+        return hidden
+
+    monkeypatch.setattr(github, "post_marked_comment", fake_post)
     assert review_pr.main([URL, "--on-host", "--post-mode", mode]) == 0
     assert capsys.readouterr().out.strip() == out
+    # Only replace and update-only look for the author's earlier comment.
+    assert posts == [{"mode": mode, "author": None if mode == "keep-previous" else "alice"}]
 
 
 def test_checkout_pr_falls_back_when_merge_base_fails(

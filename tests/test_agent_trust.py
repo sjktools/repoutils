@@ -132,10 +132,10 @@ def test_repo_trusted_bots_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(config.ConfigError, match=message):
             agent_trust.repo_trusted_bots("o/r", "tok")
     # A directory's listing, or a file too big for GitHub to give inline.
-    for listing in ([{"name": "pyproject.toml"}], {"content": None}):
+    for listing in ([{"name": "pyproject.toml"}], {"content": None}, {"encoding": "none", "content": ""}):
         monkeypatch.setattr(github, "request", lambda method, url, token, listing=listing: listing)
         with pytest.raises(config.ConfigError, match="GitHub didn't give its content"):
             agent_trust.repo_trusted_bots("o/r", "tok")
-    monkeypatch.setattr(github, "request", lambda method, url, token: {"content": "!!"})
+    monkeypatch.setattr(github, "request", lambda method, url, token: {"encoding": "base64", "content": "!!"})
     with pytest.raises(config.ConfigError, match="o/r's pyproject.toml"):
         agent_trust.repo_trusted_bots("o/r", "tok")

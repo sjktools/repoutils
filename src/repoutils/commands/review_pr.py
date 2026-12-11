@@ -261,8 +261,11 @@ def check_review_current(
         (linked_comments, "newer comment on a linked issue posted after the review"),
     ):
         for item in items:
-            # Only what goes into the prompt counts: not a review comment, nor a review without a body.
-            if agent_comments.is_marked(item, marker) or (items is relevant_reviews and not _has_body(item)):
+            # Only what goes into the prompt counts: not a review comment (format_pr_context drops only
+            # marked conversation comments), nor a review without a body.
+            if (items is relevant_comments and agent_comments.is_marked(item, marker)) or (
+                items is relevant_reviews and not _has_body(item)
+            ):
                 continue
             item_time = agent_comments.item_time(item)
             if item_time is None or item_time > review_time:

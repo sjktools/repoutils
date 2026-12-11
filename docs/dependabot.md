@@ -269,12 +269,16 @@ When the head of a pull request moves while the command works on it, the command
 A skipped pull request stays skipped until its head changes, for example when Dependabot rebases it.
 Before the command gives up on a conflicting pull request that only Dependabot has pushed to, it waits `--rebase-grace` seconds (default `180`) for Dependabot to rebase it.
 With `--ask-rebase`, it first comments `@dependabot rebase` on the pull request, which needs the default `--author`.
+For a conflicting pull request that Dependabot will not rebase, the command runs [PR Fixes](autofix.md) on it, which resolves conflicts that are only in lock files, and then looks at the new head.
+It does not run PR Fixes on a pull request whose reviews keep it from merging, or whose base is no longer the default branch.
+It runs PR Fixes on a pull request at most once for each commit of the default branch, and skips the pull request if PR Fixes fails or pushes no changes.
+That needs the `fix.yml` and `fix-push.yml` workflows of the project, and the Actions `write` permission.
 With `--retries <N>`, it re-runs the failed jobs of a pull request up to `N` times, but only when every failed check is a GitHub Actions job.
 The re-runs need the Actions `write` permission.
-With `--dry-run`, it syncs and merges nothing, and stops at the first pull request that it would sync or merge.
+With `--dry-run`, it syncs and merges nothing, runs no PR Fixes, and stops at the first pull request that it would sync, merge or run PR Fixes on.
 
 The command exits `0` when no open pull requests by the author into the default branch are left that are not drafts, and `1` when it stops with some left, with the reason for each.
-With `--dry-run`, it exits `0` when it finds a pull request that it would sync or merge.
+With `--dry-run`, it exits `0` when it finds a pull request that it would sync, merge or run PR Fixes on.
 It keeps no state outside GitHub, so you can stop it at any time and run it again.
 It stops with an error if the default branch requires a merge queue.
 
@@ -312,7 +316,7 @@ on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Sync and merge nothing, and stop at the first pull request it would sync or merge
+        description: Sync, merge and run PR Fixes on nothing, and stop at the first pull request it would sync, merge or run PR Fixes on
         type: boolean
         default: false
       ask-rebase:
@@ -354,7 +358,7 @@ jobs:
 - The action does not check the branch of the run, so the `if` of the job must.
 - Store the token in an environment that only the default branch can deploy to, so that a copy of the workflow on another branch cannot read it.
 - The token needs the Contents, Pull requests and Workflows `write` permissions, as described above.
-  It also needs the Actions `read` permission to read workflow runs and find its own run, and the Actions `write` permission to re-run failed jobs.
+  It also needs the Actions `read` permission to read workflow runs and find its own run, and the Actions `write` permission to re-run failed jobs and run PR Fixes.
   On a private repository, it also needs the Checks `read` and Commit statuses `read` permissions.
 - The command waits for the checks of each pull request in turn, so the job can run for hours.
 

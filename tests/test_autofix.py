@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import autofix_merge, autofix_runs, github, workflow_summaries
+from repoutils import autofix_merge, autofix_runs, autofix_start, github, workflow_summaries
 from repoutils.commands import autofix
 
 API = github.API_URL
@@ -126,7 +126,7 @@ def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         naps.append(seconds)
         clock[0] += seconds
 
-    for module in (autofix, workflow_summaries):
+    for module in (autofix_start, workflow_summaries):
         monkeypatch.setattr(module, "sleep", nap)
         monkeypatch.setattr(module, "monotonic", lambda: clock[0])
     return naps
@@ -137,12 +137,12 @@ def _install(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
     monkeypatch.setattr(github, "request_bytes", fake.request_bytes)
 
 
-def _run() -> int:
-    return autofix.autofix("o/r", 5, "tok", interval=10, timeout=600)
+def _run(progress: autofix_start.Progress | None = None) -> int:
+    return autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress)
 
 
 def _push_run(fix_run_id: int = 7) -> dict[str, Any]:
-    return {"id": 8, "display_title": autofix.push_run_name(fix_run_id)}
+    return {"id": 8, "display_title": autofix_start.push_run_name(fix_run_id)}
 
 
 def test_waits_for_the_push_run_github_starts(
@@ -156,9 +156,12 @@ def test_waits_for_the_push_run_github_starts(
         push_runs=[{"status": "queued"}, _done(8, actor="github-actions[bot]")],
     )
     _install(monkeypatch, fake)
-    assert _run() == 0
+    progress = autofix_start.Progress()
+    assert _run(progress) == 0
+    assert progress.new_head == "bbb"
     captured = capsys.readouterr()
-    assert captured.out == "bbb\n"
+    # The command, not autofix(), prints the new head.
+    assert captured.out == ""
     assert captured.err == (
         f"Started fix.yml on feature: {FIX_PAGE}\n"
         f"Waiting for fix-push.yml: {PUSH_PAGE}\n"
@@ -178,7 +181,9 @@ def test_nothing_to_fix(
 ) -> None:
     fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[_push_run()]], push_runs=[_done(8)])
     _install(monkeypatch, fake)
-    assert _run() == 0
+    progress = autofix_start.Progress()
+    assert _run(progress) == 0
+    assert progress.new_head is None
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.endswith("PR Fixes found nothing to fix on feature at aaa\n")
@@ -211,7 +216,7 @@ def test_starts_the_push_run_if_github_does_not(
     fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[]], push_runs=[_done(8)])
     _install(monkeypatch, fake)
     assert _run() == 0
-    assert sum(slept) == autofix.PUSH_GRACE
+    assert sum(slept) == autofix_start.PUSH_GRACE
     assert "GitHub didn't start fix-push.yml for run 7, so starting it here\n" in capsys.readouterr().err
     assert fake.posts()[1][0] == "/actions/workflows/fix-push.yml/dispatches"
 
@@ -228,14 +233,14 @@ def test_failed_fix_run_still_goes_to_a_push_run(
         prs=[_pr()], fix_runs=[_done(7, "failure")], push_lists=[[_push_run()]], push_runs=[_done(8)], report=report
     )
     _install(monkeypatch, fake)
-    progress = autofix.Progress()
-    assert autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress) == 1
+    progress = autofix_start.Progress()
+    assert autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress) == 1
     assert capsys.readouterr().err == (
         f"Started fix.yml on feature: {FIX_PAGE}\n"
         f"fix.yml run 7 finished with conclusion failure, so it has nothing to push: {FIX_PAGE}\n"
         f"Waiting for fix-push.yml: {PUSH_PAGE}\n"
     )
-    assert progress == autofix.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=reported)
+    assert progress == autofix_start.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=reported)
 
 
 def test_starts_the_push_run_for_a_failed_fix_run_a_github_token_started(
@@ -264,8 +269,8 @@ def test_failed_push_run(
         prs=[_pr()], fix_runs=[_done(7)], push_lists=[[_push_run()]], push_runs=[_done(8, "failure")], report=report
     )
     _install(monkeypatch, fake)
-    progress = autofix.Progress()
-    assert autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress) == 1
+    progress = autofix_start.Progress()
+    assert autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress) == 1
     assert capsys.readouterr().err.endswith(
         f"fix-push.yml run 8 finished with conclusion failure, so the fixes may not have been pushed: {PUSH_PAGE}\n"
     )
@@ -284,11 +289,11 @@ def test_checks_the_report_job_when_waiting_for_the_push_run_fails(
         return fake.request(method, url, token, json_body=json_body)
 
     monkeypatch.setattr(github, "request", request)
-    progress = autofix.Progress()
+    progress = autofix_start.Progress()
     with pytest.raises(urllib.error.HTTPError) as caught:
-        autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress)
+        autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress)
     caught.value.close()
-    assert progress == autofix.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=reported)
+    assert progress == autofix_start.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=reported)
 
 
 def test_a_failed_report_lookup_keeps_the_wait_error(monkeypatch: pytest.MonkeyPatch, slept: list[float]) -> None:
@@ -300,9 +305,9 @@ def test_a_failed_report_lookup_keeps_the_wait_error(monkeypatch: pytest.MonkeyP
         return fake.request(method, url, token, json_body=json_body)
 
     monkeypatch.setattr(github, "request", request)
-    progress = autofix.Progress()
+    progress = autofix_start.Progress()
     with pytest.raises(urllib.error.HTTPError) as caught:
-        autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress)
+        autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, progress=progress)
     caught.value.close()
     assert caught.value.filename == PUSH_RUN
     assert progress.reported is False
@@ -318,7 +323,7 @@ def test_reads_no_jobs_when_the_fixes_were_pushed(monkeypatch: pytest.MonkeyPatc
 def test_reacts_to_the_comment_once_the_fix_run_starts(monkeypatch: pytest.MonkeyPatch, slept: list[float]) -> None:
     fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[_push_run()]], push_runs=[_done(8)])
     _install(monkeypatch, fake)
-    assert autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, comment_id=99) == 0
+    assert autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, comment_id=99) == 0
     assert [url for url, _ in fake.posts()] == [
         "/actions/workflows/fix.yml/dispatches",
         "/issues/comments/99/reactions",
@@ -344,31 +349,31 @@ def test_a_failed_reaction_only_warns(
     monkeypatch.setattr(github, "request", request)
     if actions is not None:
         monkeypatch.setenv("GITHUB_ACTIONS", actions)
-    assert autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, comment_id=99) == 0
+    assert autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, comment_id=99) == 0
     assert f"{prefix}Couldn't react to comment 99: HTTP Error 403: Forbidden\n" in capsys.readouterr().err
 
 
 def test_report() -> None:
     run = "https://github.com/o/r/actions/runs/1"
-    assert autofix.report(autofix.Progress(), run) == f"/autofix [couldn't start PR Fixes]({run}).\n"
-    assert autofix.report(autofix.Progress(fix_url=FIX_PAGE), run) == (
+    assert autofix.report(autofix_start.Progress(), run) == f"/autofix [couldn't start PR Fixes]({run}).\n"
+    assert autofix.report(autofix_start.Progress(fix_url=FIX_PAGE), run) == (
         f"/autofix started [PR Fixes]({FIX_PAGE}), but [couldn't start pushing its fixes]({run}).\n"
     )
-    assert autofix.report(autofix.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE), run) == (
+    assert autofix.report(autofix_start.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE), run) == (
         f"/autofix started [PR Fixes]({FIX_PAGE}), "
         f"but [PR Fixes Push]({PUSH_PAGE}) didn't report whether it pushed the fixes.\n"
     )
-    assert autofix.report(autofix.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=True), run) is None
+    assert autofix.report(autofix_start.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE, reported=True), run) is None
 
 
 def test_report_gives_the_reason_github_refused_a_run() -> None:
     run = "https://github.com/o/r/actions/runs/1"
-    assert autofix.report(autofix.Progress(refused="HTTP 403: Resource not accessible"), run) == (
+    assert autofix.report(autofix_start.Progress(refused="HTTP 403: Resource not accessible"), run) == (
         f"/autofix [couldn't start PR Fixes]({run}), as GitHub refused:\n\n"
         "```\nHTTP 403: Resource not accessible\n```\n"
     )
     # A fence longer than any run of backticks in the reason.
-    assert autofix.report(autofix.Progress(fix_url=FIX_PAGE, refused="a ```` b"), run) == (
+    assert autofix.report(autofix_start.Progress(fix_url=FIX_PAGE, refused="a ```` b"), run) == (
         f"/autofix started [PR Fixes]({FIX_PAGE}), but [couldn't start pushing its fixes]({run}), "
         "as GitHub refused:\n\n`````\na ```` b\n`````\n"
     )
@@ -397,11 +402,11 @@ def test_command_line_explains_a_fix_run_refused_for_the_lockfile(
     assert autofix.main(["5", "--comment-id", "99", "--report", str(report)]) == 1
     assert report.read_text() == (
         f"/autofix [couldn't start PR Fixes]({run}), as GitHub refused:\n\n```\n{LOCKFILE_REASON}\n```\n\n"
-        + autofix.LOCKFILE_FIX
+        + autofix_start.LOCKFILE_FIX
     )
-    assert "gh actions-lock" in autofix.LOCKFILE_FIX
+    assert "gh actions-lock" in autofix_start.LOCKFILE_FIX
     assert capsys.readouterr().err == (
-        f"::error::GitHub refused to start fix.yml on feature: {LOCKFILE_REASON}\n{autofix.LOCKFILE_FIX}\n"
+        f"::error::GitHub refused to start fix.yml on feature: {LOCKFILE_REASON}\n{autofix_start.LOCKFILE_FIX}\n"
     )
     # No run started, so nothing to react to.
     assert REACTIONS not in [url for _, url, _ in fake.calls]
@@ -443,7 +448,7 @@ def test_command_line_gives_the_reason_github_refused_the_push_run(
     ],
 )
 def test_api_message(detail: str, message: str) -> None:
-    assert autofix._api_message(detail) == message  # pyright: ignore[reportPrivateUsage]
+    assert autofix_start._api_message(detail) == message  # pyright: ignore[reportPrivateUsage]
 
 
 def test_find_push_run_reads_every_page_since_the_fix_run(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -457,16 +462,33 @@ def test_find_push_run_reads_every_page_since_the_fix_run(monkeypatch: pytest.Mo
         return {"workflow_runs": pages[url]}
 
     monkeypatch.setattr(github, "request", request)
-    assert autofix.find_push_run("o/r", "fix-push.yml", 7, "tok", "2026-11-20T22:00:00Z") == _push_run()
+    assert autofix_start.find_push_run("o/r", "fix-push.yml", 7, "tok", "2026-11-20T22:00:00Z") == _push_run()
     pages[f"{since}&page=2"] = []
-    assert autofix.find_push_run("o/r", "fix-push.yml", 7, "tok", "2026-11-20T22:00:00Z") is None
+    assert autofix_start.find_push_run("o/r", "fix-push.yml", 7, "tok", "2026-11-20T22:00:00Z") is None
 
 
 def test_starts_no_push_run_after_the_timeout(monkeypatch: pytest.MonkeyPatch, slept: list[float]) -> None:
     fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[]], push_runs=[])
     _install(monkeypatch, fake)
     with pytest.raises(TimeoutError, match="Gave up before starting fix-push.yml for run 7"):
-        autofix.autofix("o/r", 5, "tok", interval=10, timeout=60)
+        autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=60)
+    assert len(fake.posts()) == 1
+
+
+def test_starts_no_push_run_if_the_timeout_passes_while_it_reads_the_default_branch(
+    monkeypatch: pytest.MonkeyPatch, slept: list[float]
+) -> None:
+    fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[]], push_runs=[])
+    _install(monkeypatch, fake)
+
+    def slow_default_branch(repo: str, token: str) -> str:
+        # The deadline passes while it reads.
+        monkeypatch.setattr(autofix_start, "monotonic", lambda: float("inf"))
+        return "main"
+
+    monkeypatch.setattr(workflow_summaries, "default_branch", slow_default_branch)
+    with pytest.raises(TimeoutError, match="Gave up before starting fix-push.yml for run 7"):
+        autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600)
     assert len(fake.posts()) == 1
 
 
@@ -504,7 +526,7 @@ def test_command_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
         return 0
 
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    monkeypatch.setattr(autofix, "autofix", fake_autofix)
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
     assert autofix.main(["5", "--repo", "o/r", "--timeout", "2", "--interval", "3", "--workflow", "f.yml"]) == 0
     assert calls == [
         (
@@ -517,12 +539,24 @@ def test_command_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
                 "interval": 3.0,
                 "timeout": 120.0,
                 "comment_id": None,
-                "progress": autofix.Progress(),
+                "progress": autofix_start.Progress(),
                 "relock": None,
                 "relocked_run": None,
             },
         )
     ]
+    assert capsys.readouterr().out == ""
+
+
+def test_command_line_prints_the_new_head(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def fake_autofix(repo: str, pr: int, token: str, *, progress: autofix_start.Progress, **options: Any) -> int:
+        progress.new_head = "bbb"
+        return 0
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert autofix.main(["5", "--repo", "o/r"]) == 0
+    assert capsys.readouterr().out == "bbb\n"
 
 
 def _actions_env(monkeypatch: pytest.MonkeyPatch) -> str:
@@ -548,7 +582,7 @@ def test_command_line_writes_a_report_when_the_push_run_did_not(
     _install(monkeypatch, fake)
     report = tmp_path / "report.md"
     assert autofix.main(["5", "--comment-id", "99", "--report", str(report)]) == 1
-    assert report.read_text() == autofix.report(autofix.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE), run)
+    assert report.read_text() == autofix.report(autofix_start.Progress(fix_url=FIX_PAGE, push_url=PUSH_PAGE), run)
     assert REACTIONS in [url for _, url, _ in fake.calls]
 
 
@@ -804,7 +838,7 @@ def test_does_not_relock_a_second_time_when_retry_fails_at_set_up_job(
     err = capsys.readouterr().err
     assert (
         "fix.yml run 7 failed at Set up job: lockfile missing pin for astral-sh/setup-uv@v10.4.1\n"
-        + autofix.SETUP_LOCKFILE_FIX
+        + autofix_start.SETUP_LOCKFILE_FIX
     ) in err
     assert "Relocking" not in err
     assert [url for url, _ in fake.posts()] == [
@@ -937,10 +971,11 @@ def test_pushes_the_relock_then_runs_pr_fixes(
         )
     )
     _install(monkeypatch, fake)
-    assert autofix.autofix("o/r", 5, "tok", interval=10, timeout=600, relocked_run=3) == 0
-    captured = capsys.readouterr()
+    progress = autofix_start.Progress()
+    assert autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600, relocked_run=3, progress=progress) == 0
     # PR Fixes found nothing more, but the relock moved the branch on.
-    assert captured.out == "rrr\n"
+    assert progress.new_head == "rrr"
+    captured = capsys.readouterr()
     assert captured.err == (
         f"Waiting for fix-push.yml to push the relocked actions.lock: {RELOCK_PUSH_PAGE}\n"
         f"Started fix.yml on feature: {FIX_PAGE}\n"
@@ -993,7 +1028,7 @@ def test_reports_a_relock_that_pushed_nothing(
     assert autofix.main(["5", "--report", str(report), "--relocked", "3"]) == 1
     assert report.read_text() == (
         f"/autofix [couldn't start PR Fixes]({run}), as GitHub refused:\n\n```\n{LOCKFILE_REASON}\n```\n\n"
-        + autofix.LOCKFILE_FIX
+        + autofix_start.LOCKFILE_FIX
         + "\n"
         + note
     )
@@ -1016,7 +1051,7 @@ def test_reports_a_relock_and_a_second_refusal(
     assert autofix.main(["5", "--report", str(report), "--relocked", "3"]) == 1
     assert report.read_text() == (
         f"/autofix [couldn't start PR Fixes]({run}), as GitHub refused:\n\n```\n{LOCKFILE_REASON}\n```\n\n"
-        + autofix.LOCKFILE_FIX
+        + autofix_start.LOCKFILE_FIX
         + f"\n/autofix relocked `actions.lock` first, and [pushed it]({RELOCK_PUSH_PAGE}).\n"
     )
 

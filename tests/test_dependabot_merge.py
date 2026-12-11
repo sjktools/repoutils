@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import dependabot_merge, github, pr_checks
+from repoutils import autofix_start, dependabot_merge, github, pr_checks
 from repoutils.commands import dependabot_merge as command
 
 API = f"{github.API_URL}/repos/o/r"
@@ -385,6 +385,8 @@ def test_skips_an_unclean_pull_request_without_syncing_it(
     pull: Fake, reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake = FakeGitHub(monkeypatch, [pull])
+    # PR Fixes, on the pull request that conflicts, fails.
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 1)
     assert merge() == 1
     assert fake.changes == []
     assert f"- https://github.com/o/r/pull/1: {reason}" in capsys.readouterr().out
@@ -765,6 +767,7 @@ def test_leaves_the_title_to_github_unless_the_repository_takes_the_pull_request
 
 def test_waits_for_no_rebase_of_a_pull_request_someone_else_committed(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeGitHub(monkeypatch, [Fake(1, "h1", mergeable=["CONFLICTING"], committer="someone")])
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 1)
     assert merge() == 1
     assert 180 not in fake.slept
 
@@ -900,3 +903,265 @@ def test_ignores_dependabots_own_runs_but_not_other_dynamic_runs_on_the_default_
     FakeGitHub(monkeypatch, [], polls={"m1": [[*PASSED, codeql]]}, workflow_runs=workflow_runs)
     assert merge() == 1
     assert "- Analyze (python): failure" in capsys.readouterr().err
+
+
+def test_autofix_resolves_conflicting_non_rebasable_pull_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    fake = FakeGitHub(monkeypatch, [pull])
+    calls: list[tuple[str, int, str, float, float]] = []
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        calls.append((repo, pr, token, interval, timeout))
+        pull.head, pull.mergeable, pull.reads = "h1+m1", ["UNKNOWN", "MERGEABLE"], 0
+        return 0
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge("--timeout", "900") == 0
+    assert calls == [("o/r", 1, "tok", 20.0, 900.0)]
+    assert [c[1] for c in merges(fake)] == ["/pulls/1/merge"]
+    assert merges(fake)[0][2]["sha"] == "h1+m1"
+    out = capsys.readouterr().out
+    assert "Running autofix on https://github.com/o/r/pull/1 to resolve its conflict with main\n" in out
+    assert "Autofix moved https://github.com/o/r/pull/1 to h1+m1\n" in out
+
+
+def test_autofix_does_not_run_on_rebasable_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeGitHub(monkeypatch, [Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT])])
+
+    def fail(*args: Any, **options: Any) -> int:
+        raise AssertionError("autofix should not run on an untouched Dependabot pull request")
+
+    monkeypatch.setattr(autofix_start, "autofix", fail)
+    assert merge("--rebase-grace", "0") == 1
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [
+        Fake(
+            1,
+            "h1",
+            mergeable=["CONFLICTING"],
+            commit_authors=[BOT, "github-actions[bot]"],
+            threads=[["https://github.com/o/r/pull/1#discussion_r1"]],
+        ),
+        Fake(
+            1,
+            "h1",
+            mergeable=["CONFLICTING"],
+            commit_authors=[BOT, "github-actions[bot]"],
+            changes_requested=["reviewer"],
+        ),
+        Fake(
+            1,
+            "h1",
+            mergeable=["CONFLICTING"],
+            commit_authors=[BOT, "github-actions[bot]"],
+            base="other",
+        ),
+    ],
+)
+def test_autofix_skips_blocked_or_retargeted_conflicting_pull_request(
+    pull: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeGitHub(monkeypatch, [pull])
+
+    def fail(*args: Any, **options: Any) -> int:
+        raise AssertionError("autofix should not run on a blocked or retargeted pull request")
+
+    monkeypatch.setattr(autofix_start, "autofix", fail)
+    assert merge() == 1
+
+
+def test_autofix_dry_run_dispatches_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGitHub(
+        monkeypatch, [Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])]
+    )
+
+    def fail(*args: Any, **options: Any) -> int:
+        raise AssertionError("a dry run should not run autofix")
+
+    monkeypatch.setattr(autofix_start, "autofix", fail)
+    assert merge("--dry-run") == 0
+    assert fake.changes == []
+    assert "Would run autofix on https://github.com/o/r/pull/1 to resolve its conflict with main" in (
+        capsys.readouterr().out
+    )
+
+
+def test_autofix_failure_skips_pull_request_and_merges_next(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pulls = [
+        Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"]),
+        Fake(2, "h2+m1"),
+    ]
+    fake = FakeGitHub(monkeypatch, pulls)
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 1)
+    assert merge() == 1
+    assert [c[1] for c in merges(fake)] == ["/pulls/2/merge"]
+    assert "- https://github.com/o/r/pull/1: it conflicts with main (autofix failed)\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RuntimeError("GitHub refused to start fix.yml"), "GitHub refused to start fix.yml"),
+        (
+            autofix_start.LockfileRefused("GitHub refused: Invalid dependency lockfile\nRun gh actions-lock."),
+            "GitHub refused: Invalid dependency lockfile",
+        ),
+        (ValueError("PR #1 is from a fork"), "PR #1 is from a fork"),
+        (TimeoutError("timed out waiting for fix.yml"), "timed out waiting for fix.yml"),
+        (urllib.error.URLError("Bad Gateway"), "<urlopen error Bad Gateway>"),
+        (RuntimeError(""), "RuntimeError"),
+    ],
+)
+def test_autofix_exception_skips_pull_request(
+    error: Exception, expected: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    FakeGitHub(monkeypatch, [Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])])
+
+    def raise_error(*args: Any, **options: Any) -> int:
+        raise error
+
+    monkeypatch.setattr(autofix_start, "autofix", raise_error)
+    assert merge() == 1
+    assert f"- https://github.com/o/r/pull/1: it conflicts with main ({expected})\n" in capsys.readouterr().out
+
+
+def test_autofix_no_head_change_skips_pull_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    FakeGitHub(monkeypatch, [Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])])
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 0)
+    assert merge() == 1
+    assert "- https://github.com/o/r/pull/1: it conflicts with main (autofix pushed no changes)\n" in (
+        capsys.readouterr().out
+    )
+
+
+def test_autofix_runs_at_most_once_per_base_commit(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+    calls: list[int] = []
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        calls.append(pr)
+        # Moves head, but PR still conflicts with the same base.
+        pull.head = "h2"
+        return 0
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge() == 1
+    assert calls == [1]
+    assert "- https://github.com/o/r/pull/1: it conflicts with main\n" in capsys.readouterr().out
+
+
+def test_autofix_restarts_when_default_branch_moves(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    fake = FakeGitHub(monkeypatch, [pull])
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        pull.head, pull.mergeable, pull.reads = "h1+m1", ["MERGEABLE"], 0
+        fake.main = "m2"
+        return 0
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge() == 0
+    assert merges(fake)[-1][2]["sha"] == "h1+m1+m2"
+    out = capsys.readouterr().out
+    assert "main moved while autofix ran, so it starts again\n" in out
+    assert "Waiting for the checks on main at m2\n" in out
+
+
+def test_autofix_skips_pull_request_that_closes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        pull.state = "closed"
+        return 0
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge() == 0
+    assert "Skipped #1: https://github.com/o/r/pull/1 is no longer open\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (urllib.error.URLError("Bad Gateway"), "<urlopen error Bad Gateway>"),
+        (RuntimeError("too many redirects for GET x"), "too many redirects for GET x"),
+    ],
+)
+def test_autofix_skips_pull_request_whose_new_head_it_cannot_read(
+    error: Exception, detail: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+    monkeypatch.setattr(autofix_start, "autofix", lambda *args, **options: 0)
+
+    def head(repo: str, token: str, number: int) -> str:
+        raise error
+
+    monkeypatch.setattr(dependabot_merge, "head", head)
+    assert merge() == 1
+    assert f"- https://github.com/o/r/pull/1: it conflicts with main (couldn't read the new head: {detail})\n" in (
+        capsys.readouterr().out
+    )
+
+
+def test_autofix_failure_starts_again_when_default_branch_moved(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    fake = FakeGitHub(monkeypatch, [pull])
+    calls: list[str] = []
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        calls.append(fake.main)
+        fake.main = "m2"
+        return 1
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    assert merge() == 1
+    # It tried again at the new commit of main, then skipped the pull request.
+    assert calls == ["m1", "m2"]
+    out = capsys.readouterr().out
+    assert (
+        "Autofix failed on https://github.com/o/r/pull/1 (autofix failed), "
+        "and main moved meanwhile, so it starts again\n"
+    ) in out
+    assert "Waiting for the checks on main at m2\n" in out
+
+
+def test_autofix_expects_the_checks_of_the_head_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    pull = Fake(1, "h1", mergeable=["CONFLICTING"], commit_authors=[BOT, "github-actions[bot]"])
+    FakeGitHub(monkeypatch, [pull])
+
+    def fake_autofix(repo: str, pr: int, token: str, *, interval: float, timeout: float) -> int:
+        pull.head, pull.mergeable, pull.reads = "h1+m1", ["MERGEABLE"], 0
+        return 0
+
+    waited: list[tuple[str, set[str]]] = []
+    wait_pull = command.Merger._wait_pull
+
+    def spy(self: command.Merger, pull: Any, sha: str, expected: set[str], deadline: float) -> Any:
+        waited.append((sha, expected))
+        return wait_pull(self, pull, sha, expected, deadline)
+
+    monkeypatch.setattr(autofix_start, "autofix", fake_autofix)
+    monkeypatch.setattr(command.Merger, "_wait_pull", spy)
+    assert merge() == 0
+    assert waited == [("h1+m1", {"test", "lint", "review"})]

@@ -27,7 +27,12 @@ with some left, giving the reason for each. A pull request it skipped stays
 skipped until its head changes, such as when Dependabot rebases it. Before it
 gives up on a conflicting pull request that only --author has pushed to, it
 waits --rebase-grace seconds for Dependabot to rebase it, as Dependabot does
-by itself after a merge, and with --ask-rebase, asks it to. It keeps no state
+by itself after a merge, and with --ask-rebase, asks it to. For a conflicting
+pull request that Dependabot won't rebase, and that no review keeps from
+merging, it runs the project's PR Fixes workflow (fix.yml and fix-push.yml),
+at most once for each commit of the default branch, to resolve lock-file-only
+conflicts, then looks at the new head, and skips the pull request if that
+fails or pushes nothing. It keeps no state
 outside GitHub, so it can be stopped at any point and run again.
 Stdlib-only, like every repoutils module."""
 
@@ -40,7 +45,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic, sleep
-from typing import Any, TextIO
+from typing import Any
 
 from repoutils import dependabot_merge, github, pr_checks, workflow_summaries
 from repoutils.dependabot_merge import Closed, Pull
@@ -61,7 +66,7 @@ class Step(Enum):
 
     # The default branch moved, so it waits for that branch's checks again.
     AGAIN = "again"
-    # With --dry-run, it found a pull request that it would sync or merge.
+    # With --dry-run, it found a pull request that it would sync, merge or run PR Fixes on.
     WOULD = "would"
 
 
@@ -94,6 +99,9 @@ class Merger:
     required: list[pr_checks.Required] = field(default_factory=list[pr_checks.Required])
     skipped: dict[int, Skip] = field(default_factory=dict[int, Skip])
     merged: list[int] = field(default_factory=list[int])
+    autofixed: set[tuple[int, str]] = field(default_factory=set[tuple[int, str]])
+    # The check names to expect on the head that autofix pushed, from the head before it, as after a sync.
+    autofix_expected: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
 
     @property
     def branch(self) -> str:
@@ -163,7 +171,7 @@ class Merger:
                 continue
             if outcome.failed:
                 print(f"Stopped, as these checks failed on {self.branch} at {sha}:", file=sys.stderr)
-                _print_checks(outcome.failed)
+                dependabot_merge.print_checks(outcome.failed)
                 return None
             if outcome.timed_out:
                 raise TimeoutError(
@@ -175,20 +183,6 @@ class Merger:
             else:
                 print(f"No checks ran on {self.branch} at {sha}")
             return sha
-
-    def open_pulls(self) -> list[dict[str, Any]]:
-        """The open, non-draft pull requests by author into the default branch, oldest first."""
-        base = urllib.parse.quote(self.branch, safe="")
-        url = f"{github.API_URL}/repos/{self.repo}/pulls?state=open&base={base}&sort=created&direction=asc"
-        found: list[dict[str, Any]] = []
-        page = 1
-        while True:
-            batch: list[dict[str, Any]] = github.request("GET", f"{url}&per_page=100&page={page}", self.token)
-            # A deleted account's pull request has a null user.
-            found += [p for p in batch if (p["user"] or {}).get("login") == self.author and not p["draft"]]
-            if len(batch) < 100:
-                return found
-            page += 1
 
     def _wait_pull(self, pull: Pull, sha: str, expected: set[str], deadline: float) -> pr_checks.Outcome:
         """The checks on pull at sha once they've finished, re-running failed
@@ -213,17 +207,55 @@ class Merger:
             )
         return outcome
 
+    def _conflict(self, pull: Pull, base: str) -> Skip | Step:
+        """Run autofix on pull, which conflicts with the default branch at
+        base, if Dependabot won't rebase it, nothing else blocks it, and it
+        hasn't already at base. Raises HeadChanged once autofix moves the head,
+        and returns Step.AGAIN if the default branch moved meanwhile."""
+        rebasable = dependabot_merge.untouched(self.repo, self.token, pull.number, self.author)
+        if (
+            not rebasable
+            and pull.base == self.branch
+            and not pull.blocker()
+            and (pull.number, base) not in self.autofixed
+        ):
+            if self.dry_run:
+                print(
+                    f"Would run autofix on {pull.url} to resolve its conflict with {self.branch}, "
+                    "wait for its checks, and merge it if they pass"
+                )
+                return Step.WOULD
+            self.autofixed.add((pull.number, base))
+            expected = self._names(pull.head)
+            print(f"Running autofix on {pull.url} to resolve its conflict with {self.branch}")
+            try:
+                new_head = dependabot_merge.run_autofix(
+                    self.repo, self.token, pull, interval=self.poll, timeout=self.timeout
+                )
+            except dependabot_merge.AutofixFailed as e:
+                if self._commit(self.branch)["sha"] != base:
+                    print(f"Autofix failed on {pull.url} ({e}), and {self.branch} moved meanwhile, so it starts again")
+                    return Step.AGAIN
+                return Skip(pull.head, f"it conflicts with {self.branch} ({e})")
+            print(f"Autofix moved {pull.url} to {new_head}")
+            self.autofix_expected[new_head] = expected
+            if self._commit(self.branch)["sha"] != base:
+                print(f"{self.branch} moved while autofix ran, so it starts again")
+                return Step.AGAIN
+            raise HeadChanged(f"autofix moved the head from {pull.head} to {new_head}")
+        return Skip(pull.head, "it conflicts with " + self.branch, rebasable)
+
     def attempt(self, number: int, base: str) -> Skip | Step | str:
         """Work on pull request number with the default branch at base. Return
         why it's unclean, the commit it merged as, Step.AGAIN if the default
-        branch moved, or with --dry-run, Step.WOULD once it would sync or merge."""
+        branch moved, or with --dry-run, Step.WOULD once it would sync, merge or
+        run PR Fixes."""
         pull = dependabot_merge.read(self.repo, self.token, number)
         print(f"Looking at {pull.url} ({pull.title}) at {pull.head}")
         if pull.state != "OPEN":
             raise Closed(f"{pull.url} is no longer open")
         if pull.mergeable == "CONFLICTING":
-            rebasable = dependabot_merge.untouched(self.repo, self.token, number, self.author)
-            return Skip(pull.head, "it conflicts with " + self.branch, rebasable)
+            return self._conflict(pull, base)
         if pull.mergeable != "MERGEABLE":
             return Skip(pull.head, "GitHub didn't work out whether it conflicts")
         if pull.base != self.branch:
@@ -244,12 +276,12 @@ class Merger:
                 return Skip(pull.head, str(e))
             print(f"Synced {pull.url} with {self.branch}, so its head is now {sha}")
         else:
-            expected = set()
+            expected = self.autofix_expected.pop(sha, set())
         print(f"Waiting for the checks on {pull.url} at {sha}")
         outcome = self._wait_pull(pull, sha, expected, deadline)
         if outcome.failed:
             print(f"These checks failed on {pull.url} at {sha}:")
-            _print_checks(outcome.failed, sys.stdout)
+            dependabot_merge.print_checks(outcome.failed, sys.stdout)
             return Skip(sha, "checks failed: " + ", ".join(c.name for c in outcome.failed))
         if outcome.timed_out:
             return Skip(sha, f"its checks didn't finish within {self.timeout:g} seconds: {', '.join(outcome.waiting)}")
@@ -317,19 +349,9 @@ class Merger:
         sleep(self.rebase_grace)
         return True
 
-    def _find_own_suite(self) -> int | None:
-        """The ID of the check suite of the GitHub Actions run it runs in, if
-        that run is in repo, else None."""
-        run_id = os.environ.get("GITHUB_RUN_ID")
-        if not run_id or os.environ.get("GITHUB_REPOSITORY", "").lower() != self.repo.lower():
-            return None
-        url = f"{github.API_URL}/repos/{self.repo}/actions/runs/{urllib.parse.quote(run_id, safe='')}"
-        suite: int = github.request("GET", url, self.token)["check_suite_id"]
-        return suite
-
     def run(self) -> int:
         self.settings = github.request("GET", f"{github.API_URL}/repos/{self.repo}", self.token)
-        self.own_suite = self._find_own_suite()
+        self.own_suite = dependabot_merge.find_own_suite(self.repo, self.token)
         rules = pr_checks.branch_rules(self.repo, self.token, self.branch)
         if any(r.get("type") == "merge_queue" for r in rules):
             raise RuntimeError(f"{self.branch} requires a merge queue, which dependabot-merge doesn't use")
@@ -338,7 +360,7 @@ class Merger:
         while True:
             if (base := self.wait_main()) is None:
                 return 1
-            pulls = self.open_pulls()
+            pulls = dependabot_merge.open_pulls(self.repo, self.token, self.branch, self.author)
             if not pulls:
                 merged = f", after merging {_count(len(self.merged), 'pull request')}" if self.merged else ""
                 print(f"No open pull requests by {self.author} are left{merged}")
@@ -353,7 +375,7 @@ class Merger:
                 print(f"Skipped #{number}: {outcome.reason}")
                 self.skipped[number] = outcome
             else:
-                pulls = self.open_pulls()
+                pulls = dependabot_merge.open_pulls(self.repo, self.token, self.branch, self.author)
                 # A pull request that opened, or moved, since it listed them is one to look at, and with
                 # none left, it exits 0 once it's back at the top.
                 if not pulls or any(
@@ -376,12 +398,6 @@ def _count(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
-def _print_checks(failed: list[pr_checks.Check], file: TextIO | None = None) -> None:
-    """Print each check in failed on a line of its own, to file (default: stderr)."""
-    for check in failed:
-        print(f"- {check.name}: {check.detail}" + (f" {check.url}" if check.url else ""), file=file or sys.stderr)
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="repoutils dependabot-merge",
@@ -391,9 +407,10 @@ def _parser() -> argparse.ArgumentParser:
             "and Workflows write to sync or merge a pull request that changes a file in .github/workflows. "
             "gh's token has that only with the workflow scope, which `gh auth refresh --scopes workflow` adds. "
             "A GITHUB_TOKEN in Actions can't have it, and a merge made with one starts no workflow on the default "
-            "branch. With --retries, it also needs Actions write, and on a private repository or in a GitHub Actions "
-            "run, Actions read, to read workflow runs and find the run's own jobs. A token that can bypass the "
-            "rulesets may merge despite unmet rules, so the command's own checks are the gate."
+            "branch. To run PR Fixes on a conflicting pull request, or with --retries, it also needs Actions write, "
+            "and on a private repository or in a GitHub Actions run, Actions read, to read workflow runs and find "
+            "the run's own jobs. A token that can bypass the rulesets may merge despite unmet rules, so the "
+            "command's own checks are the gate."
         ),
     )
     parser.add_argument(
@@ -451,7 +468,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="sync and merge nothing: stop at the first pull request it would sync or merge, and exit 0",
+        help="sync, merge and run PR Fixes on nothing: stop at the first pull request it would sync, merge or run "
+        "PR Fixes on, and exit 0",
     )
     return parser
 

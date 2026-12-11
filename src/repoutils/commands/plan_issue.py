@@ -6,7 +6,8 @@ Requires ``gh`` (for cloning) on ``PATH``, and an authenticated ``agy`` on
 microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
-without picking up another repository's ``comment-prefix`` setting.
+without picking up another repository's ``comment-prefix`` setting. It ends with
+a footer saying that agy wrote it, and with which model.
 
 Unless given ``--include-untrusted`` (consider pairing with ``--isolate``), it
 refuses an issue opened by anyone other than the repository's owner, members and
@@ -46,9 +47,13 @@ def plan_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
     return agent_comments.marker(marker_name)
 
 
-def format_plan_comment(marker: str, commit: str, plan_md: str) -> str:
-    """Format a plan comment body with its marker and recorded commit SHA."""
-    return agent_comments.format_comment(marker, PLAN_COMMIT_KIND, commit, plan_md)
+def format_plan_comment(
+    marker: str, commit: str, plan_md: str, *, model: issue_agent.AgyModel | None = None, command: str = "plan-issue"
+) -> str:
+    """Format a plan comment body with its marker, recorded commit SHA, and a
+    footer naming ``model`` and the ``command`` that ran agy."""
+    footer = agent_comments.footer(command, model)
+    return agent_comments.format_comment(marker, PLAN_COMMIT_KIND, commit, plan_md, footer_text=footer)
 
 
 def extract_plan_commit(body: str, marker: str) -> str | None:
@@ -139,9 +144,11 @@ def generate_plan(
     agy_cmd: list[str],
     msb_cmd: Sequence[str],
     dangerously_skip_permissions: bool,
-) -> tuple[str, str]:
+    ask_model: bool,
+) -> tuple[str, str, issue_agent.AgyModel | None]:
     """Clone ``repo`` into a temporary directory, run Antigravity to generate a
-    plan, and return ``(plan_md, head_commit)``."""
+    plan, and return ``(plan_md, head_commit, model)``, asking agy for its model
+    only if ``ask_model``."""
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
 
@@ -158,7 +165,7 @@ def generate_plan(
         isolated_note = ", isolated in microsandbox" if args.isolate else ""
         print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
         prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
-        plan_md = issue_agent.run_antigravity(
+        agy_run = issue_agent.run_antigravity_result(
             repo_dir,
             prompt,
             model=args.model,
@@ -172,8 +179,9 @@ def generate_plan(
             setup=setup,
             memory=memory,
             msb_cmd=msb_cmd,
+            ask_model=ask_model,
         )
-    return plan_md, commit
+    return agy_run.response, commit, agy_run.model
 
 
 def ensure_plan(
@@ -217,7 +225,7 @@ def ensure_plan(
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
     resolved_author = None if args.dry_run else github.comment_author(args.author, token)
     plan_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
-    plan_md, plan_commit = generate_plan(
+    plan_md, plan_commit, model = generate_plan(
         repo,
         plan_context,
         args=args,
@@ -225,8 +233,10 @@ def ensure_plan(
         msb_cmd=msb_cmd,
         # As for implementation, --isolate always passes it, which the read-only microVM makes safe.
         dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
+        # An unposted plan on a dry run needs no footer.
+        ask_model=not args.dry_run,
     )
-    plan_body = format_plan_comment(marker, plan_commit, plan_md)
+    plan_body = format_plan_comment(marker, plan_commit, plan_md, model=model, command="implement-issue --plan")
     if args.dry_run:
         print(f"Dry run: passing unposted plan for {repo}#{number} directly to implementation.", file=sys.stderr)
         kept = [c for c in prompt_comments if not (c.get("body") or "").startswith(marker)]
@@ -340,13 +350,15 @@ def _run(args: argparse.Namespace) -> int:
     if args.isolate:
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
-    plan_md, commit = generate_plan(
+    plan_md, commit, model = generate_plan(
         repo,
         issue_context,
         args=args,
         agy_cmd=agy_cmd,
         msb_cmd=msb_cmd,
         dangerously_skip_permissions=args.dangerously_skip_permissions,
+        # A dry run prints no footer.
+        ask_model=not args.dry_run,
     )
 
     if args.dry_run:
@@ -358,7 +370,7 @@ def _run(args: argparse.Namespace) -> int:
         repo,
         number,
         marker,
-        format_plan_comment(marker, commit, plan_md),
+        format_plan_comment(marker, commit, plan_md, model=model),
         token,
         mode=args.post_mode,
         author=resolved_author,

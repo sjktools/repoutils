@@ -119,9 +119,10 @@ GROUPS: dict[str, list[Command]] = {
         Command("check-install", "check_install", "Check a wheel or a released version installs and gives its commit"),
         Command("version", "version", "Print repoutils' version, the commit it was built from, and where it runs"),
     ],
-    "Antigravity": [
+    "AI tools": [
         Command("agy-sandbox", "agy_sandbox", "Initialize the agy-auth microsandbox volume and launch Antigravity"),
         Command("agy-usage", "agy_usage", "Print Antigravity usage, optionally as pretty-printed JSON or in a sandbox"),
+        Command("codex-usage", "codex_usage", "Print Codex usage, optionally as pretty-printed JSON"),
     ],
 }
 

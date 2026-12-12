@@ -125,12 +125,13 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-install`](docs/commands.md#check-install) | Installs a wheel or a released version, and fails unless it has a `build_info.json` file with a commit. |
 | [`version`](docs/commands.md#version) | Prints the version of repoutils, the Git commit it was built from, and where it is installed. |
 
-### Antigravity
+### AI tools
 
 | Command | What it does |
 | --- | --- |
 | [`agy-sandbox`](docs/commands.md#agy-sandbox) | Initializes the `agy-auth` microsandbox volume, and runs Antigravity in `microsandbox`. |
 | [`agy-usage`](docs/commands.md#agy-usage) | Runs Antigravity's `/usage` command on the host, or inside `agy-sandbox`. |
+| [`codex-usage`](docs/commands.md#codex-usage) | Collects OpenAI Codex CLI account, rate limit and usage data from `codex app-server`. |
 
 [Commands](docs/commands.md) describes each command in full, with the GitHub token that it needs.
 

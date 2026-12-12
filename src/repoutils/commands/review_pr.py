@@ -26,20 +26,27 @@ names on the default branch (by default ``github-actions[bot]``)."""
 
 import argparse
 import os
+import re
 import shlex
 import sys
 import tempfile
 from collections.abc import Collection, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from repoutils import agent_comments, agent_output, agent_trust, checkout, github, issue_agent
+from repoutils import agent_comments, agent_output, agent_trust, checkout, config, github, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
 PROG = "repoutils review-pr"
 DEFAULT_MARKER_NAME = "pr-review"
 REVIEW_COMMIT_KIND = "review-commit"
+REVIEW_CONTEXT_KIND = "review-context"
+_CONTEXT_RE = re.compile(
+    rf"^<!-- {re.escape(config.DEFAULT_COMMENT_PREFIX)}-{REVIEW_CONTEXT_KIND}: "
+    r"base=(?P<base>\S+) read=(?P<read>\S+) untrusted=(?P<untrusted>yes|no) -->$"
+)
 PR_REVIEW_START = "BEGIN-PR-REVIEW"
 PR_REVIEW_END = "END-PR-REVIEW"
 
@@ -84,12 +91,44 @@ def review_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
     return agent_comments.marker(marker_name)
 
 
+class ReviewContext(NamedTuple):
+    """What a review read, beyond its commit, which ``--skip-if-current`` compares: the base branch,
+    the time it read the pull request (before any of its comments), and whether it included untrusted authors."""
+
+    base_ref: str
+    read_at: str
+    include_untrusted: bool
+
+    def line(self) -> str:
+        untrusted = "yes" if self.include_untrusted else "no"
+        return (
+            f"<!-- {config.DEFAULT_COMMENT_PREFIX}-{REVIEW_CONTEXT_KIND}: "
+            f"base={self.base_ref} read={self.read_at} untrusted={untrusted} -->"
+        )
+
+
+def read_time() -> str:
+    """The time now, to the second below, as GitHub gives times."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def format_review_comment(
-    marker: str, commit: str, review_md: str, *, model: issue_agent.AgyModel | None = None
+    marker: str, commit: str, review_md: str, *, context: ReviewContext, model: issue_agent.AgyModel | None = None
 ) -> str:
-    """Format a review comment body with its marker, recorded commit SHA, and a footer naming ``model``."""
+    """Format a review comment body with its marker, recorded commit SHA and ``context``,
+    and a footer naming ``model``."""
     footer = agent_comments.footer("review-pr", model)
-    return agent_comments.format_comment(marker, REVIEW_COMMIT_KIND, commit, review_md, footer_text=footer)
+    body = f"{context.line()}\n{review_md}"
+    return agent_comments.format_comment(marker, REVIEW_COMMIT_KIND, commit, body, footer_text=footer)
+
+
+def extract_review_context(body: str) -> ReviewContext | None:
+    """Return the context that a marked review comment records on its third line, or None."""
+    lines = body.splitlines()
+    match = _CONTEXT_RE.match(lines[2]) if len(lines) > 2 else None
+    if match is None:
+        return None
+    return ReviewContext(match["base"], match["read"], match["untrusted"] == "yes")
 
 
 def extract_review_commit(body: str, marker: str) -> str | None:
@@ -224,12 +263,15 @@ def check_review_current(
     marker: str,
     head_sha: str | None,
     pr_last_edited_at: str | None,
+    base_ref: str,
+    include_untrusted: bool,
     linked_issues: Sequence[LinkedIssue] = (),
     trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
 ) -> tuple[dict[str, Any] | None, str]:
     """Return ``(review_comment, reason)`` if a current trusted review exists, else ``(None, reason)``.
 
-    It is current if it reviewed ``head_sha``, and nothing that goes into the prompt has changed since:
+    It is current if it reviewed ``head_sha`` against ``base_ref``, with the same ``include_untrusted``,
+    and nothing that goes into the prompt has changed since it read the pull request:
     the description, the relevant comments and reviews with a body, and the linked issues and their comments."""
     review = agent_comments.latest(comments, marker, trusted_bots=trusted_bots)
     if review is None:
@@ -241,9 +283,18 @@ def check_review_current(
         return None, "pull request has no head commit"
     if review_commit != head_sha:
         return None, f"pull request head moved from {review_commit[:12]} to {head_sha[:12]}"
-    review_time = agent_comments.item_time(review)
+    context = extract_review_context(str(review.get("body") or ""))
+    if context is None:
+        return None, "existing review has no recorded context"
+    if context.base_ref != base_ref:
+        return None, f"base branch changed from {context.base_ref} to {base_ref}"
+    if context.include_untrusted != include_untrusted:
+        made = "with" if context.include_untrusted else "without"
+        return None, f"existing review was made {made} --include-untrusted"
+    # The time it read the pull request, as a comment posted while agy ran isn't in its prompt.
+    review_time = agent_comments.parse_timestamp(context.read_at)
     if review_time is None:
-        return None, "existing review has no valid timestamp"
+        return None, "existing review has no valid read time"
     edits = [(pr_last_edited_at, "pull request description was edited after the review")]
     edits += [
         (linked.last_edited_at, "linked issue description was edited after the review") for linked in linked_issues
@@ -447,6 +498,7 @@ def _run(args: argparse.Namespace) -> int:
     marker = review_marker(args.marker_name)
 
     print(f"Checking pull request {repo}#{number}...", file=sys.stderr)
+    read_at = read_time()
     pr, comments, reviews, review_comments = fetch_open_pr(repo, number, token)
     trusted_bots = agent_trust.repo_trusted_bots(repo, token)
     prompt_comments = agent_trust.prompt_comments(
@@ -482,6 +534,8 @@ def _run(args: argparse.Namespace) -> int:
             marker=marker,
             head_sha=pr_head_sha,
             pr_last_edited_at=last_edited_at,
+            base_ref=str(pr["base"]["ref"]),
+            include_untrusted=args.include_untrusted,
             linked_issues=linked_issues,
             trusted_bots=trusted_bots,
         )
@@ -566,7 +620,8 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Posting review to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    comment_body = format_review_comment(marker, head_sha, review_md, model=agy_run.model)
+    context = ReviewContext(base_ref, read_at, args.include_untrusted)
+    comment_body = format_review_comment(marker, head_sha, review_md, context=context, model=agy_run.model)
     hidden = github.post_marked_comment(
         repo, number, marker, comment_body, token, mode=args.post_mode, author=resolved_author
     )
@@ -615,7 +670,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--skip-if-current",
         action="store_true",
-        help="Skip reviewing if a trusted comment already holds a current review for the pull request's head commit",
+        help="Skip reviewing if a trusted comment already holds a current review for the pull request's head commit "
+        "and base branch, with the same --include-untrusted, and nothing it read has changed since",
     )
     parser.add_argument(
         "--author",

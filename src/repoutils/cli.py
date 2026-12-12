@@ -94,6 +94,7 @@ GROUPS: dict[str, list[Command]] = {
         Command("wait-for-base-coverage", "wait_for_base_coverage", "Wait for a PR base's coverage/project status"),
         Command("post-screenshots", "post_screenshots", "Post screenshots to a PR as a comment"),
         Command("recreate-pr", "recreate_pr", "Recreate a PR as a draft and close the original"),
+        Command("review-pr", "review_pr", "Review a PR with agy and post the review as a comment"),
     ],
     "Issues": [
         Command("plan-issue", "plan_issue", "Plan an issue with agy and post the plan as a comment"),

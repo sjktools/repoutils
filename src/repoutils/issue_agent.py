@@ -1,8 +1,9 @@
-"""The code that commands running Antigravity (``agy``) on a GitHub issue share.
+"""The code that commands running Antigravity (``agy``) on a GitHub issue or pull request share.
 
-It reads the issue and its comments, keeps text from people the repository
-trusts, runs ``agy`` headless (directly, or in a microsandbox VM), and logs the
-progress in its stream-json output. ``plan-issue`` and ``implement-issue`` use it."""
+It parses issue and pull request URLs, reads the issue and its comments, runs
+``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
+its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it.
+``agent_trust`` decides whose text goes into the prompt."""
 
 import contextlib
 import errno
@@ -15,16 +16,15 @@ import sys
 import time
 from collections.abc import Generator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 from repoutils import github
 from repoutils.commands import agy_sandbox
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
+PR_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/pull/(\d+)(?:/(?:files|commits|checks))?/?$")
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
-# The author associations whose issues and comments go into the prompt.
-TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # Parameter keys in agy's tool_info.parameters to surface in progress logs, in priority order.
 TOOL_DETAIL_KEYS = (
     "CommandLine",
@@ -43,24 +43,37 @@ PATH_DETAIL_KEYS = frozenset({"Path", "TargetFile", "AbsolutePath", "DirectoryPa
 MAX_TOOL_DETAIL_LEN = 120
 
 
-def parse_issue_url(url: str) -> tuple[str, int]:
-    """Return ``('owner/repo', issue_number)`` from a GitHub issue URL."""
+def _parse_github_url(url: str, *, pattern: re.Pattern[str], kind: str, example: str) -> tuple[str, int]:
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or parsed.netloc.lower() not in {
         "github.com",
         "www.github.com",
     }:
-        raise ValueError(f"Not a GitHub issue URL: {url}")
+        raise ValueError(f"Not a GitHub {kind} URL: {url}")
 
-    match = ISSUE_URL_RE.match(parsed.path)
+    match = pattern.match(parsed.path)
     if not match:
-        raise ValueError(f"Expected URL of the form https://github.com/owner/repo/issues/123, got: {url}")
+        raise ValueError(f"Expected URL of the form {example}, got: {url}")
 
     owner, repo, number = match.groups()
     if repo in {".", ".."}:
         raise ValueError(f"Invalid repository name in URL: {url}")
     return f"{owner}/{repo}", int(number)
+
+
+def parse_issue_url(url: str) -> tuple[str, int]:
+    """Return ``('owner/repo', issue_number)`` from a GitHub issue URL."""
+    return _parse_github_url(
+        url, pattern=ISSUE_URL_RE, kind="issue", example="https://github.com/owner/repo/issues/123"
+    )
+
+
+def parse_pr_url(url: str) -> tuple[str, int]:
+    """Return ``('owner/repo', pr_number)`` from a GitHub pull request URL."""
+    return _parse_github_url(
+        url, pattern=PR_URL_RE, kind="pull request", example="https://github.com/owner/repo/pull/123"
+    )
 
 
 def run_cmd(
@@ -99,36 +112,6 @@ def fetch_open_issue(repo: str, number: int, token: str) -> tuple[dict[str, Any]
 
     comments = github.issue_comments(repo, number, token)
     return issue, comments
-
-
-def is_trusted(item: dict[str, Any]) -> bool:
-    """Whether an issue or comment's author is the repository's owner, a member or a collaborator."""
-    return item.get("author_association") in TRUSTED_ASSOCIATIONS
-
-
-def prompt_comments(
-    repo: str, number: int, issue: dict[str, Any], comments: list[dict[str, Any]], *, include_untrusted: bool, verb: str
-) -> list[dict[str, Any]]:
-    """The comments whose text goes into the prompt: every one with ``include_untrusted``,
-    else only those of trusted authors. Without ``include_untrusted``, raises RuntimeError
-    if the issue's own author isn't trusted, saying that --include-untrusted would
-    ``verb`` it anyway."""
-    if include_untrusted:
-        return comments
-    if not is_trusted(issue):
-        author = (issue.get("user") or {}).get("login") or "unknown"
-        raise RuntimeError(
-            f"{repo}#{number} was opened by @{author}, who isn't an owner, member or collaborator "
-            f"of the repository (pass --include-untrusted to {verb} it anyway)."
-        )
-    trusted = [comment for comment in comments if is_trusted(comment)]
-    if len(trusted) < len(comments):
-        print(
-            f"Leaving out {len(comments) - len(trusted)} comment(s) by people who aren't owners, "
-            "members or collaborators.",
-            file=sys.stderr,
-        )
-    return trusted
 
 
 def format_issue_context(
@@ -280,6 +263,11 @@ def build_antigravity_command(
     if dangerously_skip_permissions:
         inner_cmd.append("--dangerously-skip-permissions")
     inner_cmd.extend(["--disable-slash-commands", "--output-format", "stream-json"])
+    return _in_sandbox(inner_cmd, sandbox_name, msb_cmd)
+
+
+def _in_sandbox(inner_cmd: list[str], sandbox_name: str | None, msb_cmd: Sequence[str]) -> list[str]:
+    """``inner_cmd``, run in the microsandbox VM ``sandbox_name`` with ``msb_cmd`` unless that is None."""
     if sandbox_name is None:
         return inner_cmd
     # `microsandbox run` holds back a command's output until it exits when stdin isn't a terminal,
@@ -294,6 +282,57 @@ def build_antigravity_command(
         sandbox_name,
     ]
     return [*exec_cmd, "--", "sh", "-c", f'{agy_sandbox.GUEST_ENV_EXPORT}; exec "$@"', "_", *inner_cmd]
+
+
+class AgyModel(NamedTuple):
+    """The model agy ran with: its ID, such as ``gemini-4-neon-medium``, and its label, if agy gives one."""
+
+    id: str
+    label: str | None = None
+
+
+def query_model(
+    *,
+    model: str | None,
+    effort: str,
+    agy_cmd: list[str],
+    cwd: Path | None,
+    sandbox_name: str | None = None,
+    msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
+) -> AgyModel | None:
+    """The model that agy runs with for ``model`` (its default if None) and ``effort``, from its ``/model``
+    command, or None, with a warning, if that fails, as the model only goes into a footer."""
+    inner_cmd = [*agy_cmd, "-p", "/model"]
+    if model is not None:
+        inner_cmd.extend(["--model", model])
+    inner_cmd.extend(["--effort", effort, "--output-format", "stream-json"])
+    try:
+        result = subprocess.run(
+            _in_sandbox(inner_cmd, sandbox_name, msb_cmd),
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Warning: couldn't ask agy for its model: {error}", file=sys.stderr)
+        return None
+    for line in result.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        command = event.get("command") if isinstance(event, dict) and event.get("event") == "command_result" else None
+        data = command.get("data") if isinstance(command, dict) else None
+        if not isinstance(data, dict):
+            continue
+        model_id, label = data.get("id"), data.get("label")
+        if isinstance(model_id, str) and model_id:
+            return AgyModel(model_id, label if isinstance(label, str) and label else None)
+    print(f"Warning: agy's /model gave no model (exit code {result.returncode}).", file=sys.stderr)
+    return None
 
 
 @contextlib.contextmanager
@@ -340,7 +379,19 @@ def isolated_sandbox(
             )
 
 
-def run_antigravity(
+class AgyRun(NamedTuple):
+    """agy's response, and the model it ran with, or None if agy couldn't say."""
+
+    response: str
+    model: AgyModel | None
+
+
+def run_antigravity(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
+    """``run_antigravity_result``'s response alone, without asking agy for its model."""
+    return run_antigravity_result(repo_dir, prompt, ask_model=False, **kwargs).response
+
+
+def run_antigravity_result(
     repo_dir: Path,
     prompt: str,
     *,
@@ -355,8 +406,10 @@ def run_antigravity(
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
-) -> str:
-    """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response.
+    ask_model: bool = True,
+) -> AgyRun:
+    """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response
+    and the model it ran with, which it then asks agy for, unless ``ask_model`` is false.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
@@ -380,8 +433,25 @@ def run_antigravity(
             msb_cmd=msb_cmd,
         )
         if sandbox_name is not None:
-            return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
-        return _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+            response = _stream_antigravity(
+                cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True
+            )
+        else:
+            response = _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
+        # agy's output names no model, unless given --model, so ask it the way it ran.
+        used = (
+            query_model(
+                model=model,
+                effort=effort,
+                agy_cmd=agy_cmd,
+                cwd=None if sandbox_name is not None else repo_dir,
+                sandbox_name=sandbox_name,
+                msb_cmd=msb_cmd,
+            )
+            if ask_model
+            else None
+        )
+    return AgyRun(response, used)
 
 
 def format_duration(seconds: float) -> str:

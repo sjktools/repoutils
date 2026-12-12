@@ -93,6 +93,40 @@ def test_parse_issue_url_invalid(url: str) -> None:
         issue_agent.parse_issue_url(url)
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/owner/repo/pull/42", ("owner/repo", 42)),
+        ("http://www.github.com/owner/repo/pull/7/", ("owner/repo", 7)),
+        ("  https://GitHub.com/owner/repo/pull/123/files  ", ("owner/repo", 123)),
+        ("https://github.com/owner/repo/pull/123/commits/", ("owner/repo", 123)),
+        ("https://github.com/owner/repo/pull/123/checks", ("owner/repo", 123)),
+        ("https://github.com/my-org/.github/pull/9", ("my-org/.github", 9)),
+    ],
+)
+def test_parse_pr_url_valid(url: str, expected: tuple[str, int]) -> None:
+    assert issue_agent.parse_pr_url(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/owner/repo/pull/1",
+        "ftp://github.com/owner/repo/pull/1",
+        "https://github.com/owner/repo/issues/1",
+        "https://github.com/owner/repo/pull/abc",
+        "https://github.com/owner/repo/pull/1/other",
+        "https://github.com/-owner/repo/pull/1",
+        "https://github.com/owner/./pull/1",
+        "https://github.com/owner/../pull/1",
+        "not-a-url",
+    ],
+)
+def test_parse_pr_url_invalid(url: str) -> None:
+    with pytest.raises(ValueError):
+        issue_agent.parse_pr_url(url)
+
+
 def test_run_cmd_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def raise_missing(*args: Any, **kwargs: Any) -> Any:
         raise FileNotFoundError("nope")
@@ -249,6 +283,27 @@ def test_run_antigravity_success_and_flags(
     assert "--model" not in seen_cmd
     assert "--sandbox" in seen_cmd
     assert "--dangerously-skip-permissions" in seen_cmd
+
+    # run_antigravity_result then asks agy for its model, the way it ran.
+    asked: list[dict[str, Any]] = []
+
+    def fake_query(**kwargs: Any) -> issue_agent.AgyModel:
+        asked.append(kwargs)
+        return issue_agent.AgyModel("gemini-x-low", "Gemini X (Low)")
+
+    monkeypatch.setattr(issue_agent, "query_model", fake_query)
+    run = issue_agent.run_antigravity_result(tmp_path, "p", model="m1", effort="low", agy_cmd=["agy"])
+    assert run == issue_agent.AgyRun("## Plan\nStep 1", issue_agent.AgyModel("gemini-x-low", "Gemini X (Low)"))
+    assert asked == [
+        {
+            "model": "m1",
+            "effort": "low",
+            "agy_cmd": ["agy"],
+            "cwd": tmp_path,
+            "sandbox_name": None,
+            "msb_cmd": agy_sandbox.MSB_CMD,
+        }
+    ]
 
 
 REPO = Path("/repo")
@@ -604,3 +659,73 @@ def test_ensure_sandbox_volume_names_msb_cmd(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(agy_sandbox, "ensure_volume", raise_missing)
     with pytest.raises(RuntimeError, match="Required executable not found: uvx"):
         issue_agent.ensure_sandbox_volume(msb_cmd=["uvx", "microsandbox==0.7.14"])
+
+
+MODEL_RESULT = json.dumps(
+    {
+        "event": "command_result",
+        "command": {"name": "model", "data": {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"}},
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        (
+            f"not json\n[1]\n{json.dumps({'event': 'other'})}\n{MODEL_RESULT}\n",
+            issue_agent.AgyModel("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+        ),
+        (
+            json.dumps({"event": "command_result", "command": {"data": {"id": "m", "label": ""}}}),
+            issue_agent.AgyModel("m"),
+        ),
+        (json.dumps({"event": "command_result", "command": {"data": {"id": ""}}}), None),
+        (json.dumps({"event": "command_result", "command": "x"}), None),
+        ("", None),
+    ],
+)
+def test_query_model(
+    stdout: str,
+    expected: issue_agent.AgyModel | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        assert kwargs["cwd"] == tmp_path
+        return subprocess.CompletedProcess(cmd, 0 if expected else 2, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert issue_agent.query_model(model=None, effort="medium", agy_cmd=["agy"], cwd=tmp_path) == expected
+    assert seen == [["agy", "-p", "/model", "--effort", "medium", "--output-format", "stream-json"]]
+    if expected is None:
+        assert "Warning: agy's /model gave no model (exit code 2)." in capsys.readouterr().err
+
+
+def test_query_model_in_the_vm_with_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=MODEL_RESULT, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    issue_agent.query_model(model="m1", effort="low", agy_cmd=["agy"], cwd=None, sandbox_name="vm", msb_cmd=["msb"])
+    assert seen[0][:7] == ["msb", "exec", "--stream", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, "vm"]
+    assert seen[0][-9:] == ["agy", "-p", "/model", "--model", "m1", "--effort", "low", "--output-format", "stream-json"]
+
+
+@pytest.mark.parametrize("error", [OSError("no agy"), subprocess.TimeoutExpired(["agy"], 120)])
+def test_query_model_failure_only_warns(
+    error: Exception, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    assert issue_agent.query_model(model=None, effort="low", agy_cmd=["agy"], cwd=None) is None
+    assert "Warning: couldn't ask agy for its model" in capsys.readouterr().err

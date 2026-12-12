@@ -575,6 +575,12 @@ def test_implement_issue(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Expected URL of the form" in capsys.readouterr().err
 
 
+def test_review_pr(capsys: pytest.CaptureFixture[str]) -> None:
+    # An invalid URL fails before anything talks to GitHub.
+    assert cli.main(["review-pr", "--isolate", "https://github.com/o/r/issues/1"]) == 1
+    assert "Expected URL of the form" in capsys.readouterr().err
+
+
 def test_git_config_setup_outside_a_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))

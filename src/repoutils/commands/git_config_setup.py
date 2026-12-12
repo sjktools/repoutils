@@ -4,6 +4,8 @@ Idempotent, and prints (to stderr) only when it changes a setting, so a
 justfile can run it on every recipe, e.g. with
 ``eager _ := shell('uv run repoutils git-config-setup')``. Outside a Git
 checkout (e.g. a ``git archive`` copy) it does nothing, rather than failing.
+If it can't write the config, as in a checkout mounted read-only, it warns
+and carries on, so the recipe still runs.
 
 Currently it sets only ``blame.ignoreRevsFile`` to ``.git-blame-ignore-revs``,
 so ``git blame`` skips the commits listed there. Git 2.52 added the
@@ -43,11 +45,18 @@ def _current(toplevel: Path, name: str) -> str | None:
     return current.stdout.rstrip("\n") if current.returncode == 0 else None
 
 
+def _write(toplevel: Path, *args: str) -> bool:
+    """Run ``git config --local args``, warning and returning False if it fails."""
+    result = _git("config", "--local", *args, cwd=toplevel)
+    if result.returncode != 0:
+        print(f"WARNING: git config --local {' '.join(args)} failed:\n{result.stderr.rstrip()}", file=sys.stderr)
+    return result.returncode == 0
+
+
 def ensure_setting(toplevel: Path, name: str, value: str) -> bool:
     """Set a local config setting unless it already has value; returns whether it changed."""
-    if _current(toplevel, name) == value:
+    if _current(toplevel, name) == value or not _write(toplevel, name, value):
         return False
-    subprocess.run(["git", "config", "--local", name, value], cwd=toplevel, check=True)
     print(f"INFO: Updated local repo git config setting '{name}' to '{value}'", file=sys.stderr)
     return True
 
@@ -64,8 +73,8 @@ def main(cwd: Path = Path()) -> int:
     elif _current(root, "blame.ignoreRevsFile") in (IGNORE_REVS, f":(optional){IGNORE_REVS}"):
         # Older Git's blame fails on a missing file, so drop the setting this
         # set when the file existed (or a newer Git did).
-        subprocess.run(["git", "config", "--local", "--unset", "blame.ignoreRevsFile"], cwd=root, check=True)
-        print("INFO: Unset local repo git config setting 'blame.ignoreRevsFile'", file=sys.stderr)
+        if _write(root, "--unset", "blame.ignoreRevsFile"):
+            print("INFO: Unset local repo git config setting 'blame.ignoreRevsFile'", file=sys.stderr)
     return 0
 
 

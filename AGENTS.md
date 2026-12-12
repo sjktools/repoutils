@@ -73,8 +73,10 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
-- `src/repoutils/issue_agent.py` is the code that `plan-issue` and `implement-issue` share, kept apart from the commands for length.
-  It reads the issue and its comments, tells trusted authors from the rest, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
+- `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue` and `review-pr` share, kept apart from the commands for length.
+  It parses issue and PR URLs, reads issues and comments, and runs agy headless, directly or in a microsandbox VM, logging the progress in its output.
+  `src/repoutils/agent_trust.py` tells trusted authors from the rest, including the bots that `[tool.repoutils.agy] trusted-bots` names on the repository's default branch.
+  `src/repoutils/agent_comments.py` is the format of the marked comments that `plan-issue` and `review-pr` post, with the commit each records and its AI footer.
   In the VM, it sets `UV_PROJECT_ENVIRONMENT` to `/home/agent/.venv` with its `bin` on `PATH`, and first runs the setup commands that `agy_sandbox.setup_steps` gives.
   `src/repoutils/commands/plan_issue.py` also holds the plan-freshness check and planning runner (`ensure_plan`) that `implement-issue --plan` calls.
 - `src/repoutils/commands/agy_sandbox.py` holds those setup commands, which `agy-sandbox --project` also runs before the command it's given, such as `bash`.
@@ -84,6 +86,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   When `uv.lock` exists, they also install uv at `[tool.uv] required-version`'s minimum, as the image's uv may be older, and run `uv sync --locked`.
   `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
   That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
+- `src/repoutils/agent_output.py` extracts delimited Markdown sections from agy's output and rewrites local `file://` URLs into repository-relative inline code, shared by `implement-issue` and `review-pr`.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
   agy works on a copy of the checkout's files without `.git`.
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.

@@ -93,6 +93,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`wait-for-base-coverage`](docs/commands.md#wait-for-base-coverage) | Waits until the base commit of a pull request has a `coverage/project` commit status so that `post-patch-coverage` can compare coverage. |
 | [`post-screenshots`](docs/commands.md#post-screenshots) | Uploads PNG files from a directory and posts them to a pull request in a comment. |
 | [`recreate-pr`](docs/commands.md#recreate-pr) | Recreates a pull request as a draft from the same branch and closes the original pull request. |
+| [`review-pr`](docs/commands.md#review-pr) | Reviews an open GitHub pull request with `agy`, and posts the code review as a marked comment on the pull request. |
 
 ### Issues
 

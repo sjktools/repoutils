@@ -163,3 +163,32 @@ def test_a_reaction_that_cannot_connect_only_warns(
 )
 def test_finished(run: dict[str, str | None], expected: bool) -> None:
     assert github.finished(run) is expected
+
+
+@pytest.mark.parametrize(
+    ("func_name", "endpoint"),
+    [
+        ("pull_request_reviews", "https://api.github.com/repos/o/r/pulls/12/reviews"),
+        ("pull_request_review_comments", "https://api.github.com/repos/o/r/pulls/12/comments"),
+    ],
+)
+def test_pull_request_review_helpers_paginate(monkeypatch: pytest.MonkeyPatch, func_name: str, endpoint: str) -> None:
+    page1 = [{"id": i} for i in range(100)]
+    page2 = [{"id": 100}]
+    seen: list[str] = []
+
+    def fake_request(method: str, url: str, token: str, **kwargs: Any) -> Any:
+        assert method == "GET"
+        assert token == "tok"
+        seen.append(url)
+        if url == f"{endpoint}?per_page=100&page=1":
+            return page1
+        if url == f"{endpoint}?per_page=100&page=2":
+            return page2
+        raise AssertionError(url)
+
+    monkeypatch.setattr(github, "request", fake_request)
+    func = getattr(github, func_name)
+    result = func("o/r", 12, "tok")
+    assert result == page1 + page2
+    assert seen == [f"{endpoint}?per_page=100&page=1", f"{endpoint}?per_page=100&page=2"]

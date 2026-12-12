@@ -22,7 +22,9 @@ _FILE_LINK_RE = re.compile(
     r"|^ {0,3}\[[^\]]+\]:[^\n]*"
     r"|!\[[^\]]*\]\([^)]*\)"
     r"|<!--.*?-->"
-    r"|<[A-Za-z][\w-]*(?:\s[^>]*)?/?>"
+    # An open tag as CommonMark defines it, so text such as "a<b and c>d" isn't one.
+    r"|<[A-Za-z][A-Za-z0-9-]*"
+    r"(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*\s*/?>"
     r"|\[(?P<label>[^\]]*)\]\((?P<url>(?i:file)://(?:[^()\s]|\([^()\s]*\))+)\)"
     r"|<(?P<autolink>(?i:file)://[^>\s]+)>"
     r"|(?<![\w<])(?P<bare>(?i:file)://[^\s<>()`]+)",

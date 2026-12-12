@@ -147,6 +147,11 @@ def test_rewrite_file_links_rewrites_links_autolinks_and_bare_urls() -> None:
             '<a href="file:///home/agent/repo/a.py">a</a> <!-- file:///home/agent/repo/b.py --> <br/> `c.py`',
         ),
         (
+            "Compare a<b and [x](file:///home/agent/repo/x.py) when c>d, "
+            "<img src='file:///home/agent/repo/y.png' alt=y data-x = z>.",
+            "Compare a<b and x (`x.py`) when c>d, <img src='file:///home/agent/repo/y.png' alt=y data-x = z>.",
+        ),
+        (
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
             "[ref][1]\n\n[1]: file:///home/agent/repo/a.py\n",
         ),

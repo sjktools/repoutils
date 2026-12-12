@@ -1,9 +1,9 @@
 """Tests for repoutils.commands.review_pr."""
 
-import re
 import subprocess
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Self, override
 
 import pytest
 
@@ -475,6 +475,18 @@ def test_check_review_current_cases() -> None:
         **CURRENT_ARGS,
         pr_last_edited_at=None,
     ) == (None, "existing review was made with --include-untrusted")
+    # A comment in the same second as the read might have come after it, so it counts as newer.
+    same_second = {"body": "just then", "created_at": CONTEXT.read_at, **OWNER}
+    assert review_pr.check_review_current(
+        [valid, same_second],
+        [valid, same_second],
+        [],
+        [],
+        marker=marker,
+        head_sha=SHA_A,
+        **CURRENT_ARGS,
+        pr_last_edited_at=None,
+    ) == (None, "newer comment posted after the review")
     # A comment posted while agy ran (after the read, before the review was posted) wasn't in its prompt.
     posted_later = {"body": body, "updated_at": "2026-01-02T12:00:00Z", **OWNER}
     during = {"body": "while it ran", "created_at": "2026-01-02T11:00:00Z", **OWNER}
@@ -1045,5 +1057,13 @@ def test_fetch_closing_issues_can_skip_other_repositories(
     assert "skipping linked issue o/other#9 because it is in another repository" in capsys.readouterr().err
 
 
-def test_read_time_is_utc_to_the_second() -> None:
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", review_pr.read_time())
+def test_read_time_is_utc_to_the_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FixedClock(datetime):
+        @override
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            assert tz is UTC
+            return cls(2026, 1, 2, 3, 4, 5, 999999, tzinfo=UTC)
+
+    monkeypatch.setattr(review_pr, "datetime", FixedClock)
+    assert review_pr.read_time() == "2026-01-02T03:04:05Z"

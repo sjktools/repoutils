@@ -292,6 +292,7 @@ def check_review_current(
         made = "with" if context.include_untrusted else "without"
         return None, f"existing review was made {made} --include-untrusted"
     # The time it read the pull request, as a comment posted while agy ran isn't in its prompt.
+    # The read time is to the second, so anything in that second counts as newer.
     review_time = agent_comments.parse_timestamp(context.read_at)
     if review_time is None:
         return None, "existing review has no valid read time"
@@ -302,7 +303,7 @@ def check_review_current(
     for edited_at, reason in edits:
         if edited_at is not None:
             edited_time = agent_comments.parse_timestamp(edited_at)
-            if edited_time is None or edited_time > review_time:
+            if edited_time is None or edited_time >= review_time:
                 return None, reason
     linked_comments = [comment for linked in linked_issues for comment in linked.comments]
     for items, reason in (
@@ -319,7 +320,7 @@ def check_review_current(
             ):
                 continue
             item_time = agent_comments.item_time(item)
-            if item_time is None or item_time > review_time:
+            if item_time is None or item_time >= review_time:
                 return None, reason
     return review, f"existing review is current for {review_commit[:12]}"
 

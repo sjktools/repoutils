@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from importlib.metadata import PackageNotFoundError
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -411,7 +412,6 @@ def test_format_usage_variants() -> None:
                 "longestStreakDays": 5,
             },
             "dailyUsageBuckets": [
-                "not-a-dict",
                 *[{"startDate": f"2026-10-0{i}", "tokens": i * 10} for i in range(1, 10)],
             ],
         },
@@ -431,6 +431,11 @@ def test_format_usage_variants() -> None:
     assert "Peak daily tokens" not in text
     assert "2026-10-01" not in text
     assert "2026-10-03: 30 tokens" in text
+    mixed = ["not-a-dict", {"startDate": "bad", "tokens": True}, {"startDate": "today", "tokens": 1}]
+    assert (
+        codex_usage.format_usage({"usage": {"dailyUsageBuckets": mixed}})
+        == "Usage:\n  Daily usage:\n    today: 1 tokens"
+    )
     assert "2026-10-09: 90 tokens" in text
 
 
@@ -446,3 +451,54 @@ def test_format_usage_fallback_and_empty_sections() -> None:
     assert fallback == "Rate limits:\n  Primary: 5% used"
     # Completely empty sections produce empty string.
     assert codex_usage.format_usage({"account": None, "rate_limits": {}, "usage": {}}) == ""
+
+
+@pytest.mark.parametrize("timestamp", [1797100000000, 10**100, float("inf"), float("nan")])
+def test_invalid_reset_preserves_percentage(timestamp: int | float) -> None:
+    limits = {"primary": {"usedPercent": 42, "resetsAt": timestamp}}
+    assert codex_usage.format_usage({"rate_limits": {"rateLimits": limits}}) == "Rate limits:\n  Primary: 42% used"
+
+
+@pytest.mark.parametrize("entry", [None, {}, {"primary": {}}, {"secondary": {"resetsAt": 10**100}}])
+def test_unusable_limits_fall_back(entry: object) -> None:
+    limits = {
+        "ordinaryUsageAllowed": False,
+        "rateLimitsByLimitId": {"codex": entry},
+        "rateLimits": {"primary": {"usedPercent": 42}},
+    }
+    assert codex_usage.format_usage({"rate_limits": limits}) == (
+        "Rate limits:\n  Ordinary usage allowed: no\n  Primary: 42% used"
+    )
+
+
+@pytest.mark.parametrize("limit", [4, 8192])
+def test_broken_pipe_drains_pending_stderr(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    monkeypatch.setattr(codex_usage, "_MAX_STDERR_BYTES", limit)
+    script = "import sys; sys.stdin.readline(); sys.stderr.write('late crash' + 'x' * 4096)"
+    with subprocess.Popen(
+        _python_cmd(script), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+    ) as proc:
+        client = codex_usage.JsonRpcClient(proc)
+        try:
+            client.send({"method": "initialized"})
+            proc.wait(timeout=5)
+            with pytest.raises(EOFError) as error:
+                client.send({"id": 2})
+            assert str(error.value).endswith(": " + ("late crash" + "x" * 4096)[:limit])
+            assert proc.stderr is not None
+            assert proc.stderr.read() == (b"x" * 10 if limit == 4 else b"")
+        finally:
+            client.close()
+
+
+def test_notification_does_not_extend_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    ticks = iter([0.0, 0.1, 1.1])
+    monkeypatch.setattr(codex_usage, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    script = """import sys
+sys.stdin.readline()
+print('{"method":"notification/ping"}', flush=True)
+sys.stdin.readline()
+"""
+    data = codex_usage.collect_usage(cmd=_python_cmd(script), timeout=1)
+    assert data["errors"] == {"fatal": "Timed out waiting for codex app-server response"}

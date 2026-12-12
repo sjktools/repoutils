@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
-from typing import Any
+from typing import Any, TypeGuard
 
 from repoutils.docstrings import summary
 
@@ -91,8 +91,10 @@ class JsonRpcClient:
     def _drain_available_stderr(self) -> None:
         if not self._stderr_open:
             return
-        self._selector.unregister(self._stdout_fd)
-        while self._selector.select(timeout=0):
+        if self._stdout_fd in self._selector.get_map():
+            self._selector.unregister(self._stdout_fd)
+        # A server can keep writing diagnostics after closing stdout.
+        while len(self._stderr_buf) < _MAX_STDERR_BYTES and self._selector.select(timeout=0):
             if not self._read_stderr():
                 break
 
@@ -231,7 +233,7 @@ def collect_usage(
     return output
 
 
-def _is_number(value: object) -> bool:
+def _is_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -253,8 +255,11 @@ def _format_window(label: str, window: dict[str, Any]) -> str | None:
     if _is_number(used):
         parts.append(f"{used}% used")
     resets_at = window.get("resetsAt")
-    if isinstance(resets_at, (int, float)) and not isinstance(resets_at, bool):
-        parts.append(f"resets {_format_timestamp(resets_at)}")
+    if _is_number(resets_at):
+        try:
+            parts.append(f"resets {_format_timestamp(resets_at)}")
+        except (OverflowError, OSError, ValueError):
+            pass
     if not parts:
         return None
     mins = window.get("windowDurationMins")
@@ -308,26 +313,27 @@ def _format_rate_limits(rate_limits_data: dict[str, Any]) -> list[str]:
         lines.append("  Ordinary usage allowed: no")
 
     by_id = rate_limits_data.get("rateLimitsByLimitId")
-    entries: list[tuple[str | None, dict[str, Any]]] = []
-    if isinstance(by_id, dict) and by_id:
+    entries: list[tuple[str, list[str]]] = []
+    if isinstance(by_id, dict):
         for limit_id, entry in by_id.items():
-            if isinstance(entry, dict):
+            if not isinstance(entry, dict):
+                continue
+            details = _format_limit_entry(entry, indent="  ")
+            if details:
                 name = entry.get("limitName")
                 label = f"{name} ({limit_id})" if isinstance(name, str) and name else str(limit_id)
-                entries.append((label, entry))
-    else:
+                entries.append((label, details))
+
+    if not entries:
         primary_limits = rate_limits_data.get("rateLimits")
         if isinstance(primary_limits, dict):
-            entries.append((None, primary_limits))
-
-    if len(entries) == 1:
-        lines.extend(_format_limit_entry(entries[0][1], indent="  "))
+            lines.extend(_format_limit_entry(primary_limits, indent="  "))
+    elif len(entries) == 1:
+        lines.extend(entries[0][1])
     else:
-        for entry_label, entry in entries:
-            entry_lines = _format_limit_entry(entry, indent="    ")
-            if entry_lines:
-                lines.append(f"  {entry_label}:")
-                lines.extend(entry_lines)
+        for label, details in entries:
+            lines.append(f"  {label}:")
+            lines.extend(f"  {detail}" for detail in details)
 
     if not lines:
         return []

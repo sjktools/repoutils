@@ -115,9 +115,10 @@ def _fake_server_script(
     close_stderr_early: bool = False,
     chunked: bool = False,
     exit_after: str | None = None,
+    close_stdin: bool = False,
 ) -> str:
     return (
-        "import json, sys, time\n"
+        "import json, os, sys, time\n"
         f"responses = {responses!r}\n"
         f"extra_before = {extra_before or []!r}\n"
         f"stderr_lines = {stderr_lines or []!r}\n"
@@ -143,6 +144,9 @@ def _fake_server_script(
         "            sys.stdout.flush()\n"
         "        spec = responses.get(method, {'result': {}})\n"
         "        reply = {'id': req_id, **spec}\n"
+        # Close the read end before replying so the next request always hits a broken pipe.
+        f"    if exit_after == method and {close_stdin!r}:\n"
+        "        os.close(0)\n"
         "    payload = json.dumps(reply) + '\\n'\n"
         "    if chunked:\n"
         "        mid = len(payload) // 2\n"
@@ -154,6 +158,8 @@ def _fake_server_script(
         "        sys.stdout.write(payload)\n"
         "    sys.stdout.flush()\n"
         "    if exit_after == method:\n"
+        f"        if not {close_stdin!r}:\n"
+        "            sys.stdin.readline()\n"
         "        sys.exit(2)\n"
     )
 
@@ -273,11 +279,13 @@ def test_handshake_failure_sets_fatal_error() -> None:
     assert "initialize failed: bad handshake" in data["errors"]["fatal"]
 
 
-def test_server_crash_mid_session_short_circuits_and_includes_stderr() -> None:
+@pytest.mark.parametrize("stream", ["stdin", "stdout"])
+def test_server_crash_mid_session_short_circuits_and_includes_stderr(stream: str) -> None:
     script = _fake_server_script(
         {"account/read": {"result": SAMPLE_ACCOUNT}},
         stderr_lines=["fatal backend crash\n"],
         exit_after="account/read",
+        close_stdin=stream == "stdin",
     )
     data = codex_usage.collect_usage(cmd=_python_cmd(script), timeout=5.0)
     assert data["ok"] is False
@@ -285,12 +293,12 @@ def test_server_crash_mid_session_short_circuits_and_includes_stderr() -> None:
     assert data["rate_limits"] is None
     assert data["usage"] is None
     assert list(data["errors"]) == ["rate_limits"]
-    assert "closed stdout unexpectedly" in data["errors"]["rate_limits"]
+    assert f"closed {stream} unexpectedly" in data["errors"]["rate_limits"]
     assert "fatal backend crash" in data["errors"]["rate_limits"]
 
 
 def test_server_eof_without_stderr() -> None:
-    data = codex_usage.collect_usage(cmd=_python_cmd("pass"), timeout=5.0)
+    data = codex_usage.collect_usage(cmd=_python_cmd("import sys; sys.stdin.readline()"), timeout=5.0)
     assert data["ok"] is False
     assert data["errors"]["fatal"] == "codex app-server closed stdout unexpectedly"
 

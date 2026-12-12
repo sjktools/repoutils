@@ -66,8 +66,16 @@ class JsonRpcClient:
 
     def send(self, msg: dict[str, Any]) -> None:
         payload = (json.dumps(msg) + "\n").encode("utf-8")
-        self._stdin.write(payload)
-        self._stdin.flush()
+        try:
+            self._stdin.write(payload)
+            self._stdin.flush()
+        except BrokenPipeError as error:
+            raise self._closed_pipe_error("stdin") from error
+
+    def _closed_pipe_error(self, stream: str) -> EOFError:
+        self._drain_available_stderr()
+        detail = f": {self.stderr_text}" if self.stderr_text else ""
+        return EOFError(f"codex app-server closed {stream} unexpectedly{detail}")
 
     def _read_stderr(self) -> bool:
         chunk = os.read(self._stderr_fd, 4096)
@@ -118,9 +126,7 @@ class JsonRpcClient:
                 else:
                     chunk = os.read(self._stdout_fd, 4096)
                     if not chunk:
-                        self._drain_available_stderr()
-                        detail = f": {self.stderr_text}" if self.stderr_text else ""
-                        raise EOFError(f"codex app-server closed stdout unexpectedly{detail}")
+                        raise self._closed_pipe_error("stdout")
                     self._buf.extend(chunk)
 
     def request(
@@ -208,7 +214,7 @@ def collect_usage(
         for req_id, key, method in _QUERIES:
             try:
                 output[key] = rpc.request(req_id, method, {}, timeout=timeout)
-            except (EOFError, BrokenPipeError) as error:
+            except EOFError as error:
                 output["errors"][key] = str(error)
                 break
             except Exception as error:

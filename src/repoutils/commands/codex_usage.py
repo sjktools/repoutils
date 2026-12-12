@@ -3,7 +3,7 @@
 Spawns `codex app-server`, performs the JSON-RPC `initialize` / `initialized`
 handshake over standard input and output, and queries `account/read`,
 `account/rateLimits/read`, and `account/usage/read`. Prints a human-readable
-summary by default, or the raw structured JSON payload with `--json`.
+summary by default, or the collected results and errors as JSON with `--json`.
 """
 
 import argparse
@@ -135,7 +135,7 @@ class JsonRpcClient:
         self,
         req_id: int,
         method: str,
-        params: dict[str, Any],
+        params: dict[str, Any] | None,
         timeout: float = DEFAULT_TIMEOUT,
     ) -> dict[str, Any]:
         self.send({"id": req_id, "method": method, "params": params})
@@ -185,6 +185,9 @@ def collect_usage(
         "usage": None,
         "errors": {},
     }
+    if not cmd:
+        output["errors"]["fatal"] = "codex app-server command cannot be empty"
+        return output
     try:
         proc = subprocess.Popen(
             list(cmd),
@@ -215,7 +218,9 @@ def collect_usage(
 
         for req_id, key, method in _QUERIES:
             try:
-                output[key] = rpc.request(req_id, method, {}, timeout=timeout)
+                # Older Codex servers expect a unit value for this method.
+                params: dict[str, Any] | None = None if method == "account/rateLimits/read" else {}
+                output[key] = rpc.request(req_id, method, params, timeout=timeout)
             except EOFError as error:
                 output["errors"][key] = str(error)
                 break

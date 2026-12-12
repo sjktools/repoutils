@@ -131,15 +131,22 @@ def _fake_server_script(
         "sys.stderr.flush()\n"
         "if close_stderr_early:\n"
         "    sys.stderr.close()\n"
-        "for raw in sys.stdin:\n"
+        "methods = ['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'account/usage/read']\n"
+        "for index, raw in enumerate(sys.stdin):\n"
         "    msg = json.loads(raw)\n"
         "    method = msg.get('method')\n"
+        "    assert method == methods[index]\n"
         "    if method == 'initialized':\n"
+        "        assert 'id' not in msg and msg['params'] == {}\n"
         "        continue\n"
         "    req_id = msg['id']\n"
         "    if method == 'initialize':\n"
+        "        info = msg['params']['clientInfo']\n"
+        "        assert info['name'] == 'repoutils' and info['title'] == 'repoutils codex-usage'\n"
+        "        assert isinstance(info['version'], str) and info['version']\n"
         "        reply = {'id': req_id, 'result': {'serverInfo': {'name': 'codex'}}}\n"
         "    else:\n"
+        "        assert msg['params'] == (None if method == 'account/rateLimits/read' else {})\n"
         "        for extra in extra_before:\n"
         "            sys.stdout.write(extra + '\\n')\n"
         "            sys.stdout.flush()\n"
@@ -502,3 +509,9 @@ sys.stdin.readline()
 """
     data = codex_usage.collect_usage(cmd=_python_cmd(script), timeout=1)
     assert data["errors"] == {"fatal": "Timed out waiting for codex app-server response"}
+
+
+def test_empty_command_returns_fatal_error() -> None:
+    data = codex_usage.collect_usage(cmd=[])
+    assert data["ok"] is False
+    assert data["errors"] == {"fatal": "codex app-server command cannot be empty"}

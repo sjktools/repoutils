@@ -50,7 +50,8 @@ That run publishes a dev version of `main` to TestPyPI.
   GitHub adds a check some time after a pull request opens.
   It also waits for at least one check to appear.
 - It then waits for every check run and commit status on the head commit of the pull request to finish.
-  It leaves out the runs of GitHub's agents, whose workflow path starts with `dynamic/agents/`, such as Copilot code review, because GitHub does not count them as checks of the pull request.
+  It leaves out the runs of GitHub's agents, such as Copilot code review, which GitHub does not count as checks of the pull request.
+  Their workflow path starts with `dynamic/agents/`.
   A check run passes if its conclusion is `success`, `neutral` or `skipped`, and a commit status passes if its state is `success`.
   It decides only when two reads in a row find the same finished checks, because a workflow can add its check after the checks of another workflow finish.
 - A required check that names an app counts only as a check run from that app, because the API does not say which app posted a commit status.
@@ -68,6 +69,7 @@ That run publishes a dev version of `main` to TestPyPI.
   It reads the checks every `--interval` seconds (default `30`).
 - To close a test pull request, its token needs the Contents `write` and Pull requests `write` permissions on the downstream repository.
   To re-run failed jobs, it also needs the Actions `write` permission, and without it the command prints a warning and does not re-run them.
+  On a private downstream repository, it needs the Actions `read` permission to find the runs of GitHub's agents.
   It reads the checks and the rules with the same token.
   So the downstream repository must be public, or the token must also be able to read them.
 
@@ -180,6 +182,7 @@ To set up the workflow for another package:
    The token needs the Contents `write` and Pull requests `write` permissions on each downstream repository.
    It also needs the Actions `write` permission, so that `downstream finish` can re-run failed jobs.
    On a private downstream repository, it also needs the Commit statuses `read` and Checks `read` permissions, so that `downstream finish` can read the checks.
+   On a private downstream repository, its Actions `write` permission also lets `downstream finish` find the runs of GitHub's agents.
    It also needs the Workflows `write` permission on each downstream repository where the pull request changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses the actions of the package.
    A fine-grained token has one resource owner, so downstream repositories of a second owner need a second token.
    For each owner, use a copy of the workflow with its own variable, environment and token.

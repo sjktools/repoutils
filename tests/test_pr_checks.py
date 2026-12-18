@@ -11,7 +11,7 @@ def run(name: str, status: str = "completed", run_id: int = 1) -> dict[str, Any]
         "name": name,
         "status": status,
         "conclusion": "success" if status == "completed" else None,
-        "app": {"id": 1},
+        "app": {"id": pr_checks.ACTIONS_APP},
     }
 
 
@@ -33,6 +33,8 @@ class Clock:
         if "/check-runs?" in url:
             self.reads += 1
             return {"check_runs": self.polls[min(self.reads - 1, len(self.polls) - 1)]}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": []}
         return {"statuses": []}
 
 
@@ -102,6 +104,8 @@ def test_reads_when_each_check_started_or_finished(monkeypatch: pytest.MonkeyPat
     def request(method: str, url: str, token: str) -> Any:
         if "/check-runs?" in url:
             return {"check_runs": [started, finished]}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": []}
         return {"statuses": [{"context": "c", "state": "success", "id": 3, "created_at": "2026-01-01T00:02:00Z"}]}
 
     monkeypatch.setattr(github, "request", request)
@@ -142,6 +146,8 @@ def test_checks_ignores_given_suites_and_keeps_others(monkeypatch: pytest.Monkey
     def request(method: str, url: str, token: str) -> Any:
         if "/check-runs?" in url:
             return {"check_runs": check_runs}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": []}
         return {"statuses": [{"context": "s", "state": "success", "id": 5}]}
 
     monkeypatch.setattr(github, "request", request)
@@ -188,8 +194,9 @@ def test_checks_skips_workflow_runs_lookup_when_not_needed(monkeypatch: pytest.M
         return {"statuses": []}
 
     monkeypatch.setattr(github, "request", request)
-    check_runs = [run("a")]
-    assert [c.name for c in pr_checks.checks("o/r", "tok", "c")] == ["a"]
+    # Only a GitHub Actions check run can belong to a workflow run.
+    check_runs = [run("a") | {"app": {"id": 999}}]
+    assert [c.name for c in pr_checks.checks("o/r", "tok", "c", ignore_events={"workflow_dispatch"})] == ["a"]
     check_runs = []
     assert pr_checks.checks("o/r", "tok", "c", ignore_events={"workflow_dispatch"}) == []
 
@@ -261,6 +268,8 @@ def test_treats_a_check_run_with_a_conclusion_as_finished(monkeypatch: pytest.Mo
     def request(method: str, url: str, token: str) -> Any:
         if "/check-runs?" in url:
             return {"check_runs": [passed, failed, empty, completed_none]}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": []}
         return {"statuses": []}
 
     monkeypatch.setattr(github, "request", request)
@@ -281,7 +290,31 @@ def test_settle_finishes_when_a_concluded_check_is_stuck_in_progress(monkeypatch
     }
     clock = Clock(monkeypatch, [[stuck]])
     monkeypatch.setattr(pr_checks, "time", lambda: 1767225680.0)
-    outcome = settle(required=[pr_checks.Required("secrets-export", 1)])
+    outcome = settle(required=[pr_checks.Required("secrets-export", pr_checks.ACTIONS_APP)])
     assert not outcome.timed_out
     assert outcome.failed == []
     assert clock.slept == [5]
+
+
+def test_checks_ignores_agent_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Copilot code review's run is on the pull request's head, but GitHub doesn't count it as one of its checks.
+    check_runs = [
+        run("ci", run_id=1) | {"check_suite": {"id": 1}},
+        run("copilot-pull-request-reviewer", run_id=2) | {"conclusion": "failure", "check_suite": {"id": 2}},
+        run("Analyze (python)", run_id=3) | {"check_suite": {"id": 3}},
+    ]
+    workflow_runs = [
+        {"event": "pull_request", "path": ".github/workflows/ci.yml", "check_suite_id": 1},
+        {"event": "dynamic", "path": "dynamic/agents/copilot-pull-request-reviewer", "check_suite_id": 2},
+        {"event": "dynamic", "path": "dynamic/github-code-scanning/codeql", "check_suite_id": 3},
+    ]
+
+    def request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            return {"check_runs": check_runs}
+        if "/actions/runs?" in url:
+            return {"workflow_runs": workflow_runs}
+        return {"statuses": []}
+
+    monkeypatch.setattr(github, "request", request)
+    assert [c.name for c in pr_checks.checks("o/r", "tok", "c")] == ["ci", "Analyze (python)"]

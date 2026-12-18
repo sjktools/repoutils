@@ -19,6 +19,10 @@ _PASSING = {"success", "neutral", "skipped"}
 _PER_PAGE = 100
 # The ID of the GitHub Actions app, whose check run for a job has the job's ID.
 ACTIONS_APP = 15368
+# The workflow paths of GitHub's agents' runs, such as Copilot code review's, whose check runs are on a pull
+# request's head but which GitHub doesn't count as its checks: `gh pr checks` and the pull request's page leave them
+# out, so a review that fails doesn't fail the pull request.
+AGENT_PATHS = ("dynamic/agents/",)
 
 
 @dataclass(frozen=True)
@@ -124,13 +128,14 @@ def checks(
     each context, on commit sha in repo, but no check run in a check suite
     whose ID is in ignore_suites (such as the caller's own workflow run's)
     or belongs to a GitHub Actions run whose event is in ignore_events, or
-    whose workflow path starts with one of ignore_paths."""
+    whose workflow path starts with one of ignore_paths or AGENT_PATHS."""
     commit = f"{github.API_URL}/repos/{repo}/commits/{sha}"
     raw_runs = _pages(f"{commit}/check-runs", token, "check_runs")
     ignored = set(ignore_suites)
-    # Read workflow runs after check runs, so a run that starts between the two isn't left unignored.
-    if (ignore_events or ignore_paths) and raw_runs:
-        ignored |= event_suites(repo, token, sha, ignore_events, ignore_paths)
+    # Read workflow runs after check runs, so a run that starts between the two isn't left unignored. Only a GitHub
+    # Actions check run can be in a workflow run's check suite.
+    if any((run.get("app") or {}).get("id") == ACTIONS_APP for run in raw_runs):
+        ignored |= event_suites(repo, token, sha, ignore_events, (*ignore_paths, *AGENT_PATHS))
     found = []
     for run in raw_runs:
         suite = (run.get("check_suite") or {}).get("id")
@@ -252,8 +257,8 @@ def settle(
 
     It leaves out the check runs in any check suite whose ID is in
     ignore_suites, or that belongs to a GitHub Actions run whose event is in
-    ignore_events or whose workflow path starts with one of ignore_paths.
-    With stop_on_failure, it returns as soon as a check fails, without
+    ignore_events or whose workflow path starts with one of ignore_paths or
+    AGENT_PATHS. With stop_on_failure, it returns as soon as a check fails, without
     waiting for the rest. It reads head() again after each read of the
     checks, and raises HeadChanged if it returns another commit. At deadline
     (from monotonic()), it returns what it was still waiting for."""

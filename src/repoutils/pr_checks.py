@@ -19,10 +19,6 @@ _PASSING = {"success", "neutral", "skipped"}
 _PER_PAGE = 100
 # The ID of the GitHub Actions app, whose check run for a job has the job's ID.
 ACTIONS_APP = 15368
-# The workflow paths of GitHub's agents' runs, such as Copilot code review's, whose check runs are on a pull
-# request's head but which GitHub doesn't count as its checks: `gh pr checks` and the pull request's page leave them
-# out, so a review that fails doesn't fail the pull request.
-AGENT_PATHS = ("dynamic/agents/",)
 
 
 @dataclass(frozen=True)
@@ -105,6 +101,50 @@ def event_suites(repo: str, token: str, sha: str, events: Collection[str], paths
     }
 
 
+ROLLUP_QUERY = """
+query($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $sha) {
+      ... on Commit {
+        statusCheckRollup {
+          contexts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on CheckRun {
+                databaseId name status conclusion startedAt completedAt detailsUrl url
+                checkSuite { databaseId app { databaseId } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def check_runs(repo: str, token: str, sha: str) -> list[dict[str, Any]]:
+    """The check runs in the status check rollup of commit sha in repo, as
+    GraphQL CheckRun nodes. They are the check runs that the pull request
+    page and `gh pr checks` show. The REST API's check runs of a commit also
+    hold some that GitHub doesn't count as checks, such as Copilot code
+    review's."""
+    owner, name = repo.split("/", 1)
+    variables: dict[str, Any] = {"owner": owner, "name": name, "sha": sha, "after": None}
+    runs: list[dict[str, Any]] = []
+    while True:
+        commit = github.graphql(ROLLUP_QUERY, variables, token)["repository"]["object"] or {}
+        contexts = (commit.get("statusCheckRollup") or {}).get("contexts")
+        if not contexts:
+            return runs
+        runs += [n for n in contexts["nodes"] if n and n.get("__typename") == "CheckRun"]
+        if not contexts["pageInfo"]["hasNextPage"]:
+            return runs
+        variables["after"] = contexts["pageInfo"]["endCursor"]
+
+
 def _when(timestamp: str | None) -> float | None:
     return datetime.fromisoformat(timestamp).timestamp() if timestamp else None
 
@@ -124,42 +164,41 @@ def checks(
     ignore_events: Collection[str] = (),
     ignore_paths: Collection[str] = (),
 ) -> list[Check]:
-    """The latest check run of each name, and the latest commit status of
-    each context, on commit sha in repo, but no check run in a check suite
+    """The check runs that check_runs() gives, and the latest commit status
+    of each context, on commit sha in repo, but no check run in a check suite
     whose ID is in ignore_suites (such as the caller's own workflow run's)
     or belongs to a GitHub Actions run whose event is in ignore_events, or
-    whose workflow path starts with one of ignore_paths or AGENT_PATHS."""
-    commit = f"{github.API_URL}/repos/{repo}/commits/{sha}"
-    raw_runs = _pages(f"{commit}/check-runs", token, "check_runs")
+    whose workflow path starts with one of ignore_paths."""
+    raw_runs = check_runs(repo, token, sha)
     ignored = set(ignore_suites)
-    # Read workflow runs after check runs, so a run that starts between the two isn't left unignored. Only a GitHub
-    # Actions check run can be in a workflow run's check suite.
-    if any((run.get("app") or {}).get("id") == ACTIONS_APP for run in raw_runs):
-        ignored |= event_suites(repo, token, sha, ignore_events, (*ignore_paths, *AGENT_PATHS))
+    # Read workflow runs after check runs, so a run that starts between the two isn't left unignored.
+    if (ignore_events or ignore_paths) and raw_runs:
+        ignored |= event_suites(repo, token, sha, ignore_events, ignore_paths)
     found = []
     for run in raw_runs:
-        suite = (run.get("check_suite") or {}).get("id")
+        suite = (run.get("checkSuite") or {}).get("databaseId")
         if suite is not None and suite in ignored:
             continue
-        conclusion = run.get("conclusion")
-        if not github.finished(run):
-            state, detail = "pending", str(run.get("status"))
+        conclusion = (run.get("conclusion") or "").lower() or None
+        run_status = (run.get("status") or "").lower()
+        if not github.finished({"status": run_status, "conclusion": conclusion}):
+            state, detail = "pending", run_status
         else:
             state, detail = ("passed" if conclusion in _PASSING else "failed"), str(conclusion)
-        app = (run.get("app") or {}).get("id")
+        app = ((run.get("checkSuite") or {}).get("app") or {}).get("databaseId")
         found.append(
             Check(
                 run["name"],
                 app,
                 state,
                 detail,
-                run.get("html_url") or "",
-                run["id"],
-                _when(run.get("completed_at") or run.get("started_at")),
+                run.get("detailsUrl") or run.get("url") or "",
+                run["databaseId"],
+                _when(run.get("completedAt") or run.get("startedAt")),
             )
         )
     # The combined status holds only the latest status of each context.
-    for status in _pages(f"{commit}/status", token, "statuses"):
+    for status in _pages(f"{github.API_URL}/repos/{repo}/commits/{sha}/status", token, "statuses"):
         state = {"success": "passed", "pending": "pending"}.get(status["state"], "failed")
         found.append(
             Check(
@@ -257,8 +296,8 @@ def settle(
 
     It leaves out the check runs in any check suite whose ID is in
     ignore_suites, or that belongs to a GitHub Actions run whose event is in
-    ignore_events or whose workflow path starts with one of ignore_paths or
-    AGENT_PATHS. With stop_on_failure, it returns as soon as a check fails, without
+    ignore_events or whose workflow path starts with one of ignore_paths.
+    With stop_on_failure, it returns as soon as a check fails, without
     waiting for the rest. It reads head() again after each read of the
     checks, and raises HeadChanged if it returns another commit. At deadline
     (from monotonic()), it returns what it was still waiting for."""

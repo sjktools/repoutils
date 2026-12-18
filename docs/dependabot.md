@@ -288,9 +288,9 @@ On the default branch, the command leaves out these GitHub Actions runs:
 - the runs of Dependabot itself, whose workflow path starts with `dynamic/dependabot/`, such as its version updates.
 
 Those runs execute on the latest commit of the default branch without being caused by it, so a failed manual, scheduled or Dependabot run does not stop `dependabot-merge`.
-On every commit, the command also leaves out the runs of GitHub's agents, such as Copilot code review.
-Their workflow path starts with `dynamic/agents/`, and GitHub does not count them as checks of a pull request.
 Other runs with the event `dynamic`, such as those of the default setup of CodeQL, still count.
+The command reads the check runs of a commit from the status check rollup of GitHub's GraphQL API, as the pull request page and `gh pr checks` do.
+So it leaves out the check runs that GitHub does not count as checks, such as that of Copilot code review.
 Commit statuses and check runs from other apps still count.
 When the command runs in a GitHub Actions run of the same repository, it also leaves out the jobs of that run.
 Reading workflow runs needs the Actions `read` permission on a private repository or in a GitHub Actions run.

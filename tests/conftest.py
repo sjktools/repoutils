@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import issue_agent
+from repoutils import github, issue_agent, pr_checks
 from repoutils.commands import agy_sandbox
 
 
@@ -36,3 +36,46 @@ def plan_model_asks(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
     monkeypatch.setattr(issue_agent, "run_antigravity_result", result)
     return asks
+
+
+def _check_run_node(run: dict[str, Any]) -> dict[str, Any]:
+    """A REST check run as the GraphQL CheckRun node of a status check rollup."""
+    return {
+        "__typename": "CheckRun",
+        "databaseId": run["id"],
+        "name": run["name"],
+        "status": str(run.get("status") or "").upper() or None,
+        "conclusion": None if run.get("conclusion") is None else str(run["conclusion"]).upper(),
+        "startedAt": run.get("started_at"),
+        "completedAt": run.get("completed_at"),
+        "detailsUrl": run.get("html_url"),
+        "url": None,
+        "checkSuite": {
+            "databaseId": (run.get("check_suite") or {}).get("id"),
+            "app": {"databaseId": (run.get("app") or {}).get("id")},
+        },
+    }
+
+
+@pytest.fixture
+def rest_check_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer pr_checks' status check rollup query with the check runs that
+    a test's fake of github.request serves for a commit's REST check-runs
+    URL, a page of 100 for each page of the query, so a fake can keep
+    serving check runs as REST JSON."""
+    real = github.graphql
+
+    def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:
+        if query != pr_checks.ROLLUP_QUERY:
+            return real(query, variables, token)
+        page = int(variables["after"] or 1)
+        repo = f"{variables['owner']}/{variables['name']}"
+        url = f"{github.API_URL}/repos/{repo}/commits/{variables['sha']}/check-runs?per_page=100&page={page}"
+        runs: list[dict[str, Any]] = github.request("GET", url, token)["check_runs"]
+        contexts = {
+            "pageInfo": {"hasNextPage": len(runs) == 100, "endCursor": str(page + 1)},
+            "nodes": [_check_run_node(r) for r in runs],
+        }
+        return {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}}
+
+    monkeypatch.setattr(github, "graphql", graphql)

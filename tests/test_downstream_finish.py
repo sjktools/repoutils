@@ -9,6 +9,9 @@ import pytest
 from repoutils import downstream_finish, github, pr_checks
 from repoutils.commands import downstream
 
+# They serve check runs as REST JSON.
+pytestmark = pytest.mark.usefixtures("rest_check_runs")
+
 API = f"{github.API_URL}/repos/d/down"
 # The check runs and the commit statuses that one read of a commit's checks finds.
 Poll = tuple[list[dict[str, Any]], list[dict[str, Any]]]
@@ -69,10 +72,8 @@ class FakeGitHub:
         state: str = "open",
         after: list[list[Poll]] | None = None,
         refuse: tuple[str, ...] = (),
-        workflow_runs: list[dict[str, Any]] | None = None,
     ) -> None:
         self.polls = polls
-        self.workflow_runs = workflow_runs or []
         # The polls after the first re-run, the second, and so on.
         self.after = after or []
         self.refuse = refuse
@@ -136,8 +137,6 @@ class FakeGitHub:
             return {"check_runs": self._poll("check-runs")[0]}
         if "/status?" in path:
             return {"statuses": self._poll("status")[1]}
-        if path.startswith("/actions/runs?"):
-            return {"workflow_runs": self.workflow_runs if "page=1" in path else []}
         raise AssertionError(f"unexpected {method} {url}")
 
 
@@ -184,20 +183,6 @@ def test_closes_a_pull_request_whose_checks_pass(
     out = capsys.readouterr().out
     assert "main's rulesets require test, lint\n" in out
     assert f"closed https://github.com/d/down/pull/5 and deleted its branch {BRANCH}" in out
-
-
-def test_ignores_a_failed_copilot_code_review(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # GitHub doesn't count Copilot code review's check run as one of the pull request's checks.
-    review = run("copilot-pull-request-reviewer", conclusion="failure", run_id=3) | {"check_suite": {"id": 30}}
-    fake = FakeGitHub(
-        monkeypatch,
-        [([*PASSED[0], review], PASSED[1])],
-        workflow_runs=[
-            {"event": "dynamic", "path": "dynamic/agents/copilot-pull-request-reviewer", "check_suite_id": 30}
-        ],
-    )
-    assert finish("--interval", "5") == 0
-    assert ("PATCH", "/pulls/5", {"state": "closed"}) in fake.changes
 
 
 def test_leaves_a_pull_request_open_if_a_check_fails(
@@ -485,7 +470,6 @@ def test_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
         "/commits/c/check-runs?per_page=100&page=1": {"check_runs": [run("lint")] * 100},
         "/commits/c/check-runs?per_page=100&page=2": {"check_runs": [run("test", status="queued")]},
         "/commits/c/status?per_page=100&page=1": {"statuses": [status("cov", "failure")]},
-        "/actions/runs?head_sha=c&per_page=100&page=1": {"workflow_runs": []},
     }
 
     def request(method: str, url: str, token: str) -> Any:

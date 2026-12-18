@@ -68,6 +68,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.
 - `src/repoutils/pr_checks.py` holds the check reading and waiting that `downstream finish` and `dependabot-merge` share.
   It reads the checks that a branch's rulesets require, lists a commit's check runs and statuses, waits for them to settle, and re-runs failed Actions jobs.
+  It reads a commit's check runs from GraphQL's `statusCheckRollup`, as `gh pr checks` does, since the REST API also lists check runs that GitHub doesn't count as checks (such as Copilot code review's).
 - `src/repoutils/dependabot_merge.py` is `dependabot-merge`'s reads and changes of the PRs (its listing, reviews, sync, PR Fixes run and squash merge), kept apart from the command for length.
   It runs PR Fixes on a conflicting PR that Dependabot won't rebase, with `src/repoutils/autofix_start.py`.
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.

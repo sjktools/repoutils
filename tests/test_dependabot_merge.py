@@ -11,6 +11,9 @@ import pytest
 from repoutils import autofix_start, dependabot_merge, github, pr_checks
 from repoutils.commands import dependabot_merge as command
 
+# They serve check runs as REST JSON.
+pytestmark = pytest.mark.usefixtures("rest_check_runs")
+
 API = f"{github.API_URL}/repos/o/r"
 BOT = "dependabot[bot]"
 RULES = [

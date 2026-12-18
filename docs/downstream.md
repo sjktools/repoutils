@@ -50,6 +50,8 @@ That run publishes a dev version of `main` to TestPyPI.
   GitHub adds a check some time after a pull request opens.
   It also waits for at least one check to appear.
 - It then waits for every check run and commit status on the head commit of the pull request to finish.
+  It reads the check runs from the status check rollup of GitHub's GraphQL API, as the pull request page and `gh pr checks` do.
+  So it leaves out the check runs that GitHub does not count as checks of the pull request, such as that of Copilot code review.
   A check run passes if its conclusion is `success`, `neutral` or `skipped`, and a commit status passes if its state is `success`.
   It decides only when two reads in a row find the same finished checks, because a workflow can add its check after the checks of another workflow finish.
 - A required check that names an app counts only as a check run from that app, because the API does not say which app posted a commit status.

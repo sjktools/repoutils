@@ -4,6 +4,9 @@ import pytest
 
 from repoutils import github, pr_checks
 
+# They serve check runs as REST JSON.
+pytestmark = pytest.mark.usefixtures("rest_check_runs")
+
 
 def run(name: str, status: str = "completed", run_id: int = 1) -> dict[str, Any]:
     return {
@@ -285,3 +288,86 @@ def test_settle_finishes_when_a_concluded_check_is_stuck_in_progress(monkeypatch
     assert not outcome.timed_out
     assert outcome.failed == []
     assert clock.slept == [5]
+
+
+def test_check_runs_reads_every_page_of_the_rollup(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+    first = {"__typename": "CheckRun", "databaseId": 1, "name": "a"}
+    second = {"__typename": "CheckRun", "databaseId": 2, "name": "b"}
+    pages = {
+        None: {"pageInfo": {"hasNextPage": True, "endCursor": "x"}, "nodes": [first, {"__typename": "StatusContext"}]},
+        "x": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [None, second]},
+    }
+
+    def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:
+        assert query == pr_checks.ROLLUP_QUERY
+        calls.append(dict(variables))
+        contexts = pages[variables["after"]]
+        return {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}}
+
+    monkeypatch.setattr(github, "graphql", graphql)
+    # Commit statuses come from the REST API, so the rollup's are left out.
+    assert pr_checks.check_runs("o/r", "tok", "abc") == [first, second]
+    assert calls == [
+        {"owner": "o", "name": "r", "sha": "abc", "after": None},
+        {"owner": "o", "name": "r", "sha": "abc", "after": "x"},
+    ]
+
+
+@pytest.mark.parametrize("commit", [None, {}, {"statusCheckRollup": None}])
+def test_check_runs_of_a_commit_with_no_rollup(monkeypatch: pytest.MonkeyPatch, commit: dict[str, None] | None) -> None:
+    monkeypatch.setattr(github, "graphql", lambda query, variables, token: {"repository": {"object": commit}})
+    assert pr_checks.check_runs("o/r", "tok", "abc") == []
+
+
+def test_checks_reads_graphql_check_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = {
+        "__typename": "CheckRun",
+        "databaseId": 7,
+        "name": "test",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "startedAt": "2026-01-01T00:00:00Z",
+        "completedAt": "2026-01-01T00:01:00Z",
+        "detailsUrl": None,
+        "url": "https://github.com/o/r/runs/7",
+        "checkSuite": {"databaseId": 70, "app": {"databaseId": 15368}},
+    }
+    contexts = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}
+    monkeypatch.setattr(
+        github,
+        "graphql",
+        lambda query, variables, token: {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}},
+    )
+    monkeypatch.setattr(github, "request", lambda method, url, token: {"statuses": []})
+    assert pr_checks.checks("o/r", "tok", "abc") == [
+        pr_checks.Check("test", 15368, "failed", "failure", "https://github.com/o/r/runs/7", 7, 1767225660.0)
+    ]
+
+
+def test_check_runs_keeps_the_latest_attempt_of_each_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    def node(
+        run_id: int, name: str, event: str = "pull_request", workflow: str = "CI", app: int = 15368
+    ) -> dict[str, Any]:
+        suite = {"app": {"databaseId": app}, "workflowRun": {"event": event, "workflow": {"name": workflow}}}
+        return {"__typename": "CheckRun", "databaseId": run_id, "name": name, "checkSuite": suite}
+
+    nodes = [
+        node(1, "test"),
+        node(2, "test"),
+        # A re-run has a higher ID, even before it starts, whatever order the rollup lists them in.
+        node(6, "lint"),
+        node(5, "lint"),
+        # The same name from another event, workflow or app is another check.
+        node(3, "test", event="pull_request_review"),
+        node(4, "test", workflow="Other"),
+        node(7, "cubic", app=1),
+        {"__typename": "CheckRun", "databaseId": 8, "name": "cubic", "checkSuite": {"app": {"databaseId": 2}}},
+    ]
+    contexts = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+    monkeypatch.setattr(
+        github,
+        "graphql",
+        lambda query, variables, token: {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}},
+    )
+    assert [n["databaseId"] for n in pr_checks.check_runs("o/r", "tok", "abc")] == [2, 6, 3, 4, 7, 8]

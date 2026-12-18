@@ -9,6 +9,9 @@ import pytest
 from repoutils import downstream_finish, github, pr_checks
 from repoutils.commands import downstream
 
+# They serve check runs as REST JSON.
+pytestmark = pytest.mark.usefixtures("rest_check_runs")
+
 API = f"{github.API_URL}/repos/d/down"
 # The check runs and the commit statuses that one read of a commit's checks finds.
 Poll = tuple[list[dict[str, Any]], list[dict[str, Any]]]
@@ -464,7 +467,7 @@ def test_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     pages = {
         "/rules/branches/a%2Fb?per_page=100&page=1": [RULES[2]] * 100,
         "/rules/branches/a%2Fb?per_page=100&page=2": [RULES[1]],
-        "/commits/c/check-runs?per_page=100&page=1": {"check_runs": [run("lint")] * 100},
+        "/commits/c/check-runs?per_page=100&page=1": {"check_runs": [run(f"lint-{i}") for i in range(100)]},
         "/commits/c/check-runs?per_page=100&page=2": {"check_runs": [run("test", status="queued")]},
         "/commits/c/status?per_page=100&page=1": {"statuses": [status("cov", "failure")]},
     }

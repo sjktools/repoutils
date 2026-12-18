@@ -113,7 +113,7 @@ query($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
               __typename
               ... on CheckRun {
                 databaseId name status conclusion startedAt completedAt detailsUrl url
-                checkSuite { databaseId app { databaseId } }
+                checkSuite { databaseId app { databaseId } workflowRun { event workflow { name } } }
               }
             }
           }
@@ -125,12 +125,33 @@ query($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
 """
 
 
+def _latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The latest of runs of each name, workflow and event, in their order,
+    as `gh pr checks` keeps them, as the rollup can also hold earlier
+    attempts. One that hasn't started yet counts as the latest."""
+    latest: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for run in runs:
+        workflow_run = (run.get("checkSuite") or {}).get("workflowRun") or {}
+        key = (
+            str(run.get("name")),
+            str((workflow_run.get("workflow") or {}).get("name")),
+            str(workflow_run.get("event")),
+        )
+        kept = latest.get(key)
+        started = run.get("startedAt")
+        # ISO 8601 times in UTC sort as strings.
+        if kept is None or (kept.get("startedAt") is not None and (started is None or started > kept["startedAt"])):
+            latest[key] = run
+    keep = {id(run) for run in latest.values()}
+    return [run for run in runs if id(run) in keep]
+
+
 def check_runs(repo: str, token: str, sha: str) -> list[dict[str, Any]]:
     """The check runs in the status check rollup of commit sha in repo, as
-    GraphQL CheckRun nodes. They are the check runs that the pull request
-    page and `gh pr checks` show. The REST API's check runs of a commit also
-    hold some that GitHub doesn't count as checks, such as Copilot code
-    review's."""
+    GraphQL CheckRun nodes, only the latest of each name, workflow and event.
+    They are the check runs that the pull request page and `gh pr checks`
+    show. The REST API's check runs of a commit also hold some that GitHub
+    doesn't count as checks, such as Copilot code review's."""
     owner, name = repo.split("/", 1)
     variables: dict[str, Any] = {"owner": owner, "name": name, "sha": sha, "after": None}
     runs: list[dict[str, Any]] = []
@@ -138,10 +159,10 @@ def check_runs(repo: str, token: str, sha: str) -> list[dict[str, Any]]:
         commit = github.graphql(ROLLUP_QUERY, variables, token)["repository"]["object"] or {}
         contexts = (commit.get("statusCheckRollup") or {}).get("contexts")
         if not contexts:
-            return runs
+            return _latest(runs)
         runs += [n for n in contexts["nodes"] if n and n.get("__typename") == "CheckRun"]
         if not contexts["pageInfo"]["hasNextPage"]:
-            return runs
+            return _latest(runs)
         variables["after"] = contexts["pageInfo"]["endCursor"]
 
 

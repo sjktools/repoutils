@@ -346,20 +346,23 @@ def test_checks_reads_graphql_check_runs(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_check_runs_keeps_the_latest_attempt_of_each_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    def node(run_id: int, name: str, started: str | None, event: str = "pull_request") -> dict[str, Any]:
-        suite = {"workflowRun": {"event": event, "workflow": {"name": "CI"}}}
-        return {"__typename": "CheckRun", "databaseId": run_id, "name": name, "startedAt": started, "checkSuite": suite}
+    def node(
+        run_id: int, name: str, event: str = "pull_request", workflow: str = "CI", app: int = 15368
+    ) -> dict[str, Any]:
+        suite = {"app": {"databaseId": app}, "workflowRun": {"event": event, "workflow": {"name": workflow}}}
+        return {"__typename": "CheckRun", "databaseId": run_id, "name": name, "checkSuite": suite}
 
     nodes = [
-        node(1, "test", "2026-01-01T00:00:00Z"),
-        node(2, "test", "2026-01-01T00:05:00Z"),
-        node(3, "lint", "2026-01-01T00:05:00Z"),
-        # A re-run that hasn't started yet replaces the attempt before it.
-        node(4, "lint", None),
-        node(5, "lint", "2026-01-01T00:01:00Z"),
-        # The same name from another event is another check.
-        node(6, "test", "2026-01-01T00:00:00Z", event="pull_request_review"),
-        {"__typename": "CheckRun", "databaseId": 7, "name": "cubic", "startedAt": None, "checkSuite": {}},
+        node(1, "test"),
+        node(2, "test"),
+        # A re-run has a higher ID, even before it starts, whatever order the rollup lists them in.
+        node(6, "lint"),
+        node(5, "lint"),
+        # The same name from another event, workflow or app is another check.
+        node(3, "test", event="pull_request_review"),
+        node(4, "test", workflow="Other"),
+        node(7, "cubic", app=1),
+        {"__typename": "CheckRun", "databaseId": 8, "name": "cubic", "checkSuite": {"app": {"databaseId": 2}}},
     ]
     contexts = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
     monkeypatch.setattr(
@@ -367,4 +370,4 @@ def test_check_runs_keeps_the_latest_attempt_of_each_check(monkeypatch: pytest.M
         "graphql",
         lambda query, variables, token: {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}},
     )
-    assert [n["databaseId"] for n in pr_checks.check_runs("o/r", "tok", "abc")] == [2, 4, 6, 7]
+    assert [n["databaseId"] for n in pr_checks.check_runs("o/r", "tok", "abc")] == [2, 6, 3, 4, 7, 8]

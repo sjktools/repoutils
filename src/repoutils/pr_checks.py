@@ -126,21 +126,23 @@ query($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
 
 
 def _latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The latest of runs of each name, workflow and event, in their order,
-    as `gh pr checks` keeps them, as the rollup can also hold earlier
-    attempts. One that hasn't started yet counts as the latest."""
-    latest: dict[tuple[str, str, str], dict[str, Any]] = {}
+    """The latest of runs of each app, name, workflow and event, in their
+    order, as the rollup can also hold earlier attempts. `gh pr checks`
+    keeps the same runs, but by name, workflow and event alone, and by when
+    each started. The latest is the one with the highest ID, as GitHub gives
+    each new check run, a re-run's included, a higher ID than earlier ones,
+    even before it starts."""
+    latest: dict[tuple[str, ...], dict[str, Any]] = {}
     for run in runs:
-        workflow_run = (run.get("checkSuite") or {}).get("workflowRun") or {}
+        suite = run.get("checkSuite") or {}
+        workflow_run = suite.get("workflowRun") or {}
         key = (
+            str((suite.get("app") or {}).get("databaseId")),
             str(run.get("name")),
             str((workflow_run.get("workflow") or {}).get("name")),
             str(workflow_run.get("event")),
         )
-        kept = latest.get(key)
-        started = run.get("startedAt")
-        # ISO 8601 times in UTC sort as strings.
-        if kept is None or (kept.get("startedAt") is not None and (started is None or started > kept["startedAt"])):
+        if (kept := latest.get(key)) is None or run["databaseId"] > kept["databaseId"]:
             latest[key] = run
     keep = {id(run) for run in latest.values()}
     return [run for run in runs if id(run) in keep]

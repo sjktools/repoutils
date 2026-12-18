@@ -303,9 +303,14 @@ def test_pull_request_review_helpers_paginate(monkeypatch: pytest.MonkeyPatch, f
     assert seen == [f"{endpoint}?per_page=100&page=1", f"{endpoint}?per_page=100&page=2"]
 
 
-def test_guarded_reports_a_body_cut_short(capsys: pytest.CaptureFixture[str]) -> None:
-    def action() -> int:
-        raise http.client.IncompleteRead(b"{", 10)
-
-    assert github.guarded("error: ", action) == 1
-    assert capsys.readouterr().err == "error: IncompleteRead(1 bytes read, 10 more expected)\n"
+def test_a_body_cut_short_is_raised_as_a_network_error(sleeps: list[float]) -> None:
+    # So callers that recover from a network error recover from it too.
+    error = http.client.IncompleteRead(b"{", 10)
+    with (
+        mock.patch(NO_REDIRECT_OPEN, side_effect=error),
+        pytest.raises(
+            ConnectionError, match=r"GET https://api.github.com/x: IncompleteRead\(1 bytes read, 10 more expected\)"
+        ),
+    ):
+        github_request("GET", "https://api.github.com/x", "tok")
+    assert sleeps == list(github.RETRY_DELAYS)

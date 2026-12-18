@@ -93,8 +93,7 @@ def request_bytes(
     while True:
         try:
             return _send(method, url, token, data=data, content_type=content_type)
-        # http.client.IncompleteRead, a body cut short, is no OSError.
-        except (OSError, http.client.HTTPException) as e:
+        except OSError as e:
             if not delays or not _transient(e):
                 raise
             close_error(e)
@@ -106,7 +105,7 @@ def request_bytes(
             sleep(delay)
 
 
-def _transient(e: OSError | http.client.HTTPException) -> bool:
+def _transient(e: OSError) -> bool:
     """Whether a request that failed with e may succeed if sent again: a
     network error, or GitHub's 502, 503 or 504."""
     if isinstance(e, urllib.error.HTTPError):
@@ -114,7 +113,7 @@ def _transient(e: OSError | http.client.HTTPException) -> bool:
     return True
 
 
-def _describe(e: OSError | http.client.HTTPException) -> str:
+def _describe(e: OSError) -> str:
     return f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else str(e) or type(e).__name__
 
 
@@ -131,6 +130,13 @@ def _send(method: str, url: str, token: str, *, data: bytes | None, content_type
             with no_redirect_opener.open(req, timeout=60) as response:
                 payload: bytes = response.read()
             return payload
+        except http.client.HTTPException as e:
+            if isinstance(e, OSError):
+                raise
+            # Such as IncompleteRead, a body cut short: raised as the OSError
+            # it is, so that it's retried, and caught wherever a network
+            # error is.
+            raise ConnectionError(f"{method} {url}: {e!r}") from e
         except urllib.error.HTTPError as e:
             location = e.headers.get("Location")
             if e.code not in (301, 302, 307, 308) or not location:
@@ -200,7 +206,7 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
         with e:
             detail = e.read().decode(errors="replace")
         print(f"{error}HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-    except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
+    except (OSError, ValueError, RuntimeError) as e:
         print(f"{error}{e}", file=sys.stderr)
     return 1
 

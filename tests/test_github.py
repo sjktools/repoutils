@@ -166,11 +166,12 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         _http_error(502),
         _http_error(503),
         _http_error(504),
+        http.client.IncompleteRead(b"{", 10),
     ],
-    ids=["disconnected", "reset", "timeout", "urlerror", "502", "503", "504"],
+    ids=["disconnected", "reset", "timeout", "urlerror", "502", "503", "504", "incomplete"],
 )
 def test_a_get_is_retried_after_a_network_error_or_bad_gateway(
-    error: OSError, sleeps: list[float], capsys: pytest.CaptureFixture[str]
+    error: OSError | http.client.HTTPException, sleeps: list[float], capsys: pytest.CaptureFixture[str]
 ) -> None:
     with mock.patch(NO_REDIRECT_OPEN, side_effect=[error, error, _ok()]) as urlopen:
         assert github_request("GET", "https://api.github.com/x", "tok") == {"ok": True}
@@ -228,6 +229,10 @@ def test_a_write_is_retried_when_asked(sleeps: list[float]) -> None:
         ("\nquery($id: ID!) { node(id: $id) { id } }", True),
         ("{ viewer { login } }", True),
         ("\nmutation($id: ID!) { minimizeComment(input: {subjectId: $id}) { clientMutationId } }", False),
+        (
+            "# Hides a comment.\nmutation($id: ID!) { minimizeComment(input: {subjectId: $id}) { clientMutationId } }",
+            False,
+        ),
     ],
 )
 def test_graphql_retries_a_query_but_not_a_mutation(query: str, retried: bool, sleeps: list[float]) -> None:
@@ -296,3 +301,11 @@ def test_pull_request_review_helpers_paginate(monkeypatch: pytest.MonkeyPatch, f
     result = func("o/r", 12, "tok")
     assert result == page1 + page2
     assert seen == [f"{endpoint}?per_page=100&page=1", f"{endpoint}?per_page=100&page=2"]
+
+
+def test_guarded_reports_a_body_cut_short(capsys: pytest.CaptureFixture[str]) -> None:
+    def action() -> int:
+        raise http.client.IncompleteRead(b"{", 10)
+
+    assert github.guarded("error: ", action) == 1
+    assert capsys.readouterr().err == "error: IncompleteRead(1 bytes read, 10 more expected)\n"

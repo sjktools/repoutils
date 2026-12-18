@@ -2,6 +2,7 @@
 it on later runs, and the no-redirect opener wait-for-base-coverage uses.
 Standard library only."""
 
+import http.client
 import json
 import os
 import subprocess
@@ -92,7 +93,8 @@ def request_bytes(
     while True:
         try:
             return _send(method, url, token, data=data, content_type=content_type)
-        except OSError as e:
+        # http.client.IncompleteRead, a body cut short, is no OSError.
+        except (OSError, http.client.HTTPException) as e:
             if not delays or not _transient(e):
                 raise
             close_error(e)
@@ -104,7 +106,7 @@ def request_bytes(
             sleep(delay)
 
 
-def _transient(e: OSError) -> bool:
+def _transient(e: OSError | http.client.HTTPException) -> bool:
     """Whether a request that failed with e may succeed if sent again: a
     network error, or GitHub's 502, 503 or 504."""
     if isinstance(e, urllib.error.HTTPError):
@@ -112,7 +114,7 @@ def _transient(e: OSError) -> bool:
     return True
 
 
-def _describe(e: OSError) -> str:
+def _describe(e: OSError | http.client.HTTPException) -> str:
     return f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else str(e) or type(e).__name__
 
 
@@ -198,7 +200,7 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
         with e:
             detail = e.read().decode(errors="replace")
         print(f"{error}HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-    except (OSError, ValueError, RuntimeError) as e:
+    except (OSError, http.client.HTTPException, ValueError, RuntimeError) as e:
         print(f"{error}{e}", file=sys.stderr)
     return 1
 
@@ -304,8 +306,9 @@ def post_marked_comment(
 def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:
     """Run a GraphQL query or mutation and return its data, raising
     RuntimeError if GitHub reports errors (which it does with HTTP 200).
-    A query is retried as a GET is, and a mutation isn't."""
-    retry = not query.lstrip().startswith("mutation")
+    A query is retried as a GET is, and a mutation isn't. Any query that
+    names a mutation, even in a comment, counts as one, to be safe."""
+    retry = "mutation" not in query
     result = request(
         "POST", f"{API_URL}/graphql", token, json_body={"query": query, "variables": variables}, retry=retry
     )

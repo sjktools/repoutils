@@ -32,6 +32,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/ruleset_labels.py` gives the labels GitHub's ruleset page uses, which `dump` writes as comments.
 - `src/repoutils/github.py` holds the GitHub API helpers the posting commands share.
   They are a request function that never follows a redirect with the token to another host, paginated comment listing, `upsert_comment` and `hide_comments`.
+  The request function retries a GET or HEAD, or a GraphQL query, a few times after a network error or a 502, 503 or 504, but not a write, as a write whose connection drops may already have happened.
   It also holds `react`, which only warns if reacting to a comment fails.
   Its `finished` tells whether a check run, job or workflow run has finished, by its status or its conclusion, as GitHub can leave a finished one's status as `in_progress`.
   `guarded` prints a command's error from the API, the network or `gh`, or its `ValueError` or `RuntimeError`, and returns 1 for it.

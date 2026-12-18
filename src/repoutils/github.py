@@ -2,6 +2,7 @@
 it on later runs, and the no-redirect opener wait-for-base-coverage uses.
 Standard library only."""
 
+import http.client
 import json
 import os
 import subprocess
@@ -12,9 +13,15 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from email.message import Message
 from pathlib import Path
+from time import sleep
 from typing import IO, Any, Literal, get_args, override
 
 API_URL = "https://api.github.com"
+
+# The waits, in seconds, before each retry of a request that's safe to repeat
+# when the network fails or GitHub answers 502, 503 or 504.
+RETRY_DELAYS = (2.0, 5.0, 15.0)
+_RETRY_STATUSES = frozenset({502, 503, 504})
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -52,23 +59,65 @@ def request(
     json_body: object = None,
     data: bytes | None = None,
     content_type: str | None = None,
+    retry: bool | None = None,
 ) -> Any:
     """Send an API request and return its decoded JSON response (None if empty).
     A 301/302/307/308 redirect is followed with the same method and body,
     keeping the token only while the scheme, host and port are unchanged (so
-    not on a downgrade to http)."""
+    not on a downgrade to http). retry is as request_bytes() takes it."""
     if json_body is not None:
         data = json.dumps(json_body).encode()
         content_type = "application/json"
-    payload = request_bytes(method, url, token, data=data, content_type=content_type)
+    payload = request_bytes(method, url, token, data=data, content_type=content_type, retry=retry)
     return json.loads(payload) if payload else None
 
 
 def request_bytes(
-    method: str, url: str, token: str, *, data: bytes | None = None, content_type: str | None = None
+    method: str,
+    url: str,
+    token: str,
+    *,
+    data: bytes | None = None,
+    content_type: str | None = None,
+    retry: bool | None = None,
 ) -> bytes:
     """Send an API request and return its raw response body, such as an
-    artifact's zip, following redirects as request() does."""
+    artifact's zip, following redirects as request() does.
+
+    If retry is true, a network error or a 502, 503 or 504 is retried after
+    each of RETRY_DELAYS. It defaults to true for GET and HEAD only, as a
+    write whose connection drops may still have happened."""
+    if retry is None:
+        retry = method in ("GET", "HEAD")
+    delays = list(RETRY_DELAYS) if retry else []
+    while True:
+        try:
+            return _send(method, url, token, data=data, content_type=content_type)
+        except OSError as e:
+            if not delays or not _transient(e):
+                raise
+            close_error(e)
+            delay = delays.pop(0)
+            print(
+                f"{annotation('warning')}{method} {url} failed ({_describe(e)}), so it retries in {delay:g} seconds",
+                file=sys.stderr,
+            )
+            sleep(delay)
+
+
+def _transient(e: OSError) -> bool:
+    """Whether a request that failed with e may succeed if sent again: a
+    network error, or GitHub's 502, 503 or 504."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in _RETRY_STATUSES
+    return True
+
+
+def _describe(e: OSError) -> str:
+    return f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else str(e) or type(e).__name__
+
+
+def _send(method: str, url: str, token: str, *, data: bytes | None, content_type: str | None) -> bytes:
     origin = _origin(url)
     for _ in range(5):
         req = urllib.request.Request(url, data=data, method=method)
@@ -81,6 +130,13 @@ def request_bytes(
             with no_redirect_opener.open(req, timeout=60) as response:
                 payload: bytes = response.read()
             return payload
+        except http.client.HTTPException as e:
+            if isinstance(e, OSError):
+                raise
+            # Such as IncompleteRead, a body cut short: raised as the OSError
+            # it is, so that it's retried, and caught wherever a network
+            # error is.
+            raise ConnectionError(f"{method} {url}: {e!r}") from e
         except urllib.error.HTTPError as e:
             location = e.headers.get("Location")
             if e.code not in (301, 302, 307, 308) or not location:
@@ -255,8 +311,13 @@ def post_marked_comment(
 
 def graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:
     """Run a GraphQL query or mutation and return its data, raising
-    RuntimeError if GitHub reports errors (which it does with HTTP 200)."""
-    result = request("POST", f"{API_URL}/graphql", token, json_body={"query": query, "variables": variables})
+    RuntimeError if GitHub reports errors (which it does with HTTP 200).
+    A query is retried as a GET is, and a mutation isn't. Any query that
+    names a mutation, even in a comment, counts as one, to be safe."""
+    retry = "mutation" not in query
+    result = request(
+        "POST", f"{API_URL}/graphql", token, json_body={"query": query, "variables": variables}, retry=retry
+    )
     if result.get("errors"):
         raise RuntimeError(f"GraphQL errors: {json.dumps(result['errors'])}")
     data: dict[str, Any] = result["data"]

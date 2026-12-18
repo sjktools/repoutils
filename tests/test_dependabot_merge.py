@@ -157,10 +157,12 @@ class FakeGitHub:
             "html_url": f"https://github.com/o/r/pull/{number}",
         }
 
-    def request(self, method: str, url: str, token: str, *, json_body: Any = None) -> Any:
+    def request(self, method: str, url: str, token: str, *, json_body: Any = None, retry: bool | None = None) -> Any:
         assert token == "tok"
         if url == f"{github.API_URL}/graphql":
+            assert retry, "the pull request query is safe to repeat"
             return self._graphql(json_body["variables"])
+        assert retry is None
         path = url.removeprefix(API)
         if method != "GET":
             self.changes.append((method, path, json_body))
@@ -696,11 +698,11 @@ def test_reads_every_page_of_pull_requests(monkeypatch: pytest.MonkeyPatch) -> N
     fake = FakeGitHub(monkeypatch, [*others, Fake(101, "h101+m1")])
     real = fake.request
 
-    def paged(method: str, url: str, token: str, *, json_body: Any = None) -> Any:
+    def paged(method: str, url: str, token: str, *, json_body: Any = None, retry: bool | None = None) -> Any:
         if "/pulls?" in url:
             pulls = [fake._pull(n) for n, p in sorted(fake.pulls.items()) if p.state == "open"]
             return pulls[:100] if url.endswith("&page=1") else pulls[100:]
-        return real(method, url, token, json_body=json_body)
+        return real(method, url, token, json_body=json_body, retry=retry)
 
     monkeypatch.setattr(github, "request", paged)
     assert merge() == 0

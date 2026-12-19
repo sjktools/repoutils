@@ -1,14 +1,14 @@
-"""Clone a GitHub issue's repository, implement the issue with the Antigravity
-CLI (``agy``), and open a draft pull request that closes it.
+"""Clone a GitHub issue's repository, implement the issue with Antigravity or Codex,
+and open a draft pull request that closes it.
 
 Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
 image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with a copy of the repository's files mounted writable; with ``--on-host``, it
-runs an authenticated ``agy`` from ``PATH`` on this machine. One of the two is
+runs an authenticated agent CLI from ``PATH`` on this machine. One of the two is
 required. Reads the issue and opens the pull request with ``$GITHUB_TOKEN``,
 defaulting to ``gh auth token``, and pushes with Git's own credentials, all
 on the host, so with ``--isolate`` ``agy`` never gets a token. With
-``--on-host``, ``agy`` runs with this process's environment and the host's
+``--on-host``, the agent runs with this process's environment and the host's
 credentials, ``$GITHUB_TOKEN`` included.
 
 Unless given ``--include-untrusted``, it refuses an issue opened by anyone other
@@ -16,7 +16,7 @@ than the repository's owner, members and collaborators, and leaves out comments
 from anyone other than those people and the bots that ``[tool.repoutils.agy]
 trusted-bots`` names (by default ``github-actions[bot]``). It refuses an issue that
 an open pull request closes or mentions, unless given ``--force``. If a step fails
-once ``agy`` has started, it keeps the copy ``agy`` worked on, and prints where."""
+once the agent has started, it keeps the copy the agent worked on, and prints where."""
 
 import argparse
 import os
@@ -97,8 +97,8 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
     return sorted(closing), sorted(mentioning - closing)
 
 
-def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
-    """Build the headless Antigravity prompt."""
+def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy") -> str:
+    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
         "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -106,6 +106,10 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         if dev_env_installed
         else "Run the tests and checks if you can."
     )
+    if harness == "codex":
+        check_step += issue_agent.codex_sandbox_note(read_only=False) + (
+            " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+        )
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -140,7 +144,7 @@ def extract_pr_description(text: str) -> str:
 
 
 def format_pr_body(summary_text: str, *, repo: str, number: int, work_dirs: Sequence[Path]) -> str:
-    """Build the pull request body from agy's summary, extracting the delimited description,
+    """Build the pull request body from the agent's summary, extracting the delimited description,
     rewriting working-copy links and dropping a duplicate close."""
     rewritten = agent_output.rewrite_file_links(extract_pr_description(summary_text), work_dirs).strip()
     closing_re = re.compile(
@@ -175,6 +179,8 @@ def _check_linked(repo: str, number: int, branch: str, token: str, *, force: boo
 
 
 def _run(args: argparse.Namespace) -> int:
+    issue_agent.validate_harness(args)
+    agent = issue_agent.agent_name(args.harness)
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if (args.replan or args.reuse_plan) and not args.plan:
         raise ValueError("--replan and --reuse-plan require --plan.")
@@ -245,18 +251,19 @@ def _run(args: argparse.Namespace) -> int:
 
         setup = agy_sandbox.setup_steps(args, work)
         memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
-        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
+        prompt = build_prompt(
+            issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup), harness=args.harness
+        )
 
-        model_label = args.model or "default"
-        isolated_note = ", isolated in microsandbox" if args.isolate else ""
-        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
+        issue_agent.log_run(args)
         has_work = True
-        change_summary = issue_agent.run_antigravity(
+        change_summary = issue_agent.run_agent(
             work,
             prompt,
             model=args.model,
             effort=args.effort,
             agy_cmd=agy_cmd,
+            harness=args.harness,
             sandbox=args.sandbox,
             # Headless agy can't edit files without it, which the microVM makes safe.
             dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
@@ -269,12 +276,12 @@ def _run(args: argparse.Namespace) -> int:
         )
 
         if removed := agent_changes.remove_git_entries(work):
-            print(f"Ignoring the Git files agy made: {', '.join(removed)}", file=sys.stderr)
+            print(f"Ignoring the Git files {agent} made: {', '.join(removed)}", file=sys.stderr)
         git_dir = checkout_dir / ".git"
         changes = agent_changes.stage(git_dir, work)
         if not changes:
             has_work = False
-            raise RuntimeError(f"agy changed nothing, so there's no pull request to open for {repo}#{number}.")
+            raise RuntimeError(f"{agent} changed nothing, so there's no pull request to open for {repo}#{number}.")
         agent_changes.check(
             changes,
             max_files=args.max_files,
@@ -290,13 +297,13 @@ def _run(args: argparse.Namespace) -> int:
             sys.stdout.buffer.flush()
             print(f"\n{title}\n\n{body}", end="")
         else:
-            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with agy."
+            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with {agent}."
             print(f"Pushing {branch} to {repo}...", file=sys.stderr)
             agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
     except BaseException:
         if has_work:
             print(
-                f"Kept the copy agy worked on in {work}, and the clone it came from in {checkout_dir}. "
+                f"Kept the copy {agent} worked on in {work}, and the clone it came from in {checkout_dir}. "
                 f"`{shlex.join(['git', f'--git-dir={checkout_dir / ".git"}', f'--work-tree={work}', 'status'])}` "
                 f"shows the changes. Delete {tmp_dir.name} when you're done with it.",
                 file=sys.stderr,
@@ -319,6 +326,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads the issue and opens the pull request with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
+    issue_agent.add_harness_argument(parser)
     parser.add_argument("issue_url", help="URL to the GitHub issue")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument(
@@ -327,13 +335,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run agy inside a microsandbox microVM using the agy-auth volume, with a copy of the "
         "repository's files mounted writable, passing it --dangerously-skip-permissions",
     )
-    where.add_argument("--on-host", action="store_true", help="Run agy on this machine")
-    parser.add_argument("--model", default=None, help="Antigravity model to use (default: agy's configured default)")
+    where.add_argument("--on-host", action="store_true", help="Run the selected CLI on this machine")
+    parser.add_argument("--model", default=None, help="Model to request (default: selected CLI default)")
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
         default="medium",
-        help="Antigravity effort level (default: %(default)s)",
+        help="Reasoning effort (max is agy only) (default: %(default)s)",
     )
     parser.add_argument(
         "--agy-cmd",

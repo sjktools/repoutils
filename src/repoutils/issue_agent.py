@@ -1,10 +1,11 @@
-"""The code that commands running Antigravity (``agy``) on a GitHub issue or pull request share.
+"""The code that commands running an agent on a GitHub issue or pull request share.
 
 It parses issue and pull request URLs, reads the issue and its comments, runs
-``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
+Codex on the host or ``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
 its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it.
 ``agent_trust`` decides whose text goes into the prompt."""
 
+import argparse
 import contextlib
 import errno
 import json
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import github
+from repoutils import codex_agent, github
 from repoutils.commands import agy_sandbox
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
@@ -284,8 +285,8 @@ def _in_sandbox(inner_cmd: list[str], sandbox_name: str | None, msb_cmd: Sequenc
     return [*exec_cmd, "--", "sh", "-c", f'{agy_sandbox.GUEST_ENV_EXPORT}; exec "$@"', "_", *inner_cmd]
 
 
-class AgyModel(NamedTuple):
-    """The model agy ran with: its ID, such as ``gemini-4-neon-medium``, and its label, if agy gives one."""
+class AgentModel(NamedTuple):
+    """A requested or reported model ID and optional display label."""
 
     id: str
     label: str | None = None
@@ -299,7 +300,7 @@ def query_model(
     cwd: Path | None,
     sandbox_name: str | None = None,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
-) -> AgyModel | None:
+) -> AgentModel | None:
     """The model that agy runs with for ``model`` (its default if None) and ``effort``, from its ``/model``
     command, or None, with a warning, if that fails, as the model only goes into a footer."""
     inner_cmd = [*agy_cmd, "-p", "/model"]
@@ -330,7 +331,7 @@ def query_model(
             continue
         model_id, label = data.get("id"), data.get("label")
         if isinstance(model_id, str) and model_id:
-            return AgyModel(model_id, label if isinstance(label, str) and label else None)
+            return AgentModel(model_id, label if isinstance(label, str) and label else None)
     print(f"Warning: agy's /model gave no model (exit code {result.returncode}).", file=sys.stderr)
     return None
 
@@ -379,22 +380,68 @@ def isolated_sandbox(
             )
 
 
-class AgyRun(NamedTuple):
-    """agy's response, and the model it ran with, or None if agy couldn't say."""
+class AgentRun(NamedTuple):
+    """The final answer and model information, when available."""
 
     response: str
-    model: AgyModel | None
+    model: AgentModel | None
 
 
-def run_antigravity(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
-    """``run_antigravity_result``'s response alone, without asking agy for its model."""
-    return run_antigravity_result(repo_dir, prompt, ask_model=False, **kwargs).response
+def add_harness_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--harness",
+        choices=("agy", "codex"),
+        default="agy",
+        help="Agent CLI (default: agy). Codex runs on the host only.",
+    )
 
 
-def run_antigravity_result(
+def agent_name(harness: str) -> str:
+    """The name that messages and commit messages give the agent run with ``harness``."""
+    return "Codex" if harness == "codex" else "agy"
+
+
+def codex_sandbox_note(*, read_only: bool) -> str:
+    """The prompt's note on what Codex's sandbox stops its commands from doing, as tests may need it."""
+    writable = (
+        "can't write files"
+        if read_only
+        else "can write only in the current working directory and in `$TMPDIR`, not under your home directory"
+    )
+    return (
+        f" Your commands run in a sandbox that has no network access and {writable}, so a command that "
+        "downloads packages or writes a cache (such as `uv run`, which writes uv's cache in your home "
+        "directory) may fail."
+    )
+
+
+def log_run(args: argparse.Namespace) -> None:
+    name = "Codex" if args.harness == "codex" else "Antigravity"
+    location = ", isolated in microsandbox" if args.isolate else ""
+    print(f"Running {name} ({args.model or 'default'}, effort={args.effort}{location})...", file=sys.stderr)
+
+
+def validate_harness(args: argparse.Namespace) -> None:
+    if args.harness == "codex":
+        for flag in ("isolate", "sandbox", "dangerously_skip_permissions"):
+            if getattr(args, flag):
+                raise ValueError(f"--harness codex cannot be combined with --{flag.replace('_', '-')}.")
+        if args.agy_cmd is not None:
+            raise ValueError("--harness codex cannot be combined with --agy-cmd.")
+        if args.effort == "max":
+            raise ValueError("--harness codex does not support --effort max.")
+
+
+def run_agent(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
+    """``run_agent_result``'s response alone, without asking agy for its model."""
+    return run_agent_result(repo_dir, prompt, ask_model=False, **kwargs).response
+
+
+def run_agent_result(
     repo_dir: Path,
     prompt: str,
     *,
+    harness: str = "agy",
     model: str | None = None,
     effort: str,
     agy_cmd: list[str],
@@ -407,13 +454,17 @@ def run_antigravity_result(
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
     ask_model: bool = True,
-) -> AgyRun:
-    """Run Antigravity CLI in headless streaming mode, printing progress to stderr, and return its response
-    and the model it ran with, which it then asks agy for, unless ``ask_model`` is false.
+) -> AgentRun:
+    """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
+    and the requested Codex model or the model reported by agy when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     """
+    if harness == "codex":
+        response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
+        return AgentRun(response, AgentModel(model) if model else None)
+
     isolation = (
         isolated_sandbox(
             repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup, memory=memory, msb_cmd=msb_cmd
@@ -451,7 +502,7 @@ def run_antigravity_result(
             if ask_model
             else None
         )
-    return AgyRun(response, used)
+    return AgentRun(response, used)
 
 
 def format_duration(seconds: float) -> str:

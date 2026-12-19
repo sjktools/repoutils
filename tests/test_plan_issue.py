@@ -16,7 +16,7 @@ SHA_B = "b" * 40
 
 @pytest.fixture(autouse=True)
 def _plan_model(plan_model_asks: list[bool]) -> None:
-    """Have plan-issue's agy runs go through the patched ``run_antigravity``."""
+    """Have plan-issue's agy runs go through the patched ``run_agent``."""
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +39,7 @@ def test_main_update_only_skips_clone_and_agy_when_no_earlier_comment(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+        issue_agent, "run_agent", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
 
     code = plan_issue.main(["https://github.com/o/r/issues/3", "--post-mode", "update-only"])
@@ -65,7 +65,7 @@ def test_main_update_only_proceeds_when_earlier_comment_exists(
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
     )
-    monkeypatch.setattr(issue_agent, "run_antigravity", lambda *a, **kw: "## Updated Plan")
+    monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: "## Updated Plan")
     posted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def fake_post(*args: Any, **kwargs: Any) -> int:
@@ -104,7 +104,7 @@ def test_main_dry_run_and_post(
         agy_calls.append(kw)
         return "## My Plan"
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
     monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
 
     assert (
@@ -162,7 +162,7 @@ def test_main_replace_resolves_author_before_cloning(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+        issue_agent, "run_agent", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
 
     assert plan_issue.main(["https://github.com/o/r/issues/8"]) == 1
@@ -211,7 +211,7 @@ def test_main_reports_what_posting_did(
     )
     monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(issue_agent, "run_cmd", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
-    monkeypatch.setattr(issue_agent, "run_antigravity", lambda *a, **kw: "## Plan")
+    monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: "## Plan")
     monkeypatch.setattr(github, "post_marked_comment", lambda *a, **kw: hidden)
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--post-mode", mode]) == 0
     assert capsys.readouterr().out.strip() == out
@@ -254,7 +254,7 @@ def test_main_leaves_out_untrusted_comments_unless_asked(
         prompts.append(prompt)
         return "## Plan"
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
 
     trusted_issue = {**issue, "author_association": "OWNER"}
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (trusted_issue, comments))
@@ -303,7 +303,7 @@ def test_main_isolate_ensures_volume_and_passes_flag(
         agy_calls.append({"prompt": prompt, **kw})
         return "## Plan"
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
 
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 0
     captured = capsys.readouterr()
@@ -403,7 +403,7 @@ def test_main_isolate_update_only_skips_ensure_volume(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+        issue_agent, "run_agent", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
 
     code = plan_issue.main(["https://github.com/o/r/issues/3", "--isolate", "--post-mode", "update-only"])
@@ -670,7 +670,7 @@ def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
     monkeypatch.setattr(
-        issue_agent, "run_antigravity", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+        issue_agent, "run_agent", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
 
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--skip-if-current"]) == 0
@@ -686,7 +686,7 @@ def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
             cmd, 0, stdout=f"{SHA_B}\n" if cmd[:2] == ["git", "rev-parse"] else "", stderr=""
         ),
     )
-    monkeypatch.setattr(issue_agent, "run_antigravity", lambda *a, **kw: "## Fresh Plan")
+    monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: "## Fresh Plan")
     posted: list[str] = []
 
     def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:

@@ -15,7 +15,7 @@ from repoutils.commands import agy_sandbox
 
 
 class FakePopen:
-    """Minimal stand-in for subprocess.Popen in run_antigravity tests."""
+    """Minimal stand-in for subprocess.Popen in run_agent tests."""
 
     def __init__(
         self,
@@ -213,7 +213,7 @@ def test_format_issue_context_filters_marker_and_handles_missing_fields() -> Non
     assert "## Comments" not in only_marked
 
 
-def test_run_antigravity_success_and_flags(
+def test_run_agent_success_and_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     seen_cmd: list[str] = []
@@ -251,7 +251,7 @@ def test_run_antigravity_success_and_flags(
     # Each run reads the clock twice, 125.4 seconds apart.
     clock = itertools.count(100.0, 125.4)
     monkeypatch.setattr(time, "monotonic", lambda: next(clock))
-    result = issue_agent.run_antigravity(tmp_path, "prompt text", model="m1", effort="high", agy_cmd=["agy"])
+    result = issue_agent.run_agent(tmp_path, "prompt text", model="m1", effort="high", agy_cmd=["agy"])
     assert result == "## Plan\nStep 1"
     assert seen_cmd[0] == "agy"
     assert "--model" in seen_cmd and "m1" in seen_cmd
@@ -269,7 +269,7 @@ def test_run_antigravity_success_and_flags(
     assert "[agy] finished in 2m 5s" in err
 
     # When model is None, --model is omitted; opt-in flags and a custom agy_cmd are forwarded.
-    result = issue_agent.run_antigravity(
+    result = issue_agent.run_agent(
         tmp_path,
         "prompt text",
         model=None,
@@ -284,16 +284,16 @@ def test_run_antigravity_success_and_flags(
     assert "--sandbox" in seen_cmd
     assert "--dangerously-skip-permissions" in seen_cmd
 
-    # run_antigravity_result then asks agy for its model, the way it ran.
+    # run_agent_result then asks agy for its model, the way it ran.
     asked: list[dict[str, Any]] = []
 
-    def fake_query(**kwargs: Any) -> issue_agent.AgyModel:
+    def fake_query(**kwargs: Any) -> issue_agent.AgentModel:
         asked.append(kwargs)
-        return issue_agent.AgyModel("gemini-x-low", "Gemini X (Low)")
+        return issue_agent.AgentModel("gemini-x-low", "Gemini X (Low)")
 
     monkeypatch.setattr(issue_agent, "query_model", fake_query)
-    run = issue_agent.run_antigravity_result(tmp_path, "p", model="m1", effort="low", agy_cmd=["agy"])
-    assert run == issue_agent.AgyRun("## Plan\nStep 1", issue_agent.AgyModel("gemini-x-low", "Gemini X (Low)"))
+    run = issue_agent.run_agent_result(tmp_path, "p", model="m1", effort="low", agy_cmd=["agy"])
+    assert run == issue_agent.AgentRun("## Plan\nStep 1", issue_agent.AgentModel("gemini-x-low", "Gemini X (Low)"))
     assert asked == [
         {
             "model": "m1",
@@ -357,56 +357,56 @@ def test_stream_tool_details(capsys: pytest.CaptureFixture[str]) -> None:
     ]
 
 
-def test_run_antigravity_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_agent_error_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def raise_missing(*args: Any, **kwargs: Any) -> Any:
         raise FileNotFoundError("agy")
 
     monkeypatch.setattr(subprocess, "Popen", raise_missing)
     with pytest.raises(RuntimeError, match="Required executable not found: agy"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     def raise_e2big(*args: Any, **kwargs: Any) -> Any:
         raise OSError(errno.E2BIG, "Argument list too long")
 
     monkeypatch.setattr(subprocess, "Popen", raise_e2big)
     with pytest.raises(RuntimeError, match="Prompt is too large"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     def raise_other_oserror(*args: Any, **kwargs: Any) -> Any:
         raise OSError(errno.EACCES, "Permission denied")
 
     monkeypatch.setattr(subprocess, "Popen", raise_other_oserror)
     with pytest.raises(OSError):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([], returncode=2))
     with pytest.raises(RuntimeError, match="exited with code 2"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([]))
     with pytest.raises(RuntimeError, match="without a final result event"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     failed_line = json.dumps({"event": "result", "result": {"status": "ERROR", "error": "boom"}}) + "\n"
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([failed_line]))
     with pytest.raises(RuntimeError, match="Antigravity headless run failed: boom"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([failed_line], returncode=1))
     with pytest.raises(RuntimeError, match=r"Antigravity headless run failed \(exit code 1\): boom"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
     empty_line = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "   "}}) + "\n"
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakePopen([empty_line]))
     with pytest.raises(RuntimeError, match="empty response"):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
 
 
-def test_run_antigravity_terminates_and_kills_on_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_agent_terminates_and_kills_on_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     proc = FakePopen([], raise_during_iter=KeyboardInterrupt(), timeout_on_terminate=True)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: proc)
     with pytest.raises(KeyboardInterrupt):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
     assert proc.terminated
     assert proc.killed
 
@@ -415,7 +415,7 @@ def test_run_antigravity_terminates_and_kills_on_interrupt(tmp_path: Path, monke
     exited._running = False
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: exited)
     with pytest.raises(KeyboardInterrupt):
-        issue_agent.run_antigravity(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
+        issue_agent.run_agent(tmp_path, "p", model="m", effort="low", agy_cmd=["agy"])
     assert not exited.terminated
     assert not exited.killed
 
@@ -479,12 +479,12 @@ class FakeMicrosandbox:
         return self.created[0][self.created[0].index("--name") + 1]
 
 
-def test_run_antigravity_isolate_streams_from_microsandbox_exec(
+def test_run_agent_isolate_streams_from_microsandbox_exec(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
     prompt_with_sep = "Plan this -- carefully"
-    result = issue_agent.run_antigravity(
+    result = issue_agent.run_agent(
         tmp_path,
         prompt_with_sep,
         model="m1",
@@ -542,19 +542,19 @@ def test_run_antigravity_isolate_streams_from_microsandbox_exec(
     assert "Warning" not in err
 
 
-def test_run_antigravity_isolate_removes_vm_when_agy_fails(
+def test_run_agent_isolate_removes_vm_when_agy_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen([], returncode=3))
     with pytest.raises(RuntimeError, match="exited with code 3"):
-        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
+        issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
     assert msb.events == ["create", "exec", "remove"]
 
 
-def test_run_antigravity_isolate_explains_exit_code_255(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_agent_isolate_explains_exit_code_255(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     FakeMicrosandbox(monkeypatch, FakePopen([], returncode=255))
     with pytest.raises(RuntimeError, match=r"code 255, which microsandbox gives a command that a signal killed"):
-        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
+        issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
 
 
 @pytest.mark.parametrize(
@@ -570,23 +570,21 @@ def test_exit_error(returncode: int, isolated: bool, expected: str) -> None:
     assert expected in issue_agent.exit_error(returncode, isolated=isolated)
 
 
-def test_run_antigravity_isolate_warns_when_remove_fails(
+def test_run_agent_isolate_warns_when_remove_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM), remove_returncode=1)
-    assert (
-        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True) == "## Isolated Plan"
-    )
+    assert issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True) == "## Isolated Plan"
     err = capsys.readouterr().err
     assert f"Warning: failed to remove microsandbox VM {msb.name!r}." in err
     assert f"`uvx microsandbox remove --force {msb.name}`" in err
 
 
-def test_run_antigravity_isolate_can_mount_the_repository_writable(
+def test_run_agent_isolate_can_mount_the_repository_writable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
-    result = issue_agent.run_antigravity(
+    result = issue_agent.run_agent(
         tmp_path,
         "p",
         effort="high",
@@ -603,12 +601,12 @@ def test_run_antigravity_isolate_can_mount_the_repository_writable(
     assert msb.created == [agy_sandbox.build_create_command(name, ["--memory=8G", "--mount-dir", expected_mount])]
 
 
-def test_run_antigravity_isolate_runs_setup_commands_first(
+def test_run_agent_isolate_runs_setup_commands_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
     setup = ["uv tool install rust-just", "echo 'a b' > x"]
-    result = issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=setup)
+    result = issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=setup)
     assert result == "## Isolated Plan"
     assert msb.events == ["create", "setup", "setup", "exec", "remove"]
     exec_cmd = ["uvx", "microsandbox", "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, msb.name, "--"]
@@ -622,11 +620,11 @@ def test_run_antigravity_isolate_runs_setup_commands_first(
     assert "Running setup command: echo 'a b' > x" in err
 
 
-def test_run_antigravity_isolate_removes_vm_when_setup_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_agent_isolate_removes_vm_when_setup_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
     msb.setup_error = RuntimeError("Command failed: setup")
     with pytest.raises(RuntimeError, match="Command failed: setup"):
-        issue_agent.run_antigravity(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=["false", "x"])
+        issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=["false", "x"])
     assert msb.events == ["create", "setup", "remove"]
 
 
@@ -638,12 +636,12 @@ def test_format_duration(seconds: float, expected: str) -> None:
     assert issue_agent.format_duration(seconds) == expected
 
 
-def test_run_antigravity_isolate_uses_msb_cmd(
+def test_run_agent_isolate_uses_msb_cmd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM), remove_returncode=1)
     msb_cmd = ["uvx", "microsandbox==0.7.14"]
-    result = issue_agent.run_antigravity(
+    result = issue_agent.run_agent(
         tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, setup=["true"], msb_cmd=msb_cmd
     )
     assert result == "## Isolated Plan"
@@ -674,11 +672,11 @@ MODEL_RESULT = json.dumps(
     [
         (
             f"not json\n[1]\n{json.dumps({'event': 'other'})}\n{MODEL_RESULT}\n",
-            issue_agent.AgyModel("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+            issue_agent.AgentModel("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
         ),
         (
             json.dumps({"event": "command_result", "command": {"data": {"id": "m", "label": ""}}}),
-            issue_agent.AgyModel("m"),
+            issue_agent.AgentModel("m"),
         ),
         (json.dumps({"event": "command_result", "command": {"data": {"id": ""}}}), None),
         (json.dumps({"event": "command_result", "command": "x"}), None),
@@ -687,7 +685,7 @@ MODEL_RESULT = json.dumps(
 )
 def test_query_model(
     stdout: str,
-    expected: issue_agent.AgyModel | None,
+    expected: issue_agent.AgentModel | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

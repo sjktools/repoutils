@@ -1,7 +1,7 @@
-"""Shared helpers for cleaning Antigravity (``agy``) Markdown output.
+"""Shared helpers for cleaning agent Markdown output.
 
 ``implement-issue`` and ``review-pr`` use these helpers to extract a delimited
-Markdown section from ``agy``'s response and rewrite local ``file://`` URLs
+Markdown section from the agent's response and rewrite local ``file://`` URLs
 into repository-relative inline code spans."""
 
 import itertools
@@ -99,7 +99,7 @@ def extract_delimited_section(text: str, start_marker: str, end_marker: str, *, 
     ``end_marker`` line after it, or ``text`` unchanged, with a warning, if no start marker appears.
 
     Markers in a code fence don't count, unless no start marker lies outside one,
-    as an unclosed fence in agy's commentary would otherwise hide the section's markers."""
+    as an unclosed fence in the agent's commentary would otherwise hide the section's markers."""
     lines = text.splitlines()
     fenced_lines = list(markdown.fenced(lines))
     for marked in (fenced_lines, [(line, False) for line in lines]):
@@ -114,7 +114,7 @@ def extract_delimited_section(text: str, start_marker: str, end_marker: str, *, 
                     return "\n".join(lines[start + 1 : index])
             return "\n".join(lines[start + 1 :])
     print(
-        f"agy's output has no {start_marker} line, so all of it goes into the {target_label}.",
+        f"The agent's output has no {start_marker} line, so all of it goes into the {target_label}.",
         file=sys.stderr,
     )
     return text

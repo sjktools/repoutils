@@ -1,21 +1,20 @@
-"""Clone a GitHub pull request's repository, review the pull request with the
-Antigravity CLI (``agy``), and post the code review as a marked comment.
+"""Clone a GitHub pull request's repository, review the pull request with
+Antigravity or Codex, and post the code review as a marked comment.
 
 Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
 image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with the cloned repository mounted read-only; with ``--on-host``, it runs an
-authenticated ``agy`` from ``PATH`` on this machine. One of the two is required.
+authenticated agent CLI from ``PATH`` on this machine. One of the two is required.
 Reads the pull request and posts comments with ``$GITHUB_TOKEN``, defaulting to
 ``gh auth token``, all on the host, so with ``--isolate`` ``agy`` never gets a
-token. With ``--on-host``, ``agy`` runs with this process's environment and the
+token. With ``--on-host``, the agent runs with this process's environment and the
 host's credentials, ``$GITHUB_TOKEN`` included.
 
 The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
 ``comment-prefix`` setting. The review prompt includes the pull request
 description, comments, reviews, inline review comments, and any linked closing
-issues and their comments. The comment ends with a footer saying that agy wrote
-it, with the model that agy's ``/model`` names for the same options.
+issues and their comments. The comment ends with a footer naming the agent and any known model.
 
 Unless given ``--include-untrusted`` (which needs ``--isolate``; consider pairing
 it with ``--no-setup``), it refuses a pull request opened by anyone other than the
@@ -113,11 +112,17 @@ def read_time() -> str:
 
 
 def format_review_comment(
-    marker: str, commit: str, review_md: str, *, context: ReviewContext, model: issue_agent.AgyModel | None = None
+    marker: str,
+    commit: str,
+    review_md: str,
+    *,
+    context: ReviewContext,
+    model: issue_agent.AgentModel | None = None,
+    harness: str = "agy",
 ) -> str:
     """Format a review comment body with its marker, recorded commit SHA and ``context``,
     and a footer naming ``model``."""
-    footer = agent_comments.footer("review-pr", model)
+    footer = agent_comments.footer("review-pr", model, harness)
     body = f"{context.line()}\n{review_md}"
     return agent_comments.format_comment(marker, REVIEW_COMMIT_KIND, commit, body, footer_text=footer)
 
@@ -407,8 +412,10 @@ def format_pr_context(
     return "\n".join(lines)
 
 
-def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False) -> str:
-    """Build the headless Antigravity code review prompt."""
+def build_prompt(
+    pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False, harness: str = "agy"
+) -> str:
+    """Build the headless agent code review prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
         "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -418,6 +425,10 @@ def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_ins
         if dev_env_installed
         else ""
     )
+    if harness == "codex":
+        env_note += issue_agent.codex_sandbox_note(read_only=True) + (
+            " Don't take such a failure as a problem with the pull request."
+        )
     return (
         "You are tasked with reviewing the GitHub pull request below in the repository in the "
         "current working directory.\n"
@@ -477,9 +488,15 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
 
 
 def _run(args: argparse.Namespace) -> int:
+    issue_agent.validate_harness(args)
     repo, number = issue_agent.parse_pr_url(args.pr_url)
+    if args.include_untrusted and args.harness == "codex":
+        raise ValueError(
+            "--harness codex cannot be combined with --include-untrusted, which needs --isolate, "
+            "and only agy runs isolated."
+        )
     if args.include_untrusted and not args.isolate:
-        # agy may run the pull request's code, such as its tests, and on the host that code would get its credentials.
+        # The agent may run pull request code with host credentials.
         raise ValueError("--include-untrusted needs --isolate, as agy may run the pull request's code.")
     if args.include_untrusted and args.setup is None and not args.no_setup:
         # Its default setup comes from the pull request's own [tool.repoutils.agy] setup, or builds its code.
@@ -588,17 +605,17 @@ def _run(args: argparse.Namespace) -> int:
             base_ref=base_ref,
             merge_base=merge_base,
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+            harness=args.harness,
         )
 
-        model_label = args.model or "default"
-        isolated_note = ", isolated in microsandbox" if args.isolate else ""
-        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
-        agy_run = issue_agent.run_antigravity_result(
+        issue_agent.log_run(args)
+        agent_run = issue_agent.run_agent_result(
             repo_dir,
             prompt,
             model=args.model,
             effort=args.effort,
             agy_cmd=agy_cmd,
+            harness=args.harness,
             sandbox=args.sandbox,
             dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
             isolate=args.isolate,
@@ -611,10 +628,10 @@ def _run(args: argparse.Namespace) -> int:
             ask_model=not args.dry_run,
         )
         work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
-        review_md = agent_output.rewrite_file_links(extract_pr_review(agy_run.response), work_dirs).strip()
+        review_md = agent_output.rewrite_file_links(extract_pr_review(agent_run.response), work_dirs).strip()
     if not review_md:
         # Posting it would hide the earlier reviews, and --skip-if-current would then skip this head.
-        raise RuntimeError(f"agy's review of {repo}#{number} is empty.")
+        raise RuntimeError(f"{issue_agent.agent_name(args.harness)}'s review of {repo}#{number} is empty.")
 
     if args.dry_run:
         print(review_md)
@@ -622,7 +639,9 @@ def _run(args: argparse.Namespace) -> int:
 
     print(f"Posting review to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
     context = ReviewContext(base_ref, read_at, args.include_untrusted)
-    comment_body = format_review_comment(marker, head_sha, review_md, context=context, model=agy_run.model)
+    comment_body = format_review_comment(
+        marker, head_sha, review_md, context=context, harness=args.harness, model=agent_run.model
+    )
     hidden = github.post_marked_comment(
         repo, number, marker, comment_body, token, mode=args.post_mode, author=resolved_author
     )
@@ -641,6 +660,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads the pull request and posts comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
+    issue_agent.add_harness_argument(parser)
     parser.add_argument("pr_url", help="URL to the GitHub pull request")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument(
@@ -649,13 +669,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run agy inside a microsandbox microVM using the agy-auth volume, with the cloned "
         "repository mounted read-only, passing it --dangerously-skip-permissions",
     )
-    where.add_argument("--on-host", action="store_true", help="Run agy on this machine")
-    parser.add_argument("--model", default=None, help="Antigravity model to use (default: agy's configured default)")
+    where.add_argument("--on-host", action="store_true", help="Run the selected CLI on this machine")
+    parser.add_argument("--model", default=None, help="Model to request (default: selected CLI default)")
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
         default="medium",
-        help="Antigravity effort level (default: %(default)s)",
+        help="Reasoning effort (max is agy only) (default: %(default)s)",
     )
     parser.add_argument(
         "--marker-name",

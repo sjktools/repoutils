@@ -30,9 +30,14 @@ def test_reject_options(option: str, capsys: pytest.CaptureFixture[str]) -> None
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cli = tmp_path / "codex"
     cli.write_text("""#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, tempfile
 from pathlib import Path
 args = sys.argv[1:]
+if "workspace-write" in args:
+    with tempfile.NamedTemporaryFile(delete=False) as scratch:
+        scratch.write(b"build output")
+    assert Path(scratch.name).parent == Path(os.environ["TMPDIR"])
+    Path("scratch-path").write_text(scratch.name)
 Path("args").write_text(json.dumps(args))
 Path("prompt").write_bytes(sys.stdin.buffer.read())
 if "ANSWER" in os.environ:
@@ -75,6 +80,11 @@ def test_codex(
     args = json.loads((repo / "args").read_text())
     assert args[:4] == ["exec", "--json", "--ephemeral", "--output-last-message"]
     assert not Path(args[4]).exists()
+    scratch = Path(args[4]).resolve().parent / "scratch"
+    if not read_only:
+        assert Path((repo / "scratch-path").read_text()).parent == scratch
+        assert not scratch.is_relative_to(repo.resolve())
+        assert not scratch.exists()
     assert args[5:] == [
         "--sandbox",
         "read-only" if read_only else "workspace-write",
@@ -82,7 +92,7 @@ def test_codex(
         'model_reasoning_effort="high"',
         *(
             ["--model", model]
-            if model
+            if read_only
             else [
                 "--skip-git-repo-check",
                 "-c",
@@ -91,6 +101,8 @@ def test_codex(
                 "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c",
                 "sandbox_workspace_write.writable_roots=[]",
+                "--add-dir",
+                str(scratch),
             ]
         ),
         "-",
@@ -131,6 +143,15 @@ def test_failure(
         monkeypatch.setenv("ANSWER", answer)
     with pytest.raises((RuntimeError, ValueError), match=error):
         issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"])
+
+
+def test_scratch_cleanup_on_failure(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TMPDIR", str(repo.parent))
+    monkeypatch.setenv("EVENTS", '{"type":"turn.failed"}')
+    with pytest.raises(RuntimeError, match="turn failed"):
+        issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"], read_only=False)
+    assert os.environ["TMPDIR"] == str(repo.parent)
+    assert not Path((repo / "scratch-path").read_text()).parent.exists()
 
 
 def test_missing_cli(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

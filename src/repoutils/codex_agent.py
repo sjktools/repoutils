@@ -1,6 +1,7 @@
 """Run a single headless Codex turn on the host."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,12 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
             "-c",
             f'model_reasoning_effort="{effort}"',
         ]
+        env = None
         if not read_only:
+            # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.
+            scratch = (Path(tmp) / "scratch").resolve()
+            scratch.mkdir(mode=0o700)
+            env = {**os.environ, "TMPDIR": str(scratch)}
             # implement-issue exports the working files without .git.
             # The host stages and pushes from a sibling checkout under the same temporary root.
             cmd.extend(
@@ -37,6 +43,8 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
                     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                     "-c",
                     "sandbox_workspace_write.writable_roots=[]",
+                    "--add-dir",
+                    str(scratch),
                 ]
             )
         if model:
@@ -46,7 +54,7 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
             source.write(prompt.encode())
             source.seek(0)
             try:
-                proc = subprocess.Popen([*cmd, "-"], cwd=repo_dir, stdin=source, stdout=subprocess.PIPE)
+                proc = subprocess.Popen([*cmd, "-"], cwd=repo_dir, env=env, stdin=source, stdout=subprocess.PIPE)
             except FileNotFoundError as exc:
                 raise RuntimeError("Required executable not found: codex") from exc
             with proc:

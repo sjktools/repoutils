@@ -1,0 +1,118 @@
+"""Run a single headless Codex turn on the host."""
+
+import json
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import NamedTuple
+
+
+def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_only: bool) -> str:
+    """Stream progress, keeping only the last message of a successful turn."""
+    with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
+        answer = Path(tmp) / "answer.md"
+        cmd = [
+            "codex",
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--output-last-message",
+            str(answer),
+            "--sandbox",
+            "read-only" if read_only else "workspace-write",
+            "-c",
+            f'model_reasoning_effort="{effort}"',
+        ]
+        if not read_only:
+            # implement-issue exports the working files without .git.
+            # The host stages and pushes from a sibling checkout under the same temporary root.
+            cmd.extend(
+                [
+                    "--skip-git-repo-check",
+                    "-c",
+                    "sandbox_workspace_write.exclude_slash_tmp=true",
+                    "-c",
+                    "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                    "-c",
+                    "sandbox_workspace_write.writable_roots=[]",
+                ]
+            )
+        if model:
+            cmd.extend(["--model", model])
+        # Keep the prompt out of argv and avoid blocking on a full stdin pipe while reading progress.
+        with tempfile.TemporaryFile() as source:
+            source.write(prompt.encode())
+            source.seek(0)
+            try:
+                proc = subprocess.Popen([*cmd, "-"], cwd=repo_dir, stdin=source, stdout=subprocess.PIPE)
+            except FileNotFoundError as exc:
+                raise RuntimeError("Required executable not found: codex") from exc
+            with proc:
+                assert proc.stdout is not None
+                try:
+                    turn = _progress(proc.stdout)
+                    status = proc.wait()
+                except BaseException:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    raise
+        turn.check(status)
+        response = answer.read_text(encoding="utf-8") if answer.is_file() else ""
+        if not response.strip():
+            raise RuntimeError("Codex returned no final message.")
+        return response
+
+
+class _Turn(NamedTuple):
+    completed: bool
+    failure: str | None
+    last_error: str | None
+
+    def check(self, status: int) -> None:
+        errors: list[str] = []
+        if self.failure is not None:
+            errors.append(f"Codex turn failed: {self.failure}")
+        if status < 0:
+            errors.append(f"Codex was killed by signal {-status}.")
+        elif status:
+            errors.append(f"Codex exited with code {status}.")
+        if not errors and not self.completed:
+            errors.append("Codex did not complete its turn.")
+        if errors:
+            if self.last_error and self.last_error != self.failure:
+                errors.append(self.last_error)
+            raise RuntimeError(" ".join(errors))
+
+
+def _progress(lines: Iterable[bytes]) -> _Turn:
+    failure = last_error = None
+    completed = False
+    for line in lines:
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if not isinstance(event, dict):
+            raise ValueError("Invalid Codex event.")
+        kind = event.get("type")
+        if kind == "error":
+            # Reconnect notices can precede a successful turn.
+            last_error = str(event.get("message") or "Unknown Codex error")
+            print(f"Codex: {last_error}", file=sys.stderr)
+        elif kind == "turn.failed":
+            error = event.get("error")
+            failure = str(error.get("message") if isinstance(error, dict) else error or "unknown error")
+        elif kind == "turn.completed":
+            completed = True
+        elif kind == "turn.started":
+            completed = False
+            print("Codex started a turn.", file=sys.stderr)
+        elif kind in ("item.started", "item.completed"):
+            item = event.get("item")
+            if isinstance(item, dict):
+                print(f"Codex {kind}: {item.get('type')}", file=sys.stderr)
+    return _Turn(completed, failure, last_error)

@@ -1,13 +1,14 @@
-"""Clone a GitHub issue's repository, generate an implementation plan with the
-Antigravity CLI (``agy``), and post it as a marked issue comment.
+"""Clone a GitHub issue's repository, generate an implementation plan with
+Antigravity or Codex, and post it as a marked issue comment.
 
-Requires ``gh`` (for cloning) on ``PATH``, and an authenticated ``agy`` on
-``PATH`` too unless given ``--isolate``, which runs the image's ``agy`` in a
-microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
+Both modes require ``gh`` on ``PATH`` for cloning. On the host, sign in to
+``agy`` (the default) or ``codex`` and put the selected CLI on ``PATH``.
+With ``--isolate``, ``uvx`` runs ``microsandbox`` with the image's ``agy``.
+Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
 without picking up another repository's ``comment-prefix`` setting. It ends with
-a footer saying that agy wrote it, and with which model.
+a footer naming the agent and any known model.
 
 Unless given ``--include-untrusted`` (consider pairing with ``--isolate``), it
 refuses an issue opened by anyone other than the repository's owner, members and
@@ -48,11 +49,17 @@ def plan_marker(marker_name: str = DEFAULT_MARKER_NAME) -> str:
 
 
 def format_plan_comment(
-    marker: str, commit: str, plan_md: str, *, model: issue_agent.AgyModel | None = None, command: str = "plan-issue"
+    marker: str,
+    commit: str,
+    plan_md: str,
+    *,
+    model: issue_agent.AgentModel | None = None,
+    harness: str = "agy",
+    command: str = "plan-issue",
 ) -> str:
     """Format a plan comment body with its marker, recorded commit SHA, and a
-    footer naming ``model`` and the ``command`` that ran agy."""
-    footer = agent_comments.footer(command, model)
+    footer naming ``model`` and the ``command`` that ran the agent."""
+    footer = agent_comments.footer(command, model, harness)
     return agent_comments.format_comment(marker, PLAN_COMMIT_KIND, commit, plan_md, footer_text=footer)
 
 
@@ -145,8 +152,8 @@ def generate_plan(
     msb_cmd: Sequence[str],
     dangerously_skip_permissions: bool,
     ask_model: bool,
-) -> tuple[str, str, issue_agent.AgyModel | None]:
-    """Clone ``repo`` into a temporary directory, run Antigravity to generate a
+) -> tuple[str, str, issue_agent.AgentModel | None]:
+    """Clone ``repo`` into a temporary directory, run the agent to generate a
     plan, and return ``(plan_md, head_commit, model)``, asking agy for its model
     only if ``ask_model``."""
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
@@ -161,16 +168,15 @@ def generate_plan(
 
         setup = agy_sandbox.setup_steps(args, repo_dir)
         memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
-        model_label = args.model or "default"
-        isolated_note = ", isolated in microsandbox" if args.isolate else ""
-        print(f"Running Antigravity ({model_label}, effort={args.effort}{isolated_note})...", file=sys.stderr)
+        issue_agent.log_run(args)
         prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
-        agy_run = issue_agent.run_antigravity_result(
+        agent_run = issue_agent.run_agent_result(
             repo_dir,
             prompt,
             model=args.model,
             effort=args.effort,
             agy_cmd=agy_cmd,
+            harness=args.harness,
             sandbox=args.sandbox,
             dangerously_skip_permissions=dangerously_skip_permissions,
             isolate=args.isolate,
@@ -181,7 +187,7 @@ def generate_plan(
             msb_cmd=msb_cmd,
             ask_model=ask_model,
         )
-    return agy_run.response, commit, agy_run.model
+    return agent_run.response, commit, agent_run.model
 
 
 def ensure_plan(
@@ -244,7 +250,9 @@ def ensure_plan(
         kept.append({"body": plan_body, "user": {"login": "plan-issue"}, "created_at": "unposted"})
         return issue, issue_agent.format_issue_context(issue, kept)
 
-    plan_body = format_plan_comment(marker, plan_commit, plan_md, model=model, command="implement-issue --plan")
+    plan_body = format_plan_comment(
+        marker, plan_commit, plan_md, harness=args.harness, model=model, command="implement-issue --plan"
+    )
     print(f"Posting plan to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
     github.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
@@ -261,7 +269,7 @@ def ensure_plan(
 
 
 def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
-    """Build the headless Antigravity prompt."""
+    """Build the headless agent prompt."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
@@ -291,6 +299,7 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
 
 
 def _run(args: argparse.Namespace) -> int:
+    issue_agent.validate_harness(args)
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
@@ -372,7 +381,7 @@ def _run(args: argparse.Namespace) -> int:
         repo,
         number,
         marker,
-        format_plan_comment(marker, commit, plan_md, model=model),
+        format_plan_comment(marker, commit, plan_md, harness=args.harness, model=model),
         token,
         mode=args.post_mode,
         author=resolved_author,
@@ -392,17 +401,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads and posts comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
+    issue_agent.add_harness_argument(parser)
     parser.add_argument("issue_url", help="URL to the GitHub issue")
     parser.add_argument(
         "--model",
         default=None,
-        help="Antigravity model to use (default: agy's configured default)",
+        help="Model to request (default: selected CLI default)",
     )
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
         default="medium",
-        help="Antigravity effort level (default: %(default)s)",
+        help="Reasoning effort (max is agy only) (default: %(default)s)",
     )
     parser.add_argument(
         "--marker-name",

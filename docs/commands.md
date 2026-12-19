@@ -68,7 +68,9 @@ repoutils review-pr https://github.com/owner/repo/pull/9 --on-host --harness cod
 Codex runs with the host environment, which can include credentials.
 Use it only with trusted code.
 Planning and review use the Codex `read-only` sandbox.
-Implementation uses `workspace-write` in a copy without `.git`, so tests that need network access may fail.
+Implementation uses `workspace-write` in a copy without `.git`, with network access off even if the Codex configuration turns it on.
+In both sandboxes, Codex's commands can't write under the home directory, so a tool that downloads packages or writes a cache there, such as `uv run`, may fail.
+The prompt tells Codex this, and for implementation asks it to say which tests and checks it couldn't run.
 For implementation, repoutils sets `TMPDIR` for Codex to a private writable directory outside the files it stages and removes the directory when Codex exits.
 To protect the separate Git checkout, repoutils clears extra writable roots and excludes the host temporary directories.
 Tools that write directly to `/tmp` instead of using `TMPDIR` may fail.
@@ -77,6 +79,7 @@ Pass `--model` to request a model or leave it to Codex.
 The footer records the requested Codex model when given.
 For Codex, `--effort` accepts `low`, `medium` (the default), `high` or `xhigh`, subject to model support.
 Only Antigravity accepts `--isolate`, `--agy-cmd`, `--sandbox` and `--dangerously-skip-permissions`.
+So only Antigravity accepts `review-pr --include-untrusted`, which needs `--isolate`.
 
 ## Pull request reporting
 

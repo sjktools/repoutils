@@ -7,7 +7,7 @@ import sys
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_only: bool) -> str:
@@ -43,6 +43,9 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
                     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                     "-c",
                     "sandbox_workspace_write.writable_roots=[]",
+                    # A user's config.toml could turn network access on, which the docs say is off.
+                    "-c",
+                    "sandbox_workspace_write.network_access=false",
                     "--add-dir",
                     str(scratch),
                 ]
@@ -116,11 +119,46 @@ def _progress(lines: Iterable[bytes]) -> _Turn:
             failure = str(error.get("message") if isinstance(error, dict) else error or "unknown error")
         elif kind == "turn.completed":
             completed = True
+            print(f"Codex completed its turn{_usage(event.get('usage'))}.", file=sys.stderr)
         elif kind == "turn.started":
             completed = False
             print("Codex started a turn.", file=sys.stderr)
         elif kind in ("item.started", "item.completed"):
             item = event.get("item")
             if isinstance(item, dict):
-                print(f"Codex {kind}: {item.get('type')}", file=sys.stderr)
+                print(f"Codex {kind}: {_describe(item)}", file=sys.stderr)
     return _Turn(completed, failure, last_error)
+
+
+_MAX_DETAIL = 200
+
+
+def _describe(item: dict[str, Any]) -> str:
+    """An item's type, with what it ran or changed where the item says."""
+    kind = item.get("type")
+    detail = ""
+    if kind == "command_execution":
+        detail = str(item.get("command") or "")
+        if isinstance(item.get("exit_code"), int):
+            detail += f" (exit code {item['exit_code']})"
+    elif kind == "file_change" and isinstance(changes := item.get("changes"), list):
+        detail = ", ".join(
+            f"{change.get('kind')} {change.get('path')}" for change in changes if isinstance(change, dict)
+        )
+    elif kind == "mcp_tool_call":
+        detail = f"{item.get('server')}/{item.get('tool')}"
+    elif kind == "web_search":
+        detail = str(item.get("query") or "")
+    detail = " ".join(detail.split())
+    if len(detail) > _MAX_DETAIL:
+        detail = detail[: _MAX_DETAIL - 3] + "..."
+    return f"{kind}: {detail}" if detail else str(kind)
+
+
+def _usage(usage: object) -> str:
+    """The token counts of a completed turn's ``usage``, as a parenthesised note, or nothing."""
+    if not isinstance(usage, dict):
+        return ""
+    names = {"input_tokens": "input", "cached_input_tokens": "cached input", "output_tokens": "output"}
+    counts = [f"{usage[key]:,} {name}" for key, name in names.items() if isinstance(usage.get(key), int)]
+    return f" ({', '.join(counts)} tokens)" if counts else ""

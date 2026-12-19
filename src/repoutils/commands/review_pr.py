@@ -412,8 +412,10 @@ def format_pr_context(
     return "\n".join(lines)
 
 
-def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False) -> str:
-    """Build the headless agent code review prompt."""
+def build_prompt(
+    pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False, harness: str = "agy"
+) -> str:
+    """Build the headless agent code review prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
         "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -423,6 +425,10 @@ def build_prompt(pr_context: str, *, base_ref: str, merge_base: str, dev_env_ins
         if dev_env_installed
         else ""
     )
+    if harness == "codex":
+        env_note += issue_agent.codex_sandbox_note(read_only=True) + (
+            " Don't take such a failure as a problem with the pull request."
+        )
     return (
         "You are tasked with reviewing the GitHub pull request below in the repository in the "
         "current working directory.\n"
@@ -484,9 +490,14 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
 def _run(args: argparse.Namespace) -> int:
     issue_agent.validate_harness(args)
     repo, number = issue_agent.parse_pr_url(args.pr_url)
+    if args.include_untrusted and args.harness == "codex":
+        raise ValueError(
+            "--harness codex cannot be combined with --include-untrusted, which needs --isolate, "
+            "and only agy runs isolated."
+        )
     if args.include_untrusted and not args.isolate:
         # The agent may run pull request code with host credentials.
-        raise ValueError(f"--include-untrusted needs --isolate, as {args.harness} may run the pull request's code.")
+        raise ValueError("--include-untrusted needs --isolate, as agy may run the pull request's code.")
     if args.include_untrusted and args.setup is None and not args.no_setup:
         # Its default setup comes from the pull request's own [tool.repoutils.agy] setup, or builds its code.
         raise ValueError(
@@ -594,6 +605,7 @@ def _run(args: argparse.Namespace) -> int:
             base_ref=base_ref,
             merge_base=merge_base,
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+            harness=args.harness,
         )
 
         issue_agent.log_run(args)
@@ -619,7 +631,7 @@ def _run(args: argparse.Namespace) -> int:
         review_md = agent_output.rewrite_file_links(extract_pr_review(agent_run.response), work_dirs).strip()
     if not review_md:
         # Posting it would hide the earlier reviews, and --skip-if-current would then skip this head.
-        raise RuntimeError(f"{args.harness}'s review of {repo}#{number} is empty.")
+        raise RuntimeError(f"{issue_agent.agent_name(args.harness)}'s review of {repo}#{number} is empty.")
 
     if args.dry_run:
         print(review_md)

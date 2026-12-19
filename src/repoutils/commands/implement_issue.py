@@ -97,8 +97,8 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
     return sorted(closing), sorted(mentioning - closing)
 
 
-def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
-    """Build the headless agent prompt."""
+def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy") -> str:
+    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
         "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -106,6 +106,10 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         if dev_env_installed
         else "Run the tests and checks if you can."
     )
+    if harness == "codex":
+        check_step += issue_agent.codex_sandbox_note(read_only=False) + (
+            " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+        )
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -176,6 +180,7 @@ def _check_linked(repo: str, number: int, branch: str, token: str, *, force: boo
 
 def _run(args: argparse.Namespace) -> int:
     issue_agent.validate_harness(args)
+    agent = issue_agent.agent_name(args.harness)
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if (args.replan or args.reuse_plan) and not args.plan:
         raise ValueError("--replan and --reuse-plan require --plan.")
@@ -246,7 +251,9 @@ def _run(args: argparse.Namespace) -> int:
 
         setup = agy_sandbox.setup_steps(args, work)
         memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
-        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
+        prompt = build_prompt(
+            issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup), harness=args.harness
+        )
 
         issue_agent.log_run(args)
         has_work = True
@@ -269,14 +276,12 @@ def _run(args: argparse.Namespace) -> int:
         )
 
         if removed := agent_changes.remove_git_entries(work):
-            print(f"Ignoring the Git files {args.harness} made: {', '.join(removed)}", file=sys.stderr)
+            print(f"Ignoring the Git files {agent} made: {', '.join(removed)}", file=sys.stderr)
         git_dir = checkout_dir / ".git"
         changes = agent_changes.stage(git_dir, work)
         if not changes:
             has_work = False
-            raise RuntimeError(
-                f"{args.harness} changed nothing, so there's no pull request to open for {repo}#{number}."
-            )
+            raise RuntimeError(f"{agent} changed nothing, so there's no pull request to open for {repo}#{number}.")
         agent_changes.check(
             changes,
             max_files=args.max_files,
@@ -292,13 +297,13 @@ def _run(args: argparse.Namespace) -> int:
             sys.stdout.buffer.flush()
             print(f"\n{title}\n\n{body}", end="")
         else:
-            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with {args.harness}."
+            message = f"{title}\n\nCloses #{number}, implemented by `{PROG}` with {agent}."
             print(f"Pushing {branch} to {repo}...", file=sys.stderr)
             agent_changes.commit_and_push(git_dir, work, branch=branch, message=message)
     except BaseException:
         if has_work:
             print(
-                f"Kept the copy {args.harness} worked on in {work}, and the clone it came from in {checkout_dir}. "
+                f"Kept the copy {agent} worked on in {work}, and the clone it came from in {checkout_dir}. "
                 f"`{shlex.join(['git', f'--git-dir={checkout_dir / ".git"}', f'--work-tree={work}', 'status'])}` "
                 f"shows the changes. Delete {tmp_dir.name} when you're done with it.",
                 file=sys.stderr,

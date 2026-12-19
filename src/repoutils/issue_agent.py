@@ -396,6 +396,25 @@ def add_harness_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def agent_name(harness: str) -> str:
+    """The name that messages and commit messages give the agent run with ``harness``."""
+    return "Codex" if harness == "codex" else "agy"
+
+
+def codex_sandbox_note(*, read_only: bool) -> str:
+    """The prompt's note on what Codex's sandbox stops its commands from doing, as tests may need it."""
+    writable = (
+        "can't write files"
+        if read_only
+        else "can write only in the current working directory and in `$TMPDIR`, not under your home directory"
+    )
+    return (
+        f" Your commands run in a sandbox that has no network access and {writable}, so a command that "
+        "downloads packages or writes a cache (such as `uv run`, which writes uv's cache in your home "
+        "directory) may fail."
+    )
+
+
 def log_run(args: argparse.Namespace) -> None:
     name = "Codex" if args.harness == "codex" else "Antigravity"
     location = ", isolated in microsandbox" if args.isolate else ""

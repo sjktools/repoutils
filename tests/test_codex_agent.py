@@ -68,8 +68,14 @@ def test_codex(
 {"type":"error","message":"Reconnecting"}
 {"type":"item.started"}
 {"type":"item.started","item":{"type":"command_execution"}}
+{"type":"item.started","item":{"type":"command_execution","command":"just\\n  test"}}
+{"type":"item.completed","item":{"type":"command_execution","command":"just test","exit_code":1}}
+{"type":"item.completed","item":{"type":"file_change","changes":[{"kind":"update","path":"a.py"},"bad"]}}
+{"type":"item.completed","item":{"type":"file_change","changes":"bad"}}
+{"type":"item.completed","item":{"type":"mcp_tool_call","server":"docs","tool":"search"}}
+{"type":"item.completed","item":{"type":"web_search","query":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Interim"}}
-{"type":"turn.completed"}""",
+{"type":"turn.completed","usage":{"input_tokens":12345,"cached_input_tokens":"bad","output_tokens":67}}""",
     )
     model = "test-model" if read_only else None
     result = issue_agent.run_agent_result(
@@ -101,6 +107,8 @@ def test_codex(
                 "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c",
                 "sandbox_workspace_write.writable_roots=[]",
+                "-c",
+                "sandbox_workspace_write.network_access=false",
                 "--add-dir",
                 str(scratch),
             ]
@@ -112,8 +120,45 @@ def test_codex(
     assert ("requested model `test-model`" in footer) == read_only
     captured = capsys.readouterr()
     assert not captured.out
-    assert "Reconnecting" in captured.err
-    assert "command_execution" in captured.err
+    assert captured.err.splitlines()[2:] == [
+        "Codex item.started: command_execution",
+        "Codex item.started: command_execution: just test",
+        "Codex item.completed: command_execution: just test (exit code 1)",
+        "Codex item.completed: file_change: update a.py",
+        "Codex item.completed: file_change",
+        "Codex item.completed: mcp_tool_call: docs/search",
+        f"Codex item.completed: web_search: {'x' * 197}...",
+        "Codex item.completed: agent_message",
+        "Codex completed its turn (12,345 input, 67 output tokens).",
+    ]
+    assert "Codex: Reconnecting" in captured.err
+
+
+@pytest.mark.parametrize("usage", ['"bad"', "{}"])
+def test_usage_without_counts(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], usage: str
+) -> None:
+    monkeypatch.setenv("EVENTS", f'{{"type":"turn.completed","usage":{usage}}}')
+    issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"])
+    assert "Codex completed its turn.\n" in capsys.readouterr().err
+
+
+def test_review_rejects_include_untrusted(capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        review_pr.main(["https://github.com/o/r/pull/1", "--on-host", "--harness", "codex", "--include-untrusted"]) == 1
+    )
+    assert "--harness codex cannot be combined with --include-untrusted" in capsys.readouterr().err
+
+
+def test_codex_prompts_note_the_sandbox() -> None:
+    implement = implement_issue.build_prompt("context", harness="codex")
+    assert "can write only in the current working directory" in implement
+    assert "which tests and checks you couldn't run" in implement
+    review = review_pr.build_prompt("context", base_ref="main", merge_base="abc", harness="codex")
+    assert "can't write files" in review
+    assert "Don't take such a failure as a problem" in review
+    assert "sandbox" not in implement_issue.build_prompt("context")
+    assert "sandbox" not in review_pr.build_prompt("context", base_ref="main", merge_base="abc")
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,9 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -35,6 +37,8 @@ Path("args").write_text(json.dumps(args))
 Path("prompt").write_bytes(sys.stdin.buffer.read())
 if "ANSWER" in os.environ:
     Path(args[args.index("--output-last-message")+1]).write_text(os.environ["ANSWER"])
+if os.environ.get("STATUS") == "signal":
+    os.kill(os.getpid(), 15)
 print(os.environ["EVENTS"])
 sys.exit(int(os.getenv("STATUS", "0")))
 """)
@@ -55,6 +59,8 @@ def test_codex(
         "EVENTS",
         """{"type":"thread.started"}
 {"type":"turn.started"}
+
+{"type":"error","message":"Reconnecting"}
 {"type":"item.started"}
 {"type":"item.started","item":{"type":"command_execution"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Interim"}}
@@ -74,7 +80,19 @@ def test_codex(
         "read-only" if read_only else "workspace-write",
         "-c",
         'model_reasoning_effort="high"',
-        *(["--model", model] if model else ["--skip-git-repo-check"]),
+        *(
+            ["--model", model]
+            if model
+            else [
+                "--skip-git-repo-check",
+                "-c",
+                "sandbox_workspace_write.exclude_slash_tmp=true",
+                "-c",
+                "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                "-c",
+                "sandbox_workspace_write.writable_roots=[]",
+            ]
+        ),
         "-",
     ]
     footer = agent_comments.footer("plan-issue", result.model, "codex")
@@ -82,6 +100,7 @@ def test_codex(
     assert ("requested model `test-model`" in footer) == read_only
     captured = capsys.readouterr()
     assert not captured.out
+    assert "Reconnecting" in captured.err
     assert "command_execution" in captured.err
 
 
@@ -93,6 +112,10 @@ def test_codex(
         ('{"type":"turn.completed"}', "1", "partial", "code 1"),
         ('{"type":"turn.completed"}', "0", None, "no final message"),
         ('{"type":"turn.completed"}', "0", "  ", "no final message"),
+        ("", "signal", "partial", "signal 15"),
+        ("", "2", "partial", "code 2"),
+        ('{"type":"error","message":"Login required"}', "1", "partial", "code 1.*Login required"),
+        ('{"type":"turn.failed","error":{"message":"Bad model"}}', "3", "partial", "Bad model.*code 3"),
         ("[]", "0", "partial", "Invalid Codex event"),
         ("broken", "0", "partial", "Expecting value"),
     ],
@@ -108,3 +131,26 @@ def test_failure(
         monkeypatch.setenv("ANSWER", answer)
     with pytest.raises((RuntimeError, ValueError), match=error):
         issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"])
+
+
+def test_missing_cli(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(repo))
+    with pytest.raises(RuntimeError, match="Required executable not found: codex"):
+        issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"])
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_interrupt(repo: Path, monkeypatch: pytest.MonkeyPatch, timeout: bool) -> None:
+    proc = Mock()
+    proc.__enter__ = Mock(return_value=proc)
+    proc.__exit__ = Mock(return_value=False)
+    proc.stdout = Mock()
+    proc.stdout.__iter__ = Mock(side_effect=KeyboardInterrupt)
+    if timeout:
+        proc.wait.side_effect = subprocess.TimeoutExpired("codex", 5)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=proc))
+    with pytest.raises(KeyboardInterrupt):
+        issue_agent.run_agent(repo, "prompt", harness="codex", effort="medium", agy_cmd=["agy"])
+    proc.terminate.assert_called_once()
+    proc.wait.assert_called_once_with(timeout=5)
+    assert proc.kill.called == timeout

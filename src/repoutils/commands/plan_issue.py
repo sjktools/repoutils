@@ -1,9 +1,10 @@
 """Clone a GitHub issue's repository, generate an implementation plan with
 Antigravity or Codex, and post it as a marked issue comment.
 
-Requires ``gh`` (for cloning) on ``PATH``, and an authenticated agent CLI on
-``PATH`` too unless given ``--isolate``, which runs the image's ``agy`` in a
-microVM through ``uvx`` and ``microsandbox``. Reads and posts comments with
+Both modes require ``gh`` on ``PATH`` for cloning. On the host, sign in to
+``agy`` (the default) or ``codex`` and put the selected CLI on ``PATH``.
+With ``--isolate``, ``uvx`` runs ``microsandbox`` with the image's ``agy``.
+Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
 without picking up another repository's ``comment-prefix`` setting. It ends with

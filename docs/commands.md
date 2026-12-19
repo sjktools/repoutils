@@ -69,6 +69,7 @@ Codex runs with the host environment, which can include credentials.
 Use it only with trusted code.
 Planning and review use the Codex `read-only` sandbox.
 Implementation uses `workspace-write` in a copy without `.git`, so tests that need network access may fail.
+To keep the separate Git checkout outside the writable workspace, repoutils excludes `/tmp` and `$TMPDIR` from the Codex write policy and clears extra writable roots.
 With `--plan`, the same harness writes any new plan, and a current trusted plan from either harness can be reused.
 Pass `--model` to request a model or leave it to Codex.
 The footer records the requested Codex model when given.

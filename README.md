@@ -99,7 +99,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 
 | Command | What it does |
 | --- | --- |
-| [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy` or Codex, and posts it as a comment on the issue. |
+| [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy` or Codex, and posts it as a comment on the issue. Unless you pass `--include-untrusted`, it accepts issues only from owners, members and collaborators and omits comments from untrusted authors. |
 | [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy` or Codex, and opens a draft pull request that closes the issue. |
 
 ### GitHub repository

@@ -65,14 +65,15 @@ def test_codex(
         """{"type":"thread.started"}
 {"type":"turn.started"}
 
-{"type":"error","message":"Reconnecting"}
+{"type":"error","message":"Reconnecting\\u001b[0m"}
 {"type":"item.started"}
 {"type":"item.started","item":{"type":"command_execution"}}
 {"type":"item.started","item":{"type":"command_execution","command":"just\\n  test"}}
 {"type":"item.completed","item":{"type":"command_execution","command":"just test","exit_code":1}}
 {"type":"item.completed","item":{"type":"file_change","changes":[{"kind":"update","path":"a.py"},"bad"]}}
 {"type":"item.completed","item":{"type":"file_change","changes":"bad"}}
-{"type":"item.completed","item":{"type":"mcp_tool_call","server":"docs","tool":"search"}}
+{"type":"item.completed","item":{"type":"mcp_tool_call","server":"docs\\u001b[2J","tool":"search"}}
+{"type":"item.completed","item":{"type":"\\u001b]0;x\\u0007"}}
 {"type":"item.completed","item":{"type":"web_search","query":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Interim"}}
 {"type":"turn.completed","usage":{"input_tokens":12345,"cached_input_tokens":"bad","output_tokens":67}}""",
@@ -126,12 +127,13 @@ def test_codex(
         "Codex item.completed: command_execution: just test (exit code 1)",
         "Codex item.completed: file_change: update a.py",
         "Codex item.completed: file_change",
-        "Codex item.completed: mcp_tool_call: docs/search",
+        "Codex item.completed: mcp_tool_call: docs [2J/search",
+        "Codex item.completed: ]0;x",
         f"Codex item.completed: web_search: {'x' * 197}...",
         "Codex item.completed: agent_message",
         "Codex completed its turn (12,345 input, 67 output tokens).",
     ]
-    assert "Codex: Reconnecting" in captured.err
+    assert "Codex: Reconnecting [0m\n" in captured.err
 
 
 @pytest.mark.parametrize("usage", ['"bad"', "{}"])
@@ -172,7 +174,7 @@ def test_codex_prompts_note_the_sandbox() -> None:
         ("", "signal", "partial", "signal 15"),
         ("", "2", "partial", "code 2"),
         ('{"type":"error","message":"Login required"}', "1", "partial", "code 1.*Login required"),
-        ('{"type":"turn.failed","error":{"message":"Bad model"}}', "3", "partial", "Bad model.*code 3"),
+        ('{"type":"turn.failed","error":{"message":"Bad\\u001bmodel"}}', "3", "partial", "Bad model.*code 3"),
         ("[]", "0", "partial", "Invalid Codex event"),
         ("broken", "0", "partial", "Expecting value"),
     ],

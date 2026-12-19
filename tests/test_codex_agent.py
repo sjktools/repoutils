@@ -159,6 +159,8 @@ def test_codex_prompts_note_the_sandbox() -> None:
     review = review_pr.build_prompt("context", base_ref="main", merge_base="abc", harness="codex")
     assert "can't write files" in review
     assert "Don't take such a failure as a problem" in review
+    assert "can't write files" in plan_issue.build_prompt("context", harness="codex")
+    assert "sandbox" not in plan_issue.build_prompt("context")
     assert "sandbox" not in implement_issue.build_prompt("context")
     assert "sandbox" not in review_pr.build_prompt("context", base_ref="main", merge_base="abc")
 

@@ -169,7 +169,9 @@ def generate_plan(
         setup = agy_sandbox.setup_steps(args, repo_dir)
         memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
         issue_agent.log_run(args)
-        prompt = build_prompt(issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup))
+        prompt = build_prompt(
+            issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup), harness=args.harness
+        )
         agent_run = issue_agent.run_agent_result(
             repo_dir,
             prompt,
@@ -268,8 +270,8 @@ def ensure_plan(
     return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
 
-def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
-    """Build the headless agent prompt."""
+def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy") -> str:
+    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
@@ -277,6 +279,8 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False) -> str:
         if dev_env_installed
         else ""
     )
+    if harness == "codex":
+        env_note += issue_agent.codex_sandbox_note(read_only=True)
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
         "current working directory, then producing a concrete implementation plan.\n"

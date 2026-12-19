@@ -93,14 +93,14 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`wait-for-base-coverage`](docs/commands.md#wait-for-base-coverage) | Waits until the base commit of a pull request has a `coverage/project` commit status so that `post-patch-coverage` can compare coverage. |
 | [`post-screenshots`](docs/commands.md#post-screenshots) | Uploads PNG files from a directory and posts them to a pull request in a comment. |
 | [`recreate-pr`](docs/commands.md#recreate-pr) | Recreates a pull request as a draft from the same branch and closes the original pull request. |
-| [`review-pr`](docs/commands.md#review-pr) | Reviews an open GitHub pull request with `agy`, and posts the code review as a marked comment on the pull request. |
+| [`review-pr`](docs/commands.md#review-pr) | Reviews an open GitHub pull request with `agy` or Codex, and posts the code review as a marked comment on the pull request. |
 
 ### Issues
 
 | Command | What it does |
 | --- | --- |
-| [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy`, and posts it as a comment on the issue. |
-| [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy`, and opens a draft pull request that closes the issue. |
+| [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy` or Codex, and posts it as a comment on the issue. |
+| [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy` or Codex, and opens a draft pull request that closes the issue. |
 
 ### GitHub repository
 

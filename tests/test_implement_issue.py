@@ -20,7 +20,7 @@ ISSUE = {"number": 7, "title": "Add a thing", "state": "open", "body": "Please."
 
 @pytest.fixture(autouse=True)
 def _plan_model(plan_model_asks: list[bool]) -> None:
-    """Have plan-issue's agy runs go through the patched ``run_antigravity``."""
+    """Have plan-issue's agy runs go through the patched ``run_agent``."""
 
 
 @pytest.fixture(autouse=True)
@@ -148,7 +148,7 @@ def test_main_pushes_and_opens_a_draft(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls))
     created: list[dict[str, Any]] = []
 
     def fake_create(repo: str, token: str, **kw: Any) -> str:
@@ -187,7 +187,7 @@ def test_main_pushes_and_opens_a_draft(
 @pytest.mark.usefixtures("no_links", "origin")
 def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"new/file.py": "y = 1\n"}, calls))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"new/file.py": "y = 1\n"}, calls))
     volumes: list[bool] = []
     monkeypatch.setattr(
         pull_request, "create", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not open"))
@@ -227,7 +227,7 @@ def test_main_refuses_the_change(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent(edits, calls, plant_git=bool(edits)))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent(edits, calls, plant_git=bool(edits)))
     assert implement_issue.main([URL, "--on-host", *args]) == 1
     err = capsys.readouterr().err
     assert error in err
@@ -250,7 +250,7 @@ def test_main_keeps_the_work_when_agy_fails(
         (repo_dir / "app.py").write_text("x = 3\n")
         raise RuntimeError("Antigravity exited with code 255.")
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fail)
+    monkeypatch.setattr(issue_agent, "run_agent", fail)
     assert implement_issue.main([URL, "--on-host"]) == 1
     err = capsys.readouterr().err
     work = works[0]
@@ -292,7 +292,7 @@ def test_main_removes_the_clone_when_cloning_fails(
 
 @pytest.mark.usefixtures("no_links", "origin")
 def test_main_allows_workflow_changes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({".github/workflows/ci.yml": "on: push\n"}, []))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({".github/workflows/ci.yml": "on: push\n"}, []))
     assert implement_issue.main([URL, "--on-host", "--dry-run"]) == 0
     assert "+++ b/.github/workflows/ci.yml" in capsys.readouterr().out
 
@@ -305,7 +305,7 @@ def test_main_dry_run_prints_the_diff_bytes(
         (repo_dir / "latin1.txt").write_bytes(b"caf\xe9\n")
         return "Summary"
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake)
+    monkeypatch.setattr(issue_agent, "run_agent", fake)
     assert implement_issue.main([URL, "--on-host", "--dry-run"]) == 0
     out = capsysbinary.readouterr().out
     assert b"+caf\xe9\n" in out
@@ -496,7 +496,7 @@ def test_main_sanitizes_pr_body_on_host(monkeypatch: pytest.MonkeyPatch) -> None
         "END-PR-DESCRIPTION\n"
         "All done."
     )
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls, response=response))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls, response=response))
     created: list[dict[str, Any]] = []
 
     def fake_create(repo: str, token: str, **kw: Any) -> str:
@@ -519,7 +519,7 @@ def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys
         "END-PR-DESCRIPTION\n"
         "Finished."
     )
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
     monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
 
     assert implement_issue.main([URL, "--isolate", "--dry-run"]) == 0
@@ -568,7 +568,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
         (repo_dir / "app.py").write_text("x = 2\n")
         return "## Summary\n\nImplemented per plan."
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
     monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/9")
 
     argv = [
@@ -633,7 +633,7 @@ def test_main_plan_reuses_current_plan(
         github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
     )
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls))
 
     assert implement_issue.main([URL, "--on-host", "--plan", "--dry-run"]) == 0
     assert len(calls) == 1
@@ -674,7 +674,7 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
         (repo_dir / "app.py").write_text("x = 2\n")
         return "Done."
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
     monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/10")
 
     assert implement_issue.main([URL, "--on-host", "--plan"]) == 0
@@ -723,7 +723,7 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
         (repo_dir / "app.py").write_text("x = 2\n")
         return "Done."
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
     monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/11")
 
     assert implement_issue.main([URL, "--on-host", "--plan", "--author", "alice"]) == 0
@@ -753,7 +753,7 @@ def test_main_plan_replan_and_reuse_plan_overrides(
     # --reuse-plan reuses even a legacy plan without a commit line.
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [legacy_comment]))
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(issue_agent, "run_antigravity", _agent({"app.py": "x = 2\n"}, calls))
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls))
     assert implement_issue.main([URL, "--on-host", "--plan", "--reuse-plan", "--dry-run"]) == 0
     assert len(calls) == 1
     assert "## Legacy Plan" in calls[0]["prompt"]
@@ -774,7 +774,7 @@ def test_main_plan_replan_and_reuse_plan_overrides(
         (repo_dir / "app.py").write_text("x = 2\n")
         return "Done."
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
     assert implement_issue.main([URL, "--on-host", "--plan", "--reuse-plan", "--dry-run"]) == 0
     assert len(calls) == 2
     assert "## Generated Plan" in calls[1]["prompt"]
@@ -798,8 +798,13 @@ def test_main_plan_replan_and_reuse_plan_overrides(
 
 
 @pytest.mark.usefixtures("no_links")
+@pytest.mark.parametrize("harness", ["agy", "codex"])
 def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
-    origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], plan_model_asks: list[bool]
+    harness: str,
+    origin: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    plan_model_asks: list[bool],
 ) -> None:
     head_sha = _git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
@@ -828,16 +833,16 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
         (repo_dir / "app.py").write_text("x = 2\n")
         return "Summary."
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
 
-    assert implement_issue.main([URL, "--on-host", "--plan", "--dry-run"]) == 0
+    assert implement_issue.main([URL, "--on-host", "--harness", harness, "--plan", "--dry-run"]) == 0
     # The unposted plan needs no footer, so planning doesn't ask agy for its model.
     assert plan_model_asks[0] is False
     captured = capsys.readouterr()
     assert "## Unposted Plan" not in captured.out
     assert captured.out.endswith("\nAdd a thing\n\nCloses #7.\n\nSummary.\n")
     assert "passing unposted plan" in captured.err
-    assert len(calls) == 2
+    assert [call["harness"] for call in calls] == [harness, harness]
     assert "Keep this note." in calls[1]["prompt"]
     assert "## Unposted Plan" in calls[1]["prompt"]
     assert f"<!-- repoutils-plan-commit: {head_sha} -->" in calls[1]["prompt"]
@@ -867,7 +872,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         calls.append(kw["name_prefix"])
         raise RuntimeError("plan failed")
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fail_plan)
+    monkeypatch.setattr(issue_agent, "run_agent", fail_plan)
     assert implement_issue.main([URL, "--on-host", "--plan"]) == 1
     assert calls == ["plan-issue"]
     assert "plan failed" in capsys.readouterr().err
@@ -888,7 +893,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
             return "## Saved Plan"
         raise RuntimeError("impl failed")
 
-    monkeypatch.setattr(issue_agent, "run_antigravity", fail_impl)
+    monkeypatch.setattr(issue_agent, "run_agent", fail_impl)
     assert implement_issue.main([URL, "--on-host", "--plan"]) == 1
     assert calls == ["plan-issue", "implement-issue"]
     assert len(posted) == 1

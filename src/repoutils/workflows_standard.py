@@ -10,7 +10,7 @@ a copy of an older version of the workflow.
 The command checks that each standard job is there, by id, and with
 ``--extras`` lists the jobs a project has beyond them. It also checks that
 each standard workflow sets ``PYTHONUNBUFFERED: "1"`` in its top-level
-``env``, and that ``ci.yml`` cancels a pull request's superseded runs.
+``env`` and ``permissions: {}`` at the top level, and that ``ci.yml`` cancels a pull request's superseded runs.
 
 A test checks that repoutils' own workflows meet the standard, and have
 exactly its jobs, so the standard and those workflows stay in step.

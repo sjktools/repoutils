@@ -29,6 +29,8 @@ A Bump Version workflow, run by hand from the default branch, can open a pull re
 The `bump-version` composite action does the work of its one job:
 
 ```yaml
+name: Bump Version
+
 on:
   workflow_dispatch:
     inputs:
@@ -37,6 +39,8 @@ on:
         default: patch
         type: choice
         options: [patch, minor, major]
+
+permissions: {}
 
 env:
   PYTHONUNBUFFERED: "1"

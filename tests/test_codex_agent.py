@@ -12,12 +12,13 @@ from repoutils import agent_comments, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
 
-def test_harness_selection(capsys: pytest.CaptureFixture[str]) -> None:
+def test_harness_selection() -> None:
     for command, location in [(plan_issue, []), (implement_issue, ["--on-host"]), (review_pr, ["--on-host"])]:
         assert command.parse_args(["url", *location]).harness == "agy"
         assert command.parse_args(["url", *location, "--harness", "agy"]).harness == "agy"
-        assert command.main(["url", "--harness", "codex", "--isolate"]) == 1
-        assert "--harness codex cannot be combined with --isolate" in capsys.readouterr().err
+        args = command.parse_args(["url", "--harness", "codex", "--isolate"])
+        issue_agent.validate_harness(args)
+        assert args.isolate and args.harness == "codex"
 
 
 @pytest.mark.parametrize("option", ["--agy-cmd agy", "--sandbox", "--dangerously-skip-permissions", "--effort max"])
@@ -149,7 +150,7 @@ def test_review_rejects_include_untrusted(capsys: pytest.CaptureFixture[str]) ->
     assert (
         review_pr.main(["https://github.com/o/r/pull/1", "--on-host", "--harness", "codex", "--include-untrusted"]) == 1
     )
-    assert "--harness codex cannot be combined with --include-untrusted" in capsys.readouterr().err
+    assert "--include-untrusted needs --isolate" in capsys.readouterr().err
 
 
 def test_codex_prompts_note_the_sandbox() -> None:

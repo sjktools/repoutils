@@ -3,7 +3,7 @@ Antigravity or Codex, and post it as a marked issue comment.
 
 Both modes require ``gh`` on ``PATH`` for cloning. On the host, sign in to
 ``agy`` (the default) or ``codex`` and put the selected CLI on ``PATH``.
-With ``--isolate``, ``uvx`` runs ``microsandbox`` with the image's ``agy``.
+With ``--isolate``, ``uvx`` runs ``microsandbox`` with the selected CLI in its image.
 Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
@@ -170,7 +170,10 @@ def generate_plan(
         memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
         issue_agent.log_run(args)
         prompt = build_prompt(
-            issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup), harness=args.harness
+            issue_context,
+            dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+            isolate=args.isolate,
+            harness=args.harness,
         )
         agent_run = issue_agent.run_agent_result(
             repo_dir,
@@ -270,7 +273,9 @@ def ensure_plan(
     return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
 
-def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy") -> str:
+def build_prompt(
+    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+) -> str:
     """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
@@ -279,7 +284,7 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness
         if dev_env_installed
         else ""
     )
-    if harness == "codex":
+    if harness == "codex" and not isolate:
         env_note += issue_agent.codex_sandbox_note(read_only=True)
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
@@ -362,7 +367,7 @@ def _run(args: argparse.Namespace) -> int:
 
     issue_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
 
-    if args.isolate:
+    if args.isolate and args.harness == "agy":
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     plan_md, commit, model = generate_plan(
@@ -447,7 +452,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--isolate",
         action="store_true",
-        help="Run agy inside a microsandbox microVM using the agy-auth volume "
+        help="Run the selected CLI in microsandbox using its own login volume "
         "with the cloned repository mounted read-only (recommended with --include-untrusted)",
     )
     agy_sandbox.add_setup_arguments(parser)

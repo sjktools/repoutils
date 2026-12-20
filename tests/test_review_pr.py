@@ -758,6 +758,15 @@ def test_untrusted_pr_and_comments_filtered(
     assert "untrusted issue comment" in prompts[0]
     assert "Untrusted issue body." in prompts[0]
 
+    args = [URL, "--harness", "codex", "--isolate", "--dry-run", "--include-untrusted"]
+    assert review_pr.main(args) == 1
+    assert "needs --no-setup or --setup" in capsys.readouterr().err
+    assert review_pr.main([*args, "--no-setup"]) == 0
+    assert seen[-1]["harness"] == "codex"
+    assert seen[-1]["isolate"] and seen[-1]["read_only"]
+    assert seen[-1]["setup"] == []
+    assert "can't write files" not in prompts[-1]
+
 
 def test_skip_if_current_skips_clone_and_agy(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

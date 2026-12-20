@@ -2,12 +2,12 @@
 Antigravity or Codex, and post the code review as a marked comment.
 
 Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
-image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
+selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with the cloned repository mounted read-only; with ``--on-host``, it runs an
 authenticated agent CLI from ``PATH`` on this machine. One of the two is required.
 Reads the pull request and posts comments with ``$GITHUB_TOKEN``, defaulting to
-``gh auth token``, all on the host, so with ``--isolate`` ``agy`` never gets a
-token. With ``--on-host``, the agent runs with this process's environment and the
+``gh auth token``, all on the host, so with ``--isolate`` the agent never gets a
+GitHub token. With ``--on-host``, the agent runs with this process's environment and the
 host's credentials, ``$GITHUB_TOKEN`` included.
 
 The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
@@ -413,7 +413,13 @@ def format_pr_context(
 
 
 def build_prompt(
-    pr_context: str, *, base_ref: str, merge_base: str, dev_env_installed: bool = False, harness: str = "agy"
+    pr_context: str,
+    *,
+    base_ref: str,
+    merge_base: str,
+    dev_env_installed: bool = False,
+    harness: str = "agy",
+    isolate: bool = False,
 ) -> str:
     """Build the headless agent code review prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     env_note = (
@@ -425,7 +431,7 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    if harness == "codex":
+    if harness == "codex" and not isolate:
         env_note += issue_agent.codex_sandbox_note(read_only=True) + (
             " Don't take such a failure as a problem with the pull request."
         )
@@ -490,14 +496,9 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
 def _run(args: argparse.Namespace) -> int:
     issue_agent.validate_harness(args)
     repo, number = issue_agent.parse_pr_url(args.pr_url)
-    if args.include_untrusted and args.harness == "codex":
-        raise ValueError(
-            "--harness codex cannot be combined with --include-untrusted, which needs --isolate, "
-            "and only agy runs isolated."
-        )
     if args.include_untrusted and not args.isolate:
         # The agent may run pull request code with host credentials.
-        raise ValueError("--include-untrusted needs --isolate, as agy may run the pull request's code.")
+        raise ValueError("--include-untrusted needs --isolate, as the agent may run the pull request's code.")
     if args.include_untrusted and args.setup is None and not args.no_setup:
         # Its default setup comes from the pull request's own [tool.repoutils.agy] setup, or builds its code.
         raise ValueError(
@@ -576,7 +577,7 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"Not posting: {repo}#{number} has no earlier comment to update.")
                 return 0
 
-    if args.isolate:
+    if args.isolate and args.harness == "agy":
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
@@ -605,6 +606,7 @@ def _run(args: argparse.Namespace) -> int:
             base_ref=base_ref,
             merge_base=merge_base,
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+            isolate=args.isolate,
             harness=args.harness,
         )
 
@@ -666,8 +668,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     where.add_argument(
         "--isolate",
         action="store_true",
-        help="Run agy inside a microsandbox microVM using the agy-auth volume, with the cloned "
-        "repository mounted read-only, passing it --dangerously-skip-permissions",
+        help="Run the selected CLI in microsandbox using its own login volume, with the cloned "
+        "repository mounted read-only",
     )
     where.add_argument("--on-host", action="store_true", help="Run the selected CLI on this machine")
     parser.add_argument("--model", default=None, help="Model to request (default: selected CLI default)")
@@ -715,7 +717,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--dangerously-skip-permissions",
         action="store_true",
-        help="Pass --dangerously-skip-permissions to agy with --on-host (--isolate always passes it)",
+        help="Pass --dangerously-skip-permissions to agy with --on-host (automatic for isolated agy)",
     )
     parser.add_argument(
         "--include-untrusted",

@@ -1,0 +1,145 @@
+"""Exercise the Codex VM protocol without a hypervisor, login or model call."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from repoutils import issue_agent
+
+# Stand in for microsandbox, recording each invocation and mapping the guest's
+# prompt and answer onto temporary files. Run the actual guest shell redirection.
+MSB = r"""
+import json, os, shlex, subprocess, sys
+from pathlib import Path
+root = Path(__file__).parent
+args = sys.argv[1:]
+with (root / "calls").open("a") as log:
+    print(json.dumps(args), file=log)
+failure = os.getenv("REPOUTILS_TEST_MSB_FAILURE")
+if args[0] == "volume":
+    print(json.dumps([] if failure == "missing" else [{"name": "codex-auth"}]))
+elif args[0] == "create":
+    (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
+elif args[0] == "exec":
+    assert "--no-stdin" in args
+    cmd = args[args.index("--")+1:]
+    if cmd == ["codex", "login", "status"]:
+        print("private account details", file=sys.stderr)
+        sys.exit(int(failure == "login"))
+    elif cmd[0] == "cat":
+        assert cmd[1] == "/tmp/repoutils-answer.md"
+        if failure != "answer":
+            print((root / "answer").read_text(), end="")
+    elif "--stream" in args:
+        assert sys.stdin.read() == ""
+        assert cmd[4:6] == ["codex", "exec"]
+        assert cmd[cmd.index("--output-last-message")+1] == "/tmp/repoutils-answer.md"
+        source = (root / "source").read_text()
+        cmd[2] = cmd[2].replace("/tmp/repoutils-prompt", shlex.quote(source))
+        cmd[4:] = ["cat"]
+        (root / "answer").write_bytes(subprocess.check_output(cmd))
+        print('{"type":"turn.started"}')
+        print(json.dumps({"type": "turn.failed" if failure == "turn" else "turn.completed"}))
+    else:
+        assert cmd[-1].endswith("setup step")
+        sys.exit(int(failure == "setup"))
+else:
+    assert args[0] == "remove"
+"""
+
+
+def _run(root: Path, *, read_only: bool = True) -> str:
+    script = root / "msb.py"
+    script.write_text(MSB)
+    return issue_agent.run_agent(
+        root / "repo",
+        PROMPT,
+        harness="codex",
+        agy_cmd=["agy"],
+        model="example" if read_only else None,
+        effort="high",
+        isolate=True,
+        name_prefix="test",
+        memory="8G",
+        setup=["setup step"],
+        read_only=read_only,
+        msb_cmd=[sys.executable, str(script)],
+    )
+
+
+PROMPT = "-a\n$(echo nope) 'Ω' $HOME\n" + "a" * 150000
+
+
+def _calls(root: Path) -> list[list[str]]:
+    return [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+
+
+def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "host-only-token")
+    monkeypatch.setenv("CODEX_HOME", "/private/host/codex")
+    (tmp_path / "repo").mkdir()
+    for read_only in (True, False):
+        assert _run(tmp_path, read_only=read_only) == PROMPT
+    calls = _calls(tmp_path)
+    assert len(calls) == 14
+    assert "host-only-token" not in str(calls)
+    assert "/private/host/codex" not in str(calls)
+    assert "agy-auth" not in str(calls)
+    assert "$(echo nope)" not in str(calls)
+    names = set()
+    for index, mode in [(0, "ro,"), (7, "")]:
+        volume, create, login, setup, execute, answer, remove = calls[index : index + 7]
+        assert volume == ["volume", "list", "--format=json"]
+        assert create[-1] == "sbx/codex:latest"
+        assert "--memory=8G" in create
+        assert "codex-auth:/home/agent/.codex:uid=1000,gid=1000" in create
+        assert f"{tmp_path.resolve()}/repo:/home/agent/repo:{mode}uid=1000,gid=1000" in create
+        mount = create[create.index("--mount-file") + 1]
+        assert mount.endswith(":/tmp/repoutils-prompt:ro,uid=1000,gid=1000")
+        assert not Path(mount.split(":")[0]).exists()
+        name = create[create.index("--name") + 1]
+        names.add(name)
+        assert all(name in cmd for cmd in (login, setup, execute, answer))
+        assert login[-3:] == ["codex", "login", "status"]
+        assert "--json" in execute and "--ephemeral" in execute
+        assert execute[execute.index("--sandbox") + 1] == "danger-full-access"
+        assert 'model_reasoning_effort="high"' in execute
+        if mode:
+            assert execute[-3:] == ["--model", "example", "-"]
+        else:
+            assert "--model" not in execute
+        assert ("--skip-git-repo-check" in execute) == (mode == "")
+        assert remove == ["remove", "--force", "--quiet", name]
+    assert len(names) == 2
+    err = capsys.readouterr().err
+    assert "private account details" not in err
+    assert "Codex completed its turn" in err
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("missing", "volume create codex-auth"),
+        ("login", "login --device-auth"),
+        ("setup", "Command failed"),
+        ("turn", "turn failed"),
+        ("answer", "no final message"),
+    ],
+)
+def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, message: str) -> None:
+    monkeypatch.setenv("REPOUTILS_TEST_MSB_FAILURE", failure)
+    with pytest.raises(RuntimeError, match=message) as exc:
+        _run(tmp_path)
+    assert "private account details" not in str(exc.value)
+    calls = _calls(tmp_path)
+    if failure == "missing":
+        assert len(calls) == 1
+        return
+    assert calls[-1][0] == "remove"
+    assert not Path((tmp_path / "source").read_text()).exists()
+    if failure in ("login", "setup"):
+        assert "--stream" not in str(calls)
+    if failure == "turn":
+        assert "cat" not in str(calls)

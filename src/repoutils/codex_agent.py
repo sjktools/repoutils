@@ -1,4 +1,4 @@
-"""Run a single headless Codex turn on the host."""
+"""Run Codex on the host and check headless turns on the host or in microsandbox."""
 
 import json
 import os
@@ -7,7 +7,7 @@ import sys
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple
 
 
 def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_only: bool) -> str:
@@ -56,27 +56,32 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
         with tempfile.TemporaryFile() as source:
             source.write(prompt.encode())
             source.seek(0)
-            try:
-                proc = subprocess.Popen([*cmd, "-"], cwd=repo_dir, env=env, stdin=source, stdout=subprocess.PIPE)
-            except FileNotFoundError as exc:
-                raise RuntimeError("Required executable not found: codex") from exc
-            with proc:
-                assert proc.stdout is not None
-                try:
-                    turn = _progress(proc.stdout)
-                    status = proc.wait()
-                except BaseException:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                    raise
-        turn.check(status)
+            stream([*cmd, "-"], cwd=repo_dir, env=env, source=source)
         response = answer.read_text(encoding="utf-8") if answer.is_file() else ""
         if not response.strip():
             raise RuntimeError("Codex returned no final message.")
         return response
+
+
+def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, source: IO[bytes] | int) -> None:
+    """Require a completed JSON turn and a successful process, locally or through msb exec."""
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=source, stdout=subprocess.PIPE)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Required executable not found: {cmd[0]}") from exc
+    with proc:
+        assert proc.stdout is not None
+        try:
+            turn = _progress(proc.stdout)
+            status = proc.wait()
+        except BaseException:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise
+    turn.check(status)
 
 
 class _Turn(NamedTuple):

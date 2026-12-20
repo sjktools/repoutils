@@ -78,7 +78,12 @@ done"""
 def reset_state(name: str, msb_cmd: Sequence[str]) -> None:
     """Keep only the login, before any setup or repository code runs in the new VM."""
     result = subprocess.run(
-        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", _RESET], capture_output=True, text=True, check=False
+        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", _RESET],
+        capture_output=True,
+        text=True,
+        # An earlier guest picks the names. One that isn't UTF-8 must not stop the reset.
+        errors="replace",
+        check=False,
     )
     if result.returncode:
         detail = result.stderr.strip() or f"exit code {result.returncode}"

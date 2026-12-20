@@ -101,7 +101,7 @@ The VM mounts the volume at `/mnt/codex-auth` and sets `CODEX_HOME` there so the
 Follow the sign-in instructions on the terminal.
 Repoutils checks the new login and continues the same command.
 
-Before each VM runs setup, repoutils deletes everything in the volume except `auth.json`.
+Before each VM runs setup, repoutils deletes everything in the volume except `auth.json`, if that is a regular file.
 Codex reads instructions, skills, memories, rules and a `.env` file from `CODEX_HOME`, and code in an earlier VM could have written any of them.
 Then repoutils checks for `auth.json` and asks the guest Codex app server for rate limits, as `codex-usage` does.
 This checks the login without using a model turn.

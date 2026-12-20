@@ -2,6 +2,7 @@
 
 import json
 import locale
+import os
 import sys
 from pathlib import Path
 
@@ -326,3 +327,16 @@ def test_reset_with_nothing_to_remove(tmp_path: Path, capsys: pytest.CaptureFixt
     (tmp_path / "repo").mkdir()
     assert _run(tmp_path) == PROMPT
     assert "Removed from" not in capsys.readouterr().err
+
+
+def test_reset_reports_a_name_that_is_not_utf8(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    try:
+        (home / os.fsdecode(b"bad\xffname")).write_text("planted")
+    except OSError:
+        pytest.skip("this file system accepts only UTF-8 names")
+    (tmp_path / "repo").mkdir()
+    assert _run(tmp_path) == PROMPT
+    assert not list(home.iterdir())
+    assert "bad\ufffdname" in capsys.readouterr().err

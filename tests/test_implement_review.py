@@ -235,3 +235,21 @@ def test_refuses_a_closed_pull_request(monkeypatch: pytest.MonkeyPatch, reviews:
     with pytest.raises(RuntimeError, match="is no longer open, so there's nothing to review"):
         _review()
     assert reviews == []
+
+
+def test_times_out_if_the_head_keeps_moving(
+    monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = GitHub(monkeypatch, [[run("a", "queued")]], heads=[str(n) for n in range(1000)])
+    # Each read of the checks takes 30 seconds.
+    real_request = fake.request
+
+    def slow_request(method: str, url: str, token: str) -> Any:
+        if "/check-runs?" in url:
+            fake.now += 30
+        return real_request(method, url, token)
+
+    monkeypatch.setattr(github, "request", slow_request)
+    assert _review("--review-timeout", "100") == 1
+    assert "waiting for the head to stop moving on https://github.com/o/r/pull/8" in capsys.readouterr().err
+    assert reviews == []

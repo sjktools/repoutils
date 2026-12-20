@@ -87,9 +87,9 @@ def wait(
 ) -> pr_checks.Outcome:
     """The checks on pull request number once they've all finished, whether
     they passed, failed or were skipped, or what it was still waiting for after
-    timeout seconds. It waits for the checks that base's rulesets require,
-    and allows a pull request that gets no checks. If the head moves, it waits
-    for the new head instead."""
+    timeout seconds. It waits for the checks that base's rulesets require, and
+    allows a pull request that gets no checks. If the head moves, it waits for
+    the new head instead, unless the timeout has passed."""
     deadline = monotonic() + timeout
     required = pr_checks.required_checks(repo, token, base)
     sha = _head(repo, token, number)
@@ -112,6 +112,9 @@ def wait(
         except pr_checks.HeadChanged as e:
             print(f"{repo}#{number} moved: {e}", file=sys.stderr)
             sha = _head(repo, token, number)
+            # settle() raises before it checks the deadline, so a head that keeps moving would never time out.
+            if monotonic() >= deadline:
+                return pr_checks.Outcome(sha, [], [], ["the head to stop moving"])
 
 
 def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url: str, base: str) -> int:

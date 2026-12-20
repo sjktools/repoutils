@@ -56,8 +56,10 @@ dir = "screenshots"
 # `review-pr --include-untrusted` ignores both in the pull request, and needs
 # --setup or --no-setup.
 # trusted-bots are the bots whose comments go into agy's prompt (default
-# ["github-actions[bot]"]); these commands read it from the default branch of
-# the issue's or pull request's repository, not from the current directory.
+# ["github-actions[bot]"], plus "coderabbitai[bot]",
+# "github-advanced-security[bot]" and "cubic-dev-ai[bot]" for `review-pr`);
+# these commands read it from the default branch of the issue's or pull
+# request's repository, not from the current directory.
 [tool.repoutils.agy]
 setup = ["uv tool install rust-just"]
 memory = "8G"

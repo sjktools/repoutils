@@ -1,9 +1,10 @@
 """Which authors' text goes into agy's prompt, for ``plan-issue``, ``implement-issue`` and ``review-pr``.
 
 Only the repository's owner, members and collaborators are trusted, and the bots that
-``[tool.repoutils.agy] trusted-bots`` names on the default branch (by default ``github-actions[bot]``).
-A bot can pass on text from anyone, such as a summary of an outside contributor's pull request,
-or a dependency's release notes, so only the bots a project names are trusted."""
+``[tool.repoutils.agy] trusted-bots`` names on the default branch (by default ``github-actions[bot]``,
+or the caller's ``default``). A bot can pass on text from anyone, such as a summary of an outside
+contributor's pull request, or a dependency's release notes, so only the bots a project names
+(or a command's defaults) are trusted."""
 
 import base64
 import binascii
@@ -62,9 +63,14 @@ def filter_trusted_comments(
     return trusted
 
 
-def repo_trusted_bots(repo: str, token: str) -> tuple[str, ...]:
+def repo_trusted_bots(
+    repo: str,
+    token: str,
+    *,
+    default: Sequence[str] = DEFAULT_TRUSTED_BOTS,
+) -> tuple[str, ...]:
     """``[tool.repoutils.agy] trusted-bots`` from ``pyproject.toml`` on ``repo``'s default branch,
-    or ``DEFAULT_TRUSTED_BOTS`` if the file or setting is missing.
+    or ``default`` (``DEFAULT_TRUSTED_BOTS``) if the file or setting is missing.
 
     It reads the default branch, never a pull request's head, so a pull request can't trust a bot itself."""
     url = f"{github.API_URL}/repos/{repo}/contents/{quote(config.PYPROJECT)}"
@@ -74,7 +80,7 @@ def repo_trusted_bots(repo: str, token: str) -> tuple[str, ...]:
         if error.code != 404:
             raise
         github.close_error(error)
-        return DEFAULT_TRUSTED_BOTS
+        return tuple(default)
     where = f"{repo}'s {config.PYPROJECT}"
     encoded = content.get("content") if isinstance(content, dict) else None
     # GitHub gives a file over 1 MB with encoding "none" and empty content.
@@ -90,9 +96,7 @@ def repo_trusted_bots(repo: str, token: str) -> tuple[str, ...]:
         if not isinstance(value, dict):
             raise config.ConfigError(f"{where}: {name} must be a table")
         table = value
-    return tuple(
-        config.string_list(table, "trusted-bots", list(DEFAULT_TRUSTED_BOTS), f"{where}: [tool.repoutils.agy]")
-    )
+    return tuple(config.string_list(table, "trusted-bots", list(default), f"{where}: [tool.repoutils.agy]"))
 
 
 def prompt_comments(

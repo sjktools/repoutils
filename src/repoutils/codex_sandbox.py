@@ -53,12 +53,23 @@ def _login(msb_cmd: Sequence[str]) -> str:
 
 def resolve_codex(name: str, msb_cmd: Sequence[str]) -> str:
     """Keep setup-installed tools on PATH from shadowing the image's Codex."""
-    cmd = [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", "command -v codex"]
+    # Bash loads the image's BASH_ENV. Mark the result so startup output cannot become the path.
+    script = (
+        'path=$(type -P codex) || { echo "codex missing from PATH=$PATH" >&2; exit 127; }; echo "repoutils-codex=$path"'
+    )
+    cmd = [*msb_cmd, "exec", "--no-stdin", name, "--", "/bin/bash", "-c", script]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    path = result.stdout.strip()
-    if result.returncode or not path.startswith("/") or "\n" in path:
-        raise RuntimeError("Could not locate Codex in microsandbox.")
-    return path
+    if result.returncode:
+        detail = result.stderr.strip() or "no diagnostic from microsandbox"
+        raise RuntimeError(f"Could not locate Codex in microsandbox (exit {result.returncode}): {detail}")
+    paths = [
+        line.removeprefix("repoutils-codex=")
+        for line in result.stdout.splitlines()
+        if line.startswith("repoutils-codex=")
+    ]
+    if len(paths) != 1 or not paths[0].startswith("/"):
+        raise RuntimeError("Could not locate Codex in microsandbox: Bash returned no unique absolute path.")
+    return paths[0]
 
 
 def _authenticated(name: str, msb_cmd: Sequence[str], executable: str) -> bool:

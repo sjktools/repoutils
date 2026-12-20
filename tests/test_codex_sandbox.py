@@ -33,10 +33,17 @@ elif args[0] == "create":
     (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
 elif args[0] == "exec":
     cmd = args[args.index("--")+1:]
-    codex = ["/usr/bin/env", "CODEX_HOME=/home/agent/.codex", "/opt/bin/codex"]
-    if cmd == ["sh", "-c", "command -v codex"]:
-        print("relative" if failure == "path" else codex[-1])
-        sys.exit(0)
+    codex = ["/usr/bin/env", "CODEX_HOME=/home/agent/.codex", str(root / "codex")]
+    if cmd[:2] == ["/bin/bash", "-c"]:
+        if failure == "lookup":
+            sys.exit("VM unavailable")
+        if failure == "path":
+            print("repoutils-codex=relative")
+            sys.exit(0)
+        tool = root / "codex"
+        tool.touch(mode=0o755)
+        print("image startup", flush=True)
+        sys.exit(subprocess.call(cmd, env={"PATH": str(root)}))
     if cmd == [*codex, "app-server"]:
         assert "--stream" in args and "--no-stdin" not in args
         for method in ("initialize", "initialized", "account/rateLimits/read"):
@@ -147,9 +154,9 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         name = create[create.index("--name") + 1]
         names.add(name)
         assert all(name in cmd for cmd in (login, setup, execute, answer))
-        assert lookup[-1] == "command -v codex"
+        assert "type -P codex" in lookup[-1]
         assert "auth.json" in probe[-1]
-        assert login[-2:] == ["/opt/bin/codex", "app-server"]
+        assert login[-2:] == [str(tmp_path / "codex"), "app-server"]
         assert "--json" in execute and "--ephemeral" in execute
         assert execute[execute.index("--sandbox") + 1] == "danger-full-access"
         assert 'model_reasoning_effort="high"' in execute
@@ -169,7 +176,8 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     ("failure", "message"),
     [
         ("list", "Failed to list microsandbox volumes: volume service offline"),
-        ("path", "Could not locate Codex"),
+        ("path", "no unique absolute path"),
+        ("lookup", "exit 1.*VM unavailable"),
         ("missing", "login --device-auth"),
         ("unavailable", "Could not check Codex rate limits"),
         ("quota", "Could not check Codex rate limits"),

@@ -1,6 +1,7 @@
 """Exercise the Codex VM protocol without a hypervisor, login or model call."""
 
 import json
+import locale
 import sys
 from pathlib import Path
 
@@ -19,6 +20,8 @@ with (root / "calls").open("a") as log:
     print(json.dumps(args), file=log)
 failure = os.getenv("REPOUTILS_TEST_MSB_FAILURE")
 if args[0] == "volume":
+    if failure == "list":
+        sys.exit("volume service offline")
     print(json.dumps([] if failure == "missing" else [{"name": "codex-auth"}]))
 elif args[0] == "create":
     (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
@@ -77,6 +80,7 @@ def _calls(root: Path) -> list[list[str]]:
 
 
 def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(locale, "getencoding", lambda: "ascii")
     monkeypatch.setenv("GITHUB_TOKEN", "host-only-token")
     monkeypatch.setenv("CODEX_HOME", "/private/host/codex")
     (tmp_path / "repo").mkdir()
@@ -121,6 +125,7 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
 @pytest.mark.parametrize(
     ("failure", "message"),
     [
+        ("list", "Failed to list microsandbox volumes: volume service offline"),
         ("missing", "volume create codex-auth"),
         ("login", "login --device-auth"),
         ("setup", "Command failed"),
@@ -134,7 +139,7 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
         _run(tmp_path)
     assert "private account details" not in str(exc.value)
     calls = _calls(tmp_path)
-    if failure == "missing":
+    if failure in ("list", "missing"):
         assert len(calls) == 1
         return
     assert calls[-1][0] == "remove"
@@ -143,3 +148,16 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
         assert "--stream" not in str(calls)
     if failure == "turn":
         assert "cat" not in str(calls)
+
+
+def test_missing_microsandbox(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="Required executable not found: .*missing-msb"):
+        issue_agent.run_agent(
+            tmp_path,
+            "prompt",
+            harness="codex",
+            agy_cmd=["agy"],
+            effort="medium",
+            isolate=True,
+            msb_cmd=[str(tmp_path / "missing-msb")],
+        )

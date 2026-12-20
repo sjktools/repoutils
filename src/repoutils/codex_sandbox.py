@@ -17,7 +17,14 @@ ANSWER = "/tmp/repoutils-answer.md"
 
 def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequence[str]) -> list[str]:
     """Use a guest-only login. Never seed the volume from host credentials."""
-    if not agy_sandbox.volume_exists(VOLUME, msb_cmd=msb_cmd):
+    try:
+        exists = agy_sandbox.volume_exists(VOLUME, msb_cmd=msb_cmd)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Required executable not found: {msb_cmd[0]}") from exc
+    except subprocess.CalledProcessError as exc:
+        details = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+        raise RuntimeError(f"Failed to list microsandbox volumes: {details}") from exc
+    if not exists:
         raise RuntimeError(
             f"Missing {VOLUME} volume. Run `{shlex.join([*msb_cmd, 'volume', 'create', VOLUME])}` "
             f"and then {_login(msb_cmd)}."
@@ -87,7 +94,7 @@ def run(name: str, msb_cmd: Sequence[str], *, model: str | None, effort: str, re
     if model:
         cmd.extend(["--model", model])
     codex_agent.stream([*cmd, "-"], cwd=None, env=None, source=subprocess.DEVNULL)
-    result = subprocess.run([*prefix, name, "--", "cat", ANSWER], capture_output=True, text=True, check=False)
+    result = subprocess.run([*prefix, name, "--", "cat", ANSWER], capture_output=True, encoding="utf-8", check=False)
     if result.returncode or not result.stdout.strip():
         raise RuntimeError("Codex returned no final message in microsandbox.")
     return result.stdout

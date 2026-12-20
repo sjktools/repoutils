@@ -110,7 +110,8 @@ The VM has network access.
 Codex runs with `danger-full-access` and no approval prompts inside the VM.
 The repository mount is read-only for planning and review.
 For implementation, only the exported copy without `.git` is writable among the repository files.
-Isolated Antigravity runs use `--dangerously-skip-permissions`.
+With `--isolate`, `implement-issue` (including its `--plan` step) and `review-pr` pass `--dangerously-skip-permissions` to Antigravity automatically.
+Standalone `plan-issue --isolate` passes that flag only when you request it.
 The same setup, memory and microsandbox version options apply as for Antigravity.
 Setup commands and code in the VM can read, change or send away the Codex credentials and other state in the writable login volume.
 That state persists across runs, even with `--dry-run`.

@@ -79,7 +79,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   It parses issue and PR URLs, reads issues and comments, and runs agy on the host or in a microsandbox VM.
   For `--harness codex`, `src/repoutils/codex_agent.py` runs Codex on the host and checks the JSON stream in both modes.
   `src/repoutils/codex_sandbox.py` selects the Codex image, creates or reuses the separate `codex-auth` volume and runs Codex in the VM.
-  Before setup it resolves the Codex executable and checks the guest login through the `codex-usage` app-server client.
+  Before setup it resolves the Codex executable, deletes everything in the volume but `auth.json`, and checks the guest login through the `codex-usage` app-server client.
   If login is needed, it starts device login when stderr is a terminal.
   Otherwise it stops and prints the login command.
   `src/repoutils/agent_trust.py` tells trusted authors from the rest, including the bots that `[tool.repoutils.agy] trusted-bots` names on the repository's default branch.

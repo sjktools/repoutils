@@ -47,8 +47,45 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
 
 
 def _login(msb_cmd: Sequence[str]) -> str:
-    cmd = [*msb_cmd, "run", "--memory=4G", *AUTH_OPTIONS, IMAGE, "--", "login", "--device-auth"]
+    # Name the shell rather than rely on the image's entrypoint. Bash loads BASH_ENV, which puts Codex on PATH.
+    cmd = [
+        *msb_cmd,
+        "run",
+        "--memory=4G",
+        *AUTH_OPTIONS,
+        "--entrypoint",
+        "/bin/bash",
+        IMAGE,
+        "--",
+        "-c",
+        "codex login --device-auth",
+    ]
     return f"`{shlex.join(cmd)}`"
+
+
+# Delete everything in the login volume but the login itself. Codex reads instructions, skills, memories,
+# rules, plugins and a .env from CODEX_HOME, and an earlier run's guest could have written any of them.
+_RESET = f"""cd {HOME} || exit 1
+[ -L auth.json ] && rm -f auth.json
+for entry in * .[!.]* ..?*; do
+  {{ [ -e "$entry" ] || [ -L "$entry" ]; }} || continue
+  [ "$entry" = auth.json ] && [ -f auth.json ] && continue
+  printf '%s\\n' "$entry"
+  rm -rf -- "$entry" || exit 1
+done"""
+
+
+def reset_state(name: str, msb_cmd: Sequence[str]) -> None:
+    """Keep only the login, before any setup or repository code runs in the new VM."""
+    result = subprocess.run(
+        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", _RESET], capture_output=True, text=True, check=False
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or f"exit code {result.returncode}"
+        raise RuntimeError(f"Could not clear Codex state in microsandbox: {codex_agent.printable(detail)}")
+    removed = [codex_agent.printable(line) for line in result.stdout.splitlines() if line]
+    if removed:
+        print(f"Removed from {VOLUME}, keeping only auth.json: {', '.join(removed)}", file=sys.stderr)
 
 
 def resolve_codex(name: str, msb_cmd: Sequence[str]) -> str:
@@ -110,6 +147,7 @@ def _authenticated(name: str, msb_cmd: Sequence[str], executable: str) -> bool:
 
 def check_login(name: str, msb_cmd: Sequence[str], executable: str) -> None:
     """Authenticate in the VM before any repository setup, at most once per run."""
+    reset_state(name, msb_cmd)
     print("Checking Codex authentication in microsandbox...", file=sys.stderr)
     if _authenticated(name, msb_cmd, executable):
         return
@@ -167,6 +205,7 @@ def run(
         "exec",
         "--ignore-user-config",
         "--json",
+        "--ignore-rules",
         "--ephemeral",
         "--sandbox",
         "danger-full-access",

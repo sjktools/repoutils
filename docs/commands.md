@@ -83,6 +83,8 @@ The lookup reports defaults at the time of the query and cannot confirm which se
 It starts no model turn and a failed lookup does not prevent posting.
 For Codex, `--effort` accepts `low`, `medium`, `high` or `xhigh`, subject to model support.
 Only Antigravity accepts `--agy-cmd`, `--sandbox` and `--dangerously-skip-permissions`.
+With `--isolate`, `implement-issue` (including its `--plan` step) and `review-pr` pass `--dangerously-skip-permissions` to Antigravity automatically.
+Standalone `plan-issue --isolate` passes that flag only when you request it.
 Both agents require `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
 
 ### Codex in microsandbox
@@ -99,7 +101,9 @@ The VM mounts the volume at `/mnt/codex-auth` and sets `CODEX_HOME` there so the
 Follow the sign-in instructions on the terminal.
 Repoutils checks the new login and continues the same command.
 
-Before each VM runs setup, repoutils checks for `auth.json` and asks the guest Codex app server for rate limits, as `codex-usage` does.
+Before each VM runs setup, repoutils deletes everything in the volume except `auth.json`.
+Codex reads instructions, skills, memories, rules and a `.env` file from `CODEX_HOME`, and code in an earlier VM could have written any of them.
+Then repoutils checks for `auth.json` and asks the guest Codex app server for rate limits, as `codex-usage` does.
 This checks the login without using a model turn.
 A missing or rejected login starts device sign-in once per VM.
 A network error, a service outage or a rate limit error stops the run and leaves the login in place.
@@ -115,13 +119,12 @@ The next interactive run creates the volume and prompts for sign-in again.
 
 The VM has network access.
 Codex runs with `danger-full-access` and no approval prompts inside the VM.
+It also runs with `--ignore-user-config` and `--ignore-rules`.
 The repository mount is read-only for planning and review.
 For implementation, only the exported copy without `.git` is writable among the repository files.
-With `--isolate`, `implement-issue` (including its `--plan` step) and `review-pr` pass `--dangerously-skip-permissions` to Antigravity automatically.
-Standalone `plan-issue --isolate` passes that flag only when you request it.
 The same setup, memory and microsandbox version options apply as for Antigravity.
 Setup commands and code in the VM can read, change or send away the Codex credentials and other state in the writable login volume.
-That state persists across runs, even with `--dry-run`.
+Only `auth.json` persists to the next run, even with `--dry-run`, as each VM first deletes everything else in the volume.
 Use a dedicated login and avoid untrusted code.
 If credentials may have leaked, revoke them before replacing the volume.
 

@@ -156,11 +156,11 @@ def _progress(lines: Iterable[bytes]) -> _Turn:
         kind = event.get("type")
         if kind == "error":
             # Reconnect notices can precede a successful turn.
-            last_error = _printable(str(event.get("message") or "Unknown Codex error"))
+            last_error = printable(str(event.get("message") or "Unknown Codex error"))
             print(f"Codex: {last_error}", file=sys.stderr)
         elif kind == "turn.failed":
             error = event.get("error")
-            failure = _printable(str(error.get("message") if isinstance(error, dict) else error or "unknown error"))
+            failure = printable(str(error.get("message") if isinstance(error, dict) else error or "unknown error"))
         elif kind == "turn.completed":
             active = False
             completed = True
@@ -204,14 +204,14 @@ def _describe(item: dict[str, Any]) -> str:
         detail = f"{item.get('server')}/{item.get('tool')}"
     elif kind == "web_search":
         detail = str(item.get("query") or "")
-    detail = _printable(detail)
+    detail = printable(detail)
     if kind not in ("error", "agent_message") and len(detail) > _MAX_DETAIL:
         detail = detail[: _MAX_DETAIL - 3] + "..."
-    kind = _printable(str(kind))
+    kind = printable(str(kind))
     return f"{kind}: {detail}" if detail else kind
 
 
-def _printable(text: str) -> str:
+def printable(text: str) -> str:
     """``text`` on one line, with control characters such as ESC replaced, so it can't send
     escape sequences to the terminal."""
     return " ".join("".join(char if char.isprintable() else " " for char in text).split())

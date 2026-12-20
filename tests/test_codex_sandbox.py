@@ -70,6 +70,13 @@ elif args[0] == "exec":
             print(json.dumps(reply), flush=True)
         sys.exit(0)
     assert "--no-stdin" in args
+    if cmd[:2] == ["sh", "-c"] and cmd[2].startswith("cd /mnt/codex-auth"):
+        if failure == "reset":
+            sys.exit("disk full")
+        home = root / "home"
+        home.mkdir(exist_ok=True)
+        cmd[2] = cmd[2].replace("/mnt/codex-auth", shlex.quote(str(home)), 1)
+        sys.exit(subprocess.call(cmd))
     if cmd[:2] == ["sh", "-c"] and "auth.json" in cmd[2]:
         auth = root / "auth.json"
         if not auth.exists() and failure != "missing":
@@ -148,14 +155,14 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     for read_only in (True, False):
         assert _run(tmp_path, read_only=read_only) == PROMPT
     calls = _calls(tmp_path)
-    assert len(calls) == 16
+    assert len(calls) == 18
     assert "host-only-token" not in str(calls)
     assert "/private/host/codex" not in str(calls)
     assert "agy-auth" not in str(calls)
     assert "$(echo nope)" not in str(calls)
     names = set()
-    for index, mode in [(0, "ro,"), (8, "")]:
-        volume, create, lookup, probe, login, setup, execute, remove = calls[index : index + 8]
+    for index, mode in [(0, "ro,"), (9, "")]:
+        volume, create, lookup, reset, probe, login, setup, execute, remove = calls[index : index + 9]
         assert volume == ["volume", "list", "--format=json"]
         assert create[-1] == "sbx/codex:latest"
         assert "--memory=8G" in create
@@ -169,9 +176,11 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         names.add(name)
         assert all(name in cmd for cmd in (login, setup, execute))
         assert "type -P codex" in lookup[-1]
+        assert reset[-1].startswith("cd /mnt/codex-auth")
         assert "auth.json" in probe[-1]
         assert login[-2:] == [str(tmp_path / "codex"), "app-server"]
         assert "--json" in execute and "--ephemeral" in execute
+        assert "--ignore-user-config" in execute and "--ignore-rules" in execute
         assert execute[execute.index("--sandbox") + 1] == "danger-full-access"
         assert 'model_reasoning_effort="high"' in execute
         if mode:
@@ -190,9 +199,10 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     ("failure", "message"),
     [
         ("list", "Failed to list microsandbox volumes: volume service offline"),
+        ("reset", "Could not clear Codex state in microsandbox: disk full"),
         ("path", "no unique absolute path"),
         ("lookup", "exit 1.*VM unavailable"),
-        ("missing", "login --device-auth"),
+        ("missing", "--entrypoint /bin/bash sbx/codex:latest -- -c 'codex login --device-auth'"),
         ("unavailable", "Could not check Codex rate limits"),
         ("quota", "Could not check Codex rate limits"),
         ("malformed", "Unexpected Codex rate limits"),
@@ -288,3 +298,31 @@ def test_guest_defaults(tmp_path: Path) -> None:
     calls = _calls(tmp_path)
     assert "model_reasoning_effort" not in str(calls)
     assert calls[-2][-1] == "app-server" and calls[-1][0] == "remove"
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_reset_keeps_only_login(tmp_path: Path, capsys: pytest.CaptureFixture[str], link: bool) -> None:
+    home = tmp_path / "home"
+    (home / "skills" / "planted").mkdir(parents=True)
+    (home / "memories").mkdir()
+    for name in ("AGENTS.md", "AGENTS.override.md", ".env", "config.toml", "..odd", "line\x1bbreak"):
+        (home / name).write_text("planted")
+    if link:
+        (home / "elsewhere.json").write_text("{}")
+        (home / "auth.json").symlink_to("elsewhere.json")
+    else:
+        (home / "auth.json").write_text("{}")
+    (tmp_path / "repo").mkdir()
+    assert _run(tmp_path) == PROMPT
+    assert [path.name for path in home.iterdir()] == ([] if link else ["auth.json"])
+    err = capsys.readouterr().err
+    assert "Removed from codex-auth, keeping only auth.json: " in err
+    for name in ("AGENTS.md", "AGENTS.override.md", ".env", "config.toml", "..odd", "skills", "memories"):
+        assert name in err
+    assert "\x1b" not in err
+
+
+def test_reset_with_nothing_to_remove(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "repo").mkdir()
+    assert _run(tmp_path) == PROMPT
+    assert "Removed from" not in capsys.readouterr().err

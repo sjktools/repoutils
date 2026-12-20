@@ -38,6 +38,7 @@ Before it commits `actions.lock`, it checks the file with `gh actions-lock --ver
 That secret lives in the main-only `downstream` environment, and needs Contents and Pull requests write on each downstream.
 It also needs Workflows write on each downstream where the PR changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses repoutils' actions.
 It also needs Actions write, so that `downstream finish` can re-run failed jobs.
+On a private downstream, it also needs Commit statuses `read` and Checks `read`, so that `downstream finish` can read the checks.
 On a private downstream, it also needs Issues read, so that `downstream bump` can find the upgrade issues.
 
 `bump-downstream.yml` also makes a test run when a Publish run that someone started by hand on `main` succeeds, with the dev version that the run published to TestPyPI.

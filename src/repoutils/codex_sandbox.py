@@ -12,7 +12,9 @@ from repoutils.commands import agy_sandbox, codex_usage
 
 IMAGE = "sbx/codex:latest"
 VOLUME = "codex-auth"
-AUTH_MOUNT = f"{VOLUME}:{agy_sandbox.GUEST_HOME_DIR}/.codex:{agy_sandbox.GUEST_UID_GID}"
+HOME = f"{agy_sandbox.GUEST_HOME_DIR}/.codex"
+ENV = ["/usr/bin/env", f"CODEX_HOME={HOME}"]
+AUTH_MOUNT = f"{VOLUME}:{HOME}:{agy_sandbox.GUEST_UID_GID}"
 PROMPT = "/tmp/repoutils-prompt"
 ANSWER = "/tmp/repoutils-answer.md"
 
@@ -49,11 +51,21 @@ def _login(msb_cmd: Sequence[str]) -> str:
     return f"`{shlex.join(cmd)}`"
 
 
-def _authenticated(name: str, msb_cmd: Sequence[str]) -> bool:
+def resolve_codex(name: str, msb_cmd: Sequence[str]) -> str:
+    """Keep setup-installed tools on PATH from shadowing the image's Codex."""
+    cmd = [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", "command -v codex"]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    path = result.stdout.strip()
+    if result.returncode or not path.startswith("/") or "\n" in path:
+        raise RuntimeError("Could not locate Codex in microsandbox.")
+    return path
+
+
+def _authenticated(name: str, msb_cmd: Sequence[str], executable: str) -> bool:
     """Probe the guest login without reading credentials into the host or spending a model turn."""
     # A distinct guest exit status avoids treating an msb error as a missing login.
     probe = subprocess.run(
-        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", 'test -s "$CODEX_HOME/auth.json" || exit 42'],
+        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", f"test -s {HOME}/auth.json || exit 42"],
         check=False,
     )
     if probe.returncode == 42:
@@ -61,7 +73,7 @@ def _authenticated(name: str, msb_cmd: Sequence[str]) -> bool:
     probe.check_returncode()
 
     # The RPC handshake needs bidirectional pipes. The agent turn still uses --no-stdin.
-    cmd = [*msb_cmd, "exec", "--stream", name, "--", "codex", "app-server"]
+    cmd = [*msb_cmd, "exec", "--stream", name, "--", *ENV, executable, "app-server"]
     try:
         with codex_usage.app_server(cmd) as rpc:
             try:
@@ -85,24 +97,24 @@ def _authenticated(name: str, msb_cmd: Sequence[str]) -> bool:
     return True
 
 
-def check_login(name: str, msb_cmd: Sequence[str]) -> None:
+def check_login(name: str, msb_cmd: Sequence[str], executable: str) -> None:
     """Authenticate in the VM before any repository setup, at most once per run."""
     print("Checking Codex authentication in microsandbox...", file=sys.stderr)
-    if _authenticated(name, msb_cmd):
+    if _authenticated(name, msb_cmd, executable):
         return
     if not sys.stderr.isatty():
         raise RuntimeError(f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)}.")
     print("Sign in to Codex for microsandbox using the device instructions below.", file=sys.stderr)
     result = subprocess.run(
-        [*msb_cmd, "exec", "--stream", "--no-stdin", name, "--", "codex", "login", "--device-auth"],
+        [*msb_cmd, "exec", "--stream", "--no-stdin", name, "--", *ENV, executable, "login", "--device-auth"],
         stdout=sys.stderr,
         check=False,
     )
-    if result.returncode or not _authenticated(name, msb_cmd):
+    if result.returncode or not _authenticated(name, msb_cmd, executable):
         raise RuntimeError("Codex device login failed in microsandbox. Check device sign-in and retry.")
 
 
-def run(name: str, msb_cmd: Sequence[str], *, model: str | None, effort: str, read_only: bool) -> str:
+def run(name: str, msb_cmd: Sequence[str], *, executable: str, model: str | None, effort: str, read_only: bool) -> str:
     """The VM and its repository mount enforce isolation, including read-only access."""
     prefix = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR]
     # Read the mounted prompt on guest stdin. Neither shell source nor argv contains issue text.
@@ -116,7 +128,8 @@ def run(name: str, msb_cmd: Sequence[str], *, model: str | None, effort: str, re
         "-c",
         script,
         "_",
-        "codex",
+        *ENV,
+        executable,
         "exec",
         "--ignore-user-config",
         "--json",

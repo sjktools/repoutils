@@ -347,10 +347,10 @@ def isolated_sandbox(
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
-) -> Generator[str]:
+) -> Generator[tuple[str, str | None]]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
-    command in it with ``sh -c``, yield its name, then remove it. ``msb_cmd``
+    command in it with ``sh -c``, yield its name and optional Codex path, then remove it. ``msb_cmd``
     runs microsandbox. Supplying a Codex prompt selects the Codex image and login volume."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
@@ -364,13 +364,15 @@ def isolated_sandbox(
     )
     run_cmd(create)
     try:
+        executable = None
         if codex_prompt is not None:
-            codex_sandbox.check_login(name, msb_cmd)
+            executable = codex_sandbox.resolve_codex(name, msb_cmd)
+            codex_sandbox.check_login(name, msb_cmd, executable)
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
             exec_cmd = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, name]
             run_cmd([*exec_cmd, "--", "sh", "-c", f"{agy_sandbox.GUEST_ENV_EXPORT}\n{step}"])
-        yield name
+        yield name, executable
     finally:
         result = subprocess.run(
             [*msb_cmd, "remove", "--force", "--quiet", name],
@@ -468,14 +470,14 @@ def run_agent_result(
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     """
     with contextlib.ExitStack() as stack:
-        sandbox_name = None
+        sandbox_name = executable = None
         if isolate:
             prompt_file = None
             if harness == "codex":
                 tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
                 prompt_file = Path(tmp) / "prompt"
                 prompt_file.write_bytes(prompt.encode())
-            sandbox_name = stack.enter_context(
+            sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,
                     name_prefix=name_prefix,
@@ -488,7 +490,10 @@ def run_agent_result(
             )
         if harness == "codex":
             if sandbox_name is not None:
-                response = codex_sandbox.run(sandbox_name, msb_cmd, model=model, effort=effort, read_only=read_only)
+                assert executable is not None
+                response = codex_sandbox.run(
+                    sandbox_name, msb_cmd, executable=executable, model=model, effort=effort, read_only=read_only
+                )
             else:
                 response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
             return AgentRun(response, AgentModel(model) if model else None)

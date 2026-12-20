@@ -33,7 +33,11 @@ elif args[0] == "create":
     (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
 elif args[0] == "exec":
     cmd = args[args.index("--")+1:]
-    if cmd == ["codex", "app-server"]:
+    codex = ["/usr/bin/env", "CODEX_HOME=/home/agent/.codex", "/opt/bin/codex"]
+    if cmd == ["sh", "-c", "command -v codex"]:
+        print("relative" if failure == "path" else codex[-1])
+        sys.exit(0)
+    if cmd == [*codex, "app-server"]:
         assert "--stream" in args and "--no-stdin" not in args
         for method in ("initialize", "initialized", "account/rateLimits/read"):
             request = json.loads(sys.stdin.readline())
@@ -55,13 +59,18 @@ elif args[0] == "exec":
         sys.exit(0)
     assert "--no-stdin" in args
     if cmd[:2] == ["sh", "-c"] and "auth.json" in cmd[2]:
-        if failure in ("missing", "empty") and not logged_in.exists():
-            sys.exit(42)
-    elif cmd == ["codex", "login", "--device-auth"]:
+        auth = root / "auth.json"
+        if not auth.exists() and failure != "missing":
+            auth.write_text("" if failure == "empty" else "{}")
+        assert "/home/agent/.codex/auth.json" in cmd[2]
+        cmd[2] = cmd[2].replace("/home/agent/.codex/auth.json", shlex.quote(str(auth)))
+        sys.exit(subprocess.call(cmd))
+    elif cmd == [*codex, "login", "--device-auth"]:
         assert "--stream" in args
         print("Device instructions")
         if failure == "cancel":
             sys.exit(1)
+        (root / "auth.json").write_text("{}")
         logged_in.touch()
     elif cmd[0] == "cat":
         assert cmd[1] == "/tmp/repoutils-answer.md"
@@ -69,7 +78,7 @@ elif args[0] == "exec":
             print((root / "answer").read_text(), end="")
     elif "--stream" in args:
         assert sys.stdin.read() == ""
-        assert cmd[4:6] == ["codex", "exec"]
+        assert cmd[4:8] == [*codex, "exec"]
         assert cmd[cmd.index("--output-last-message")+1] == "/tmp/repoutils-answer.md"
         source = (root / "source").read_text()
         cmd[2] = cmd[2].replace("/tmp/repoutils-prompt", shlex.quote(source))
@@ -119,14 +128,14 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     for read_only in (True, False):
         assert _run(tmp_path, read_only=read_only) == PROMPT
     calls = _calls(tmp_path)
-    assert len(calls) == 16
+    assert len(calls) == 18
     assert "host-only-token" not in str(calls)
     assert "/private/host/codex" not in str(calls)
     assert "agy-auth" not in str(calls)
     assert "$(echo nope)" not in str(calls)
     names = set()
-    for index, mode in [(0, "ro,"), (8, "")]:
-        volume, create, probe, login, setup, execute, answer, remove = calls[index : index + 8]
+    for index, mode in [(0, "ro,"), (9, "")]:
+        volume, create, lookup, probe, login, setup, execute, answer, remove = calls[index : index + 9]
         assert volume == ["volume", "list", "--format=json"]
         assert create[-1] == "sbx/codex:latest"
         assert "--memory=8G" in create
@@ -138,8 +147,9 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         name = create[create.index("--name") + 1]
         names.add(name)
         assert all(name in cmd for cmd in (login, setup, execute, answer))
+        assert lookup[-1] == "command -v codex"
         assert "auth.json" in probe[-1]
-        assert login[-2:] == ["codex", "app-server"]
+        assert login[-2:] == ["/opt/bin/codex", "app-server"]
         assert "--json" in execute and "--ephemeral" in execute
         assert execute[execute.index("--sandbox") + 1] == "danger-full-access"
         assert 'model_reasoning_effort="high"' in execute
@@ -159,6 +169,7 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     ("failure", "message"),
     [
         ("list", "Failed to list microsandbox volumes: volume service offline"),
+        ("path", "Could not locate Codex"),
         ("missing", "login --device-auth"),
         ("unavailable", "Could not check Codex rate limits"),
         ("quota", "Could not check Codex rate limits"),

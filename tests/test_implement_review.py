@@ -170,7 +170,7 @@ def test_reviews_once_the_last_check_finishes_after_one_fails(
     err = capsys.readouterr().err
     assert "Reviewing https://github.com/o/r/pull/8 although these checks failed:\n- lint: failure" in err
     assert "slow" not in err.split("failed:")[1]
-    assert reviews == [["--harness", "agy", PR_URL, "--on-host", "--effort", "medium"]]
+    assert reviews == [["--harness", "agy", PR_URL, "--on-host", "--effort", "medium", "--expect-head", "c"]]
     # It kept polling after lint failed, and waited out the quiet period after slow finished.
     assert fake.reads > 3
     assert fake.now >= 40 + implement_review.DEFAULT_QUIET_PERIOD
@@ -253,3 +253,41 @@ def test_times_out_if_the_head_keeps_moving(
     assert _review("--review-timeout", "100") == 1
     assert "waiting for the head to stop moving on https://github.com/o/r/pull/8" in capsys.readouterr().err
     assert reviews == []
+
+
+def test_waits_again_if_the_head_moves_before_the_review(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = GitHub(monkeypatch, [[run("a")]])
+    heads: list[str] = []
+
+    def fake_main(argv: list[str]) -> int:
+        heads.append(argv[-1])
+        if len(heads) == 1:
+            # A push lands after the wait, so review-pr refuses the head it was given.
+            fake.heads, fake.head_reads = ["d"], 0
+            return 1
+        return 0
+
+    monkeypatch.setattr(review_pr, "main", fake_main)
+    assert _review() == 0
+    assert heads == ["c", "d"]
+    assert "https://github.com/o/r/pull/8 moved from c to d before the review, so waiting again." in (
+        capsys.readouterr().err
+    )
+
+
+def test_fails_if_the_review_fails_on_an_unmoved_head(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    GitHub(monkeypatch, [[run("a")]])
+    calls: list[list[str]] = []
+
+    def fake_main(argv: list[str]) -> int:
+        calls.append(argv)
+        return 2
+
+    monkeypatch.setattr(review_pr, "main", fake_main)
+    assert _review() == 2
+    assert len(calls) == 1
+    assert "moved" not in capsys.readouterr().err

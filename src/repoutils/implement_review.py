@@ -83,15 +83,20 @@ def _head(repo: str, token: str, number: int) -> str:
 
 
 def wait(
-    repo: str, token: str, number: int, *, base: str, timeout: float, quiet: float, interval: float = POLL
+    repo: str,
+    token: str,
+    number: int,
+    *,
+    required: list[pr_checks.Required],
+    deadline: float,
+    quiet: float,
+    interval: float = POLL,
 ) -> pr_checks.Outcome:
     """The checks on pull request number once they've all finished, whether
-    they passed, failed or were skipped, or what it was still waiting for after
-    timeout seconds. It waits for the checks that base's rulesets require, and
+    they passed, failed or were skipped, or what it was still waiting for at
+    deadline (from monotonic()). It waits for the checks in required, and
     allows a pull request that gets no checks. If the head moves, it waits for
-    the new head instead, unless the timeout has passed."""
-    deadline = monotonic() + timeout
-    required = pr_checks.required_checks(repo, token, base)
+    the new head instead, unless the deadline has passed."""
     sha = _head(repo, token, number)
     while True:
         print(f"Waiting for the checks on {repo}#{number} at {sha}...", file=sys.stderr)
@@ -122,22 +127,32 @@ def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url:
     on it, and return its exit code, or 1 if the checks don't finish in time."""
     timeout = args.review_timeout or DEFAULT_TIMEOUT
     quiet = args.review_quiet_period or DEFAULT_QUIET_PERIOD
-    outcome = wait(repo, token, number, base=base, timeout=timeout, quiet=quiet)
-    if outcome.timed_out:
-        print(
-            f"Gave up after {timeout:g} seconds waiting for {', '.join(outcome.waiting)} on {url} at {outcome.sha}, "
-            f"so didn't review it. The pull request is still open; run `{review_pr.PROG}` on it later.",
-            file=sys.stderr,
-        )
-        return 1
-    if outcome.failed:
-        print(f"Reviewing {url} although these checks failed:", file=sys.stderr)
-        dependabot_merge.print_checks(outcome.failed)
-    elif outcome.checks:
-        print(f"All {len(outcome.checks)} checks passed on {url}.", file=sys.stderr)
-    else:
-        print(f"No checks ran on {url}.", file=sys.stderr)
-    code = review_pr.main(review_argv(args, url))
-    if code:
+    deadline = monotonic() + timeout
+    required = pr_checks.required_checks(repo, token, base)
+    while True:
+        outcome = wait(repo, token, number, required=required, deadline=deadline, quiet=quiet)
+        if outcome.timed_out:
+            print(
+                f"Gave up after {timeout:g} seconds waiting for {', '.join(outcome.waiting)} on {url} at "
+                f"{outcome.sha}, so didn't review it. The pull request is still open; run `{review_pr.PROG}` on it "
+                "later.",
+                file=sys.stderr,
+            )
+            return 1
+        if outcome.failed:
+            print(f"Reviewing {url} although these checks failed:", file=sys.stderr)
+            dependabot_merge.print_checks(outcome.failed)
+        elif outcome.checks:
+            print(f"All {len(outcome.checks)} checks passed on {url}.", file=sys.stderr)
+        else:
+            print(f"No checks ran on {url}.", file=sys.stderr)
+        # So that it reviews only the commit whose checks it waited for.
+        code = review_pr.main([*review_argv(args, url), "--expect-head", outcome.sha])
+        if not code:
+            return 0
+        # If the head moved before review-pr read it, wait for the new head's checks, while time is left.
+        if monotonic() < deadline and (now := _head(repo, token, number)) != outcome.sha:
+            print(f"{url} moved from {outcome.sha} to {now} before the review, so waiting again.", file=sys.stderr)
+            continue
         print(f"Reviewing {url} failed. The pull request is still open.", file=sys.stderr)
-    return code
+        return code

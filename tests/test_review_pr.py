@@ -145,6 +145,8 @@ def test_parse_args_requires_isolate_or_on_host() -> None:
         ([URL, "--on-host", "--microsandbox-version", "0.7.14"], "--microsandbox-version needs --isolate"),
         ([URL, "--on-host", "--include-untrusted"], "--include-untrusted needs --isolate"),
         ([URL, "--isolate", "--include-untrusted"], "--include-untrusted needs --no-setup or --setup"),
+        ([URL, "--on-host", "--expect-head", "abc123"], "--expect-head must be a full commit SHA"),
+        ([URL, "--on-host", "--expect-head", SHA_A.upper()], "--expect-head must be a full commit SHA"),
     ],
 )
 def test_argument_validation_errors(argv: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1127,6 +1129,23 @@ def test_checkout_pr_falls_back_when_merge_base_fails(
     head_sha, _ = review_pr._checkout_pr("o/r", 7, _pr(head_sha=SHA_B, base_sha=SHA_B), tmp_path / "repo")
     assert head_sha == SHA_A
     assert f"o/r#7's head moved from {SHA_B[:12]} to {SHA_A[:12]} since it was read" in capsys.readouterr().err
+
+    # With --expect-head, a fetched head other than the expected one is refused.
+    assert review_pr._checkout_pr("o/r", 7, _pr(), tmp_path / "repo", SHA_A)[0] == SHA_A
+    with pytest.raises(RuntimeError, match=f"o/r#7's head is {SHA_A}, not the --expect-head {SHA_B}"):
+        review_pr._checkout_pr("o/r", 7, _pr(head_sha=SHA_B), tmp_path / "repo", SHA_B)
+
+
+def test_main_refuses_an_unexpected_head_before_cloning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(review_pr, "fetch_open_pr", lambda repo, num, tok: (_pr(head_sha=SHA_A), [], [], []))
+    monkeypatch.setattr(
+        review_pr, "_checkout_pr", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
+    )
+    assert review_pr.main([URL, "--on-host", "--expect-head", SHA_B]) == 1
+    assert f"o/r#7's head is {SHA_A}, not the --expect-head {SHA_B}." in capsys.readouterr().err
 
 
 def test_fetch_open_pr_leaves_out_pending_reviews(monkeypatch: pytest.MonkeyPatch) -> None:

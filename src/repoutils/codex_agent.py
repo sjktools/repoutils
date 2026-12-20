@@ -176,10 +176,14 @@ _MAX_DETAIL = 200
 
 
 def _describe(item: dict[str, Any]) -> str:
-    """An item's type, with what it ran or changed where the item says."""
+    """Show messages in full and keep other progress details short."""
     kind = item.get("type")
     detail = ""
-    if kind == "command_execution":
+    if kind in ("error", "agent_message"):
+        message = item.get("message" if kind == "error" else "text")
+        if isinstance(message, str):
+            detail = message
+    elif kind == "command_execution":
         detail = str(item.get("command") or "")
         if isinstance(item.get("exit_code"), int):
             detail += f" (exit code {item['exit_code']})"
@@ -192,7 +196,7 @@ def _describe(item: dict[str, Any]) -> str:
     elif kind == "web_search":
         detail = str(item.get("query") or "")
     detail = _printable(detail)
-    if len(detail) > _MAX_DETAIL:
+    if kind not in ("error", "agent_message") and len(detail) > _MAX_DETAIL:
         detail = detail[: _MAX_DETAIL - 3] + "..."
     kind = _printable(str(kind))
     return f"{kind}: {detail}" if detail else kind

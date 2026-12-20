@@ -92,7 +92,10 @@ def test_codex(
 {"type":"item.completed","item":{"type":"mcp_tool_call","server":"docs\\u001b[2J","tool":"search"}}
 {"type":"item.completed","item":{"type":"\\u001b]0;x\\u0007"}}
 {"type":"item.completed","item":{"type":"web_search","query":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
-{"type":"item.completed","item":{"type":"agent_message","text":"Interim"}}
+{"type":"item.completed","item":{"type":"error","message":"Retrying\\u001b[0m\\nnow"}}
+{"type":"item.completed","item":{"type":"error"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"Interim\\nupdate"}}
+{"type":"item.completed","item":{"type":"agent_message","text":null}}
 {"type":"turn.completed","usage":{"input_tokens":12345,"cached_input_tokens":"bad","output_tokens":67}}""",
     )
     model = "test-model" if read_only else None
@@ -152,6 +155,9 @@ def test_codex(
         "Codex item.completed: mcp_tool_call: docs [2J/search",
         "Codex item.completed: ]0;x",
         f"Codex item.completed: web_search: {'x' * 197}...",
+        "Codex item.completed: error: Retrying [0m now",
+        "Codex item.completed: error",
+        "Codex item.completed: agent_message: Interim update",
         "Codex item.completed: agent_message",
         "Codex completed its turn (12,345 input, 67 output tokens).",
     ]

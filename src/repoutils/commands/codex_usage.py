@@ -7,6 +7,7 @@ summary by default, or the collected results and errors as JSON with `--json`.
 """
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -14,10 +15,11 @@ import selectors
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
+from pathlib import Path
 from typing import Any, TypeGuard
 
 from repoutils.docstrings import summary
@@ -39,6 +41,14 @@ def _client_version() -> str:
         return package_version("repoutils")
     except PackageNotFoundError:
         return "0.0.0"
+
+
+class RpcError(RuntimeError):
+    """A server rejection, distinct from a malformed response or transport failure."""
+
+    def __init__(self, method: str, error: object) -> None:
+        super().__init__(f"{method} failed: {error}")
+        self.message = str(error.get("message", "")) if isinstance(error, dict) else str(error)
 
 
 class JsonRpcClient:
@@ -145,7 +155,7 @@ class JsonRpcClient:
             if msg.get("id") != req_id:
                 continue
             if "error" in msg and msg["error"] is not None:
-                raise RuntimeError(f"{method} failed: {msg['error']}")
+                raise RpcError(method, msg["error"])
             result = msg.get("result")
             if result is None:
                 return {}
@@ -172,32 +182,21 @@ def _shutdown_process(proc: subprocess.Popen[bytes]) -> None:
         proc.wait()
 
 
-def collect_usage(
-    *,
-    cmd: Sequence[str] = DEFAULT_CMD,
-    timeout: float = DEFAULT_TIMEOUT,
-) -> dict[str, Any]:
-    """Query `codex app-server` for account, rate limits, and usage data."""
-    output: dict[str, Any] = {
-        "ok": False,
-        "account": None,
-        "rate_limits": None,
-        "usage": None,
-        "errors": {},
-    }
-    if not cmd:
-        output["errors"]["fatal"] = "codex app-server command cannot be empty"
-        return output
+@contextlib.contextmanager
+def app_server(
+    cmd: Sequence[str], timeout: float = DEFAULT_TIMEOUT, *, cwd: Path | None = None
+) -> Generator[JsonRpcClient]:
+    """Start a Codex app-server session and always close the pipes and process."""
     try:
         proc = subprocess.Popen(
             list(cmd),
+            cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
     except OSError as error:
-        output["errors"]["fatal"] = f"can't run {cmd[0]}: {error}"
-        return output
+        raise RuntimeError(f"can't run {cmd[0]}: {error}") from error
 
     rpc: JsonRpcClient | None = None
     try:
@@ -216,25 +215,45 @@ def collect_usage(
         )
         rpc.send({"method": "initialized", "params": {}})
 
-        for req_id, key, method in _QUERIES:
-            try:
-                # Older Codex servers expect a unit value for this method.
-                params: dict[str, Any] | None = None if method == "account/rateLimits/read" else {}
-                output[key] = rpc.request(req_id, method, params, timeout=timeout)
-            except EOFError as error:
-                output["errors"][key] = str(error)
-                break
-            except Exception as error:
-                output["errors"][key] = str(error)
-
-        output["ok"] = len(output["errors"]) == 0
-    except Exception as error:
-        output["errors"]["fatal"] = str(error)
+        yield rpc
     finally:
         if rpc is not None:
             rpc.close()
         _shutdown_process(proc)
 
+
+def collect_usage(
+    *,
+    cmd: Sequence[str] = DEFAULT_CMD,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Query `codex app-server` for account, rate limits, and usage data."""
+    output: dict[str, Any] = {
+        "ok": False,
+        "account": None,
+        "rate_limits": None,
+        "usage": None,
+        "errors": {},
+    }
+    if not cmd:
+        output["errors"]["fatal"] = "codex app-server command cannot be empty"
+        return output
+    try:
+        with app_server(cmd, timeout) as rpc:
+            for req_id, key, method in _QUERIES:
+                try:
+                    # Older Codex servers expect a unit value for this method.
+                    params: dict[str, Any] | None = None if method == "account/rateLimits/read" else {}
+                    output[key] = rpc.request(req_id, method, params, timeout=timeout)
+                except EOFError as error:
+                    output["errors"][key] = str(error)
+                    break
+                except Exception as error:
+                    output["errors"][key] = str(error)
+
+        output["ok"] = len(output["errors"]) == 0
+    except Exception as error:
+        output["errors"]["fatal"] = str(error)
     return output
 
 

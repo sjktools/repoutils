@@ -12,12 +12,14 @@ from repoutils import agent_comments, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
 
-def test_harness_selection(capsys: pytest.CaptureFixture[str]) -> None:
+def test_harness_selection() -> None:
     for command, location in [(plan_issue, []), (implement_issue, ["--on-host"]), (review_pr, ["--on-host"])]:
-        assert command.parse_args(["url", *location]).harness == "agy"
+        defaults = command.parse_args(["url", *location])
+        assert defaults.harness == "agy" and defaults.effort == "medium"
         assert command.parse_args(["url", *location, "--harness", "agy"]).harness == "agy"
-        assert command.main(["url", "--harness", "codex", "--isolate"]) == 1
-        assert "--harness codex cannot be combined with --isolate" in capsys.readouterr().err
+        args = command.parse_args(["url", "--harness", "codex", "--isolate"])
+        issue_agent.validate_harness(args)
+        assert args.isolate and args.harness == "codex" and args.effort is None
 
 
 @pytest.mark.parametrize("option", ["--agy-cmd agy", "--sandbox", "--dangerously-skip-permissions", "--effort max"])
@@ -33,6 +35,24 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 import json, os, sys, tempfile
 from pathlib import Path
 args = sys.argv[1:]
+if args == ["app-server"]:
+    if os.getenv("NO_PROBE"):
+        sys.exit("private diagnostic")
+    for line in sys.stdin:
+        req = json.loads(line)
+        if "id" not in req:
+            continue
+        result = {}
+        if req["method"] == "thread/start":
+            assert req["params"]["ephemeral"]
+            Path("params").write_text(json.dumps(req["params"]))
+            result = {"model": req["params"].get("model", "host-model"), "reasoningEffort": os.getenv("LEVEL")}
+        elif req["method"] == "model/list":
+            result = {"data": [{"model":"other"}, {"model":"host-model","defaultReasoningEffort":"low"}]}
+            if "REPOUTILS_TEST_MODEL_LIST" in os.environ:
+                result = json.loads(os.environ["REPOUTILS_TEST_MODEL_LIST"])
+        print(json.dumps({"id":req["id"],"result":result}), flush=True)
+    sys.exit(0)
 if "workspace-write" in args:
     with tempfile.NamedTemporaryFile(delete=False) as scratch:
         scratch.write(b"build output")
@@ -75,7 +95,10 @@ def test_codex(
 {"type":"item.completed","item":{"type":"mcp_tool_call","server":"docs\\u001b[2J","tool":"search"}}
 {"type":"item.completed","item":{"type":"\\u001b]0;x\\u0007"}}
 {"type":"item.completed","item":{"type":"web_search","query":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
-{"type":"item.completed","item":{"type":"agent_message","text":"Interim"}}
+{"type":"item.completed","item":{"type":"error","message":"Retrying\\u001b[0m\\nnow"}}
+{"type":"item.completed","item":{"type":"error"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"Interim\\nupdate"}}
+{"type":"item.completed","item":{"type":"agent_message","text":null}}
 {"type":"turn.completed","usage":{"input_tokens":12345,"cached_input_tokens":"bad","output_tokens":67}}""",
     )
     model = "test-model" if read_only else None
@@ -119,6 +142,12 @@ def test_codex(
     footer = agent_comments.footer("plan-issue", result.model, "codex")
     assert "Codex" in footer
     assert ("requested model `test-model`" in footer) == read_only
+    assert "requested effort `high`" in footer
+    if read_only:
+        assert not (repo / "params").exists()
+    else:
+        assert "default model `host-model`" in footer
+        assert json.loads((repo / "params").read_text())["config"] == {"model_reasoning_effort": "high"}
     captured = capsys.readouterr()
     assert not captured.out
     assert captured.err.splitlines()[2:] == [
@@ -130,6 +159,9 @@ def test_codex(
         "Codex item.completed: mcp_tool_call: docs [2J/search",
         "Codex item.completed: ]0;x",
         f"Codex item.completed: web_search: {'x' * 197}...",
+        "Codex item.completed: error: Retrying [0m now",
+        "Codex item.completed: error",
+        "Codex item.completed: agent_message: Interim update",
         "Codex item.completed: agent_message",
         "Codex completed its turn (12,345 input, 67 output tokens).",
     ]
@@ -149,7 +181,7 @@ def test_review_rejects_include_untrusted(capsys: pytest.CaptureFixture[str]) ->
     assert (
         review_pr.main(["https://github.com/o/r/pull/1", "--on-host", "--harness", "codex", "--include-untrusted"]) == 1
     )
-    assert "--harness codex cannot be combined with --include-untrusted" in capsys.readouterr().err
+    assert "--include-untrusted needs --isolate" in capsys.readouterr().err
 
 
 def test_codex_prompts_note_the_sandbox() -> None:
@@ -224,3 +256,39 @@ def test_interrupt(repo: Path, monkeypatch: pytest.MonkeyPatch, timeout: bool) -
     proc.terminate.assert_called_once()
     proc.wait.assert_called_once_with(timeout=5)
     assert proc.kill.called == timeout
+
+
+@pytest.mark.parametrize("level", [None, "high"])
+def test_host_defaults(repo: Path, monkeypatch: pytest.MonkeyPatch, level: str | None) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    if level:
+        monkeypatch.setenv("LEVEL", level)
+    result = issue_agent.run_agent_result(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
+    args = (repo / "args").read_text()
+    assert "--model" not in args and "model_reasoning_effort" not in args
+    assert json.loads((repo / "params").read_text()) == {"ephemeral": True, "sandbox": "read-only"}
+    footer = agent_comments.footer("review-pr", result.model, "codex")
+    assert f"default model `host-model`, default effort `{level or 'low'}`" in footer
+
+
+def test_footer_probe_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    monkeypatch.setenv("NO_PROBE", "1")
+    result = issue_agent.run_agent_result(repo, "prompt", harness="codex", model="chosen", effort=None, agy_cmd=[])
+    assert result.response == "Final answer"
+    assert "requested model `chosen`" in agent_comments.footer("review-pr", result.model, "codex")
+    assert "private diagnostic" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "page", [{}, {"data": [{"model": "other", "defaultReasoningEffort": "high"}]}], ids=["missing-data", "no-match"]
+)
+def test_unknown_default_effort(repo: Path, monkeypatch: pytest.MonkeyPatch, page: dict[str, object]) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    monkeypatch.delenv("LEVEL", raising=False)
+    monkeypatch.setenv("REPOUTILS_TEST_MODEL_LIST", json.dumps(page))
+    result = issue_agent.run_agent_result(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
+    assert result.response == "Final answer"
+    footer = agent_comments.footer("review-pr", result.model, "codex")
+    assert "default model `host-model`" in footer
+    assert "effort" not in footer

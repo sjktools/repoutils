@@ -2,12 +2,12 @@
 and open a draft pull request that closes it.
 
 Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
-image's ``agy`` in a microsandbox microVM through ``uvx`` and ``microsandbox``,
+selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with a copy of the repository's files mounted writable; with ``--on-host``, it
 runs an authenticated agent CLI from ``PATH`` on this machine. One of the two is
 required. Reads the issue and opens the pull request with ``$GITHUB_TOKEN``,
 defaulting to ``gh auth token``, and pushes with Git's own credentials, all
-on the host, so with ``--isolate`` ``agy`` never gets a token. With
+on the host, so with ``--isolate`` the agent never gets a GitHub token. With
 ``--on-host``, the agent runs with this process's environment and the host's
 credentials, ``$GITHUB_TOKEN`` included.
 
@@ -97,7 +97,9 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
     return sorted(closing), sorted(mentioning - closing)
 
 
-def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy") -> str:
+def build_prompt(
+    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+) -> str:
     """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
@@ -107,9 +109,9 @@ def build_prompt(issue_context: str, *, dev_env_installed: bool = False, harness
         else "Run the tests and checks if you can."
     )
     if harness == "codex":
-        check_step += issue_agent.codex_sandbox_note(read_only=False) + (
-            " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
-        )
+        if not isolate:
+            check_step += issue_agent.codex_sandbox_note(read_only=False)
+        check_step += " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -215,7 +217,7 @@ def _run(args: argparse.Namespace) -> int:
     )
     _check_linked(repo, number, branch, token, force=args.force)
 
-    if args.isolate:
+    if args.isolate and args.harness == "agy":
         issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
 
     if args.plan:
@@ -252,7 +254,10 @@ def _run(args: argparse.Namespace) -> int:
         setup = agy_sandbox.setup_steps(args, work)
         memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
         prompt = build_prompt(
-            issue_context, dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup), harness=args.harness
+            issue_context,
+            dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
+            isolate=args.isolate,
+            harness=args.harness,
         )
 
         issue_agent.log_run(args)
@@ -332,16 +337,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     where.add_argument(
         "--isolate",
         action="store_true",
-        help="Run agy inside a microsandbox microVM using the agy-auth volume, with a copy of the "
-        "repository's files mounted writable, passing it --dangerously-skip-permissions",
+        help="Run the selected CLI in microsandbox using its own login volume, with a copy of the "
+        "repository's files mounted writable",
     )
     where.add_argument("--on-host", action="store_true", help="Run the selected CLI on this machine")
     parser.add_argument("--model", default=None, help="Model to request (default: selected CLI default)")
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
-        default="medium",
-        help="Reasoning effort (max is agy only) (default: %(default)s)",
+        help="Reasoning effort (agy defaults to medium and alone supports max, Codex uses its own default)",
     )
     parser.add_argument(
         "--agy-cmd",
@@ -380,7 +384,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--dangerously-skip-permissions",
         action="store_true",
-        help="Pass --dangerously-skip-permissions to agy with --on-host (--isolate always passes it)",
+        help="Pass --dangerously-skip-permissions to agy with --on-host (automatic for isolated agy)",
     )
     parser.add_argument(
         "--include-untrusted",
@@ -413,7 +417,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the diff, title and body to stdout instead of pushing and opening the pull request",
     )
-    return parser.parse_args(argv)
+    return issue_agent.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

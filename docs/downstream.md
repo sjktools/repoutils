@@ -119,6 +119,10 @@ That run publishes a dev version of `main` to TestPyPI.
   The body of the pull request starts with the hidden marker `<!-- <comment-prefix>-downstream-test-<package> -->`, and then a note that asks code-review AIs not to review it.
   CodeRabbit skips a draft pull request by default.
   To make CodeRabbit skip the pull request by its title too, add `ignore_title_keywords` to the CodeRabbit configuration of the downstream project.
+- With `--pr` and a release, the pull request closes the open upgrade issues of the downstream repository (see [Upgrade issues](#upgrade-issues)).
+  An upgrade issue has the label `upgrade:<name>`, where `<name>` is the name of the upstream repository, such as `upgrade:repoutils`.
+  The test pull request of a dev version closes no issues, because it is never merged.
+  It fails before it changes anything if it cannot list the issues.
 
 With `--pr`, `downstream bump` finds the open pull requests that earlier runs opened, by that marker and by their branch.
 The bump of a release finds only the pull requests for releases, and the bump of a dev version finds only the pull requests for dev versions.
@@ -132,6 +136,7 @@ It handles the pull requests that it finds as follows:
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
   In every case for the same version, the command opens no new pull request, and handles each earlier pull request.
   It also adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
+  It does the same for each open upgrade issue.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
 - A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
   The command finds its own commits by their `Bumped-By: repoutils downstream bump` trailer.
@@ -144,6 +149,20 @@ It handles the pull requests that it finds as follows:
   It comments that the new pull request bumps the package, and that the changes of the earlier pull request probably need to move across.
   The body of the new pull request links the earlier pull request too.
 - If the command fails after it opens the new pull request, run it again to handle the earlier pull requests.
+
+## Upgrade issues
+
+An upgrade issue tracks the changes that a downstream project needs for the next release of the upstream project, such as a change that breaks backward compatibility:
+
+1. Before you release a change that breaks the downstream projects, open an issue in each of them with the label `upgrade:<name>`, and describe the changes that each one needs.
+   Create the label first, because `downstream bump` finds the issues by it.
+2. The release opens a bump pull request in each downstream project, which links each of its upgrade issues with `Closes #N`.
+   The checks of the pull request probably fail, until someone makes the changes.
+3. A person or a coding agent that fixes the pull request reads the linked issues to find the changes that it needs.
+4. When the pull request merges, GitHub closes the upgrade issues, if the pull request targets the default branch.
+
+If you open an upgrade issue after the pull request opens, run the workflow again for the same version.
+`downstream bump` then adds a `Closes #N` paragraph to the body of the pull request for each upgrade issue that the body does not link yet.
 
 ## Adopting the workflow
 
@@ -181,6 +200,7 @@ To set up the workflow for another package:
    The token needs the Contents `write` and Pull requests `write` permissions on each downstream repository.
    It also needs the Actions `write` permission, so that `downstream finish` can re-run failed jobs.
    On a private downstream repository, it also needs the Commit statuses `read` and Checks `read` permissions, so that `downstream finish` can read the checks.
+   It also needs the Issues `read` permission on a private downstream repository, so that `downstream bump` can find the upgrade issues.
    It also needs the Workflows `write` permission on each downstream repository where the pull request changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses the actions of the package.
    A fine-grained token has one resource owner, so downstream repositories of a second owner need a second token.
    For each owner, use a copy of the workflow with its own variable, environment and token.

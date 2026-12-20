@@ -9,8 +9,10 @@ release it bumps to. A test bump, to a dev version, has a marker and a branch
 prefix of its own, so a release's bump and a test bump never see each other's
 pull requests. It's untouched when every commit on it is one that
 `downstream bump` made, marked with TRAILER, apart from merges of the base
-branch that GitHub's Update branch button made. Stdlib-only, like every
-repoutils module."""
+branch that GitHub's Update branch button made.
+
+It also finds the downstream's open upgrade issues, which a release's pull
+request closes. Stdlib-only, like every repoutils module."""
 
 import contextlib
 import subprocess
@@ -185,6 +187,31 @@ def supersede(directory: Path, repo: str, token: str, bump: Bump, marker: str, n
     # Deleting the branch closes the pull request too, but not at once.
     github.request("PATCH", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}", token, json_body={"state": "closed"})
     _comment(repo, token, bump, marker, f"{marker}\nSuperseded by #{number}.")
+
+
+def upgrade_label(upstream: str) -> str:
+    """The label of the issues in a downstream that track what upgrading to a
+    release of upstream, an owner/name, needs: `upgrade:<name>`."""
+    return f"upgrade:{upstream.rsplit('/', 1)[-1]}"
+
+
+def upgrade_issues(repo: str, token: str, upstream: str) -> list[int]:
+    """The numbers of the open issues in repo, oldest first, that have
+    upstream's upgrade label. GitHub lists pull requests as issues too, but
+    leaves them out here."""
+    label = urllib.parse.quote(upgrade_label(upstream), safe="")
+    found: list[int] = []
+    page = 1
+    while True:
+        issues: list[dict[str, Any]] = github.request(
+            "GET",
+            f"{github.API_URL}/repos/{repo}/issues?state=open&labels={label}&per_page=100&page={page}",
+            token,
+        )
+        found += [int(issue["number"]) for issue in issues if "pull_request" not in issue]
+        if len(issues) < 100:
+            return sorted(found)
+        page += 1
 
 
 def behind(repo: str, token: str, bump: Bump) -> str | None:

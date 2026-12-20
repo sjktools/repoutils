@@ -9,7 +9,9 @@ it. `bump` runs in the
 upstream's checkout, which gives the package's name, and changes the
 downstream checkout that `--directory` names. It also moves the downstream's
 references to the upstream's GitHub Actions to the release's tag, and
-regenerates its `actions.lock`. Before it changes anything, it
+regenerates its `actions.lock`. A release's pull request closes the
+downstream's open issues labelled `upgrade:<name>`, where name is the
+upstream repository's. Before it changes anything, it
 checks that PyPI's provenance for the release names the upstream's repository
 as its trusted publisher.
 
@@ -135,7 +137,8 @@ def bump(
     Markdown files. When bumping repoutils, also bring directory's justfile up
     to the standard where safe. For a dev version, also make it take package
     from TestPyPI. With pr, commit that to a new branch of repo, push it and
-    open a pull request whose body starts with marker."""
+    open a pull request whose body starts with marker, and for a release,
+    closes directory's open upgrade issues."""
     ref = downstream_actions.target(version, commit)
     dev = release_versions.is_dev(version)
     index = downstream_pins.index_url(version)
@@ -183,6 +186,7 @@ def bump(
     earlier: list[downstream_prs.Bump] = []
     kept: list[downstream_prs.Bump] = []
     rebuilding: downstream_prs.Bump | None = None
+    closing: list[int] = []
     if pr:
         bumps = downstream_prs.open_bumps(repo, token, package, version, marker)
         if newer := [b for b in bumps if release_versions.release_key(b.version) > key]:
@@ -190,6 +194,9 @@ def bump(
             print(f"Pull request {newest.url} already bumps {package} to {newest.version}, so there's nothing to do")
             return 0
         earlier = [b for b in bumps if release_versions.release_key(b.version) < key]
+        # A test pull request is never merged, so it mustn't close them.
+        if not dev:
+            closing = downstream_prs.upgrade_issues(repo, token, upstream)
         # Judged before anything changes, so the new pull request's body can link the ones it leaves open.
         kept = [b for b in earlier if not downstream_prs.untouched(repo, token, b)]
         if same := [b for b in bumps if release_versions.release_key(b.version) == key]:
@@ -197,7 +204,7 @@ def bump(
             if not (tip := downstream_prs.behind(repo, token, current)):
                 # A rerun, after an earlier run opened it, finishes with the earlier ones.
                 print(f"Pull request {current.url} already bumps {package} to {version}")
-                linked = _link_kept(repo, token, current, package, kept)
+                linked = _add_notes(repo, token, current, _notes(package, upstream, kept, closing))
                 return linked | _follow_up(
                     directory, repo, token, earlier, kept, current.number, package, version, marker
                 )
@@ -207,7 +214,7 @@ def bump(
                     f"and is behind {current.base}, but has other commits, so it stays as it is"
                 )
                 warned = _warn_stale(repo, token, current, version, marker)
-                linked = _link_kept(repo, token, current, package, kept)
+                linked = _add_notes(repo, token, current, _notes(package, upstream, kept, closing))
                 return (
                     warned
                     | linked
@@ -340,7 +347,8 @@ def bump(
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run = f" in {server}/{upstream}/actions/runs/{run_id}" if run_id else ""
     notes = "".join(
-        f"{note}\n\n" for note in [*downstream_justfile.pr_notes(justfile_result), *_left_open(package, kept)]
+        f"{note}\n\n"
+        for note in [*downstream_justfile.pr_notes(justfile_result), *_notes(package, upstream, kept, closing)]
     )
     # What the bump moved, if not the pins.
     of = "" if moving else "the actions of " if using or md_using else "the source of "
@@ -402,40 +410,43 @@ def _warn_stale(repo: str, token: str, current: downstream_prs.Bump, version: st
     return 0
 
 
-def _link_kept(
-    repo: str, token: str, current: downstream_prs.Bump, package: str, kept: list[downstream_prs.Bump]
-) -> int:
-    """Add a paragraph to current's body for each pull request in kept that it
-    doesn't link yet, as one may have gained other commits since the run that
-    opened current. Returns 1 if that failed, after reporting it."""
-    if not kept:
+def _add_notes(repo: str, token: str, current: downstream_prs.Bump, notes: list[str]) -> int:
+    """Add each paragraph in notes that current's body lacks to its end, as an
+    earlier pull request may have gained other commits, or an upgrade issue
+    been opened, since the run that opened current. Returns 1 if that failed,
+    after reporting it."""
+    if not notes:
         return 0
     url = f"{github.API_URL}/repos/{repo}/pulls/{current.number}"
     try:
         # Read again, as someone may have edited it since it was listed, and PATCH replaces it all.
         body: str = github.request("GET", url, token).get("body") or ""
-        if missing := [note for note in _left_open(package, kept) if note not in body]:
+        if missing := [note for note in notes if note not in body]:
             github.request("PATCH", url, token, json_body={"body": body.rstrip() + "\n\n" + "\n\n".join(missing)})
     except urllib.error.HTTPError as e:
         with e:
             detail = e.read().decode(errors="replace")
-        print(
-            f"Linking the pull requests it leaves open from {current.url} failed: HTTP {e.code}:\n{detail}",
-            file=sys.stderr,
-        )
+        print(f"Adding notes to the body of {current.url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
         return 1
     except (OSError, RuntimeError, ValueError) as e:
-        print(f"Linking the pull requests it leaves open from {current.url} failed: {e}", file=sys.stderr)
+        print(f"Adding notes to the body of {current.url} failed: {e}", file=sys.stderr)
         return 1
     return 0
 
 
-def _left_open(package: str, kept: list[downstream_prs.Bump]) -> list[str]:
-    """A paragraph for the new pull request's body on each earlier one in kept, which it leaves open."""
+def _notes(package: str, upstream: str, kept: list[downstream_prs.Bump], closing: list[int]) -> list[str]:
+    """The paragraphs for a bump pull request's body on each earlier one in
+    kept, which it leaves open, and on each upgrade issue in closing, which it
+    closes."""
+    label = downstream_prs.upgrade_label(upstream)
     return [
         f"#{b.number} bumps {package} to {b.version}, and stays open, as it has commits that "
         "`repoutils downstream bump` didn't make. Its changes probably need moving across."
         for b in kept
+    ] + [
+        f"Closes #{number}, which has the `{label}` label. Read it for the changes that the upgrade needs "
+        "beyond this bump."
+        for number in closing
     ]
 
 
@@ -533,11 +544,13 @@ def main(argv: list[str]) -> int:
         "the version, and fails if one is newer, or a uses: of the upstream's actions is at a ref that isn't a "
         "release tag. Given a dev version, X.Y.Z.devN, a test build on TestPyPI, it checks TestPyPI's provenance "
         "instead, adds an explicit [[tool.uv.index]] for TestPyPI and a [tool.uv.sources] entry that takes the "
-        "package from it, and moves the uses: to --commit.",
+        "package from it, and moves the uses: to --commit. With --pr, a release's pull request closes the "
+        "downstream's open issues labelled upgrade:<name>, where name is the upstream repository's.",
         epilog="--pr uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Pull requests write "
-        "and Contents read permissions on the downstream, and pushes with Git's own credentials, which also "
-        "need Workflows write if the bump changes a workflow. Regenerating or verifying actions.lock needs gh, "
-        "with the github/gh-actions-lock extension, and a token that can read the actions' repositories.",
+        "and Contents read permissions on the downstream, and Issues read on a private one, and pushes with "
+        "Git's own credentials, which also need Workflows write if the bump changes a workflow. Regenerating or "
+        "verifying actions.lock needs gh, with the github/gh-actions-lock extension, and a token that can read "
+        "the actions' repositories.",
     )
     bump_parser.add_argument(
         "--version", required=True, help="the release to bump to, such as 0.4.0, or a dev version on TestPyPI"

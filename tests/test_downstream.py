@@ -209,6 +209,7 @@ class Fakes:
         commits: dict[int, list[dict[str, Any]]] | None = None,
         behind: dict[str, int] | None = None,
         base_tip: str = "b" * 40,
+        issues: list[dict[str, Any]] | None = None,
     ) -> None:
         self.checked: list[tuple[str, str, str]] = []
         self.indexes: list[str] = []
@@ -221,6 +222,10 @@ class Fakes:
         self.behind = behind or {}
         # The commit GitHub says the base branch is at.
         self.base_tip = base_tip
+        # The open issues, each with the labels it has.
+        self.issues = issues or []
+        # The labels that the issues were listed by.
+        self.issue_labels: list[str] = []
         self.comments: dict[int, list[dict[str, Any]]] = {}
         # Bodies that someone edited after the pull requests were listed.
         self.bodies: dict[int, str] = {}
@@ -272,6 +277,12 @@ class Fakes:
                     "behind_by": self.behind.get(urllib.parse.unquote(match[2]), 0),
                     "base_commit": {"sha": self.base_tip},
                 }
+            if path == "/issues":
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+                assert query["state"] == ["open"]
+                label = query["labels"][0]
+                self.issue_labels.append(label)
+                return _page([i for i in self.issues if label in i["labels"]], url)
             match = re.fullmatch(r"/issues/(\d+)/comments", path)
             assert match, url
             return _page(self.comments.get(int(match[1]), []), url)
@@ -819,11 +830,83 @@ def test_bump_pr_rerun_still_handles_earlier_prs_if_linking_fails(
     monkeypatch.setattr(github, "request", failing)
     assert downstream.run(PR_ARGS) == 1
     captured = capsys.readouterr()
-    assert captured.err == (
-        f"Linking the pull requests it leaves open from https://github.com/d/down/pull/5 failed: {message}\n"
-    )
+    assert captured.err == (f"Adding notes to the body of https://github.com/d/down/pull/5 failed: {message}\n")
     assert "Closed https://github.com/d/down/pull/3" in captured.out
     assert "Left https://github.com/d/down/pull/4 open" in captured.out
+
+
+def closes(number: int) -> str:
+    """The paragraph of a bump pull request's body that closes upgrade issue number."""
+    return (
+        f"Closes #{number}, which has the `upgrade:up` label. "
+        "Read it for the changes that the upgrade needs beyond this bump."
+    )
+
+
+def issue(number: int, *labels: str, pr: bool = False) -> dict[str, Any]:
+    """An open issue as GitHub's API lists it, or a pull request, which it lists as an issue too."""
+    listed: dict[str, Any] = {"number": number, "labels": list(labels)}
+    if pr:
+        listed["pull_request"] = {"url": f"{API}/pulls/{number}"}
+    return listed
+
+
+def test_bump_pr_closes_upgrade_issues(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = push_old(upstream)
+    # GitHub lists the newest first, and pages through more than 100.
+    issues = [issue(n, "upgrade:up") for n in range(250, 20, -1)]
+    issues += [issue(12, "upgrade:up", pr=True), issue(11, "upgrade:other"), issue(10, "upgrade:up")]
+    fakes = Fakes(
+        monkeypatch,
+        [pull(3, OLD, sha=sha), pull(4, "downstream/pkg-0.3.6")],
+        {3: [BUMP_COMMIT], 4: [commit("Fix")]},
+        issues=issues,
+    )
+    assert downstream.run(PR_ARGS) == 0
+    assert fakes.issue_labels == ["upgrade:up"] * 3
+    body = fakes.created[0]["body"]
+    closing = "\n\n".join(closes(n) for n in [10, *range(21, 251)])
+    assert f"{LINK_4}\n\n{closing}\n\nOpened by" in body
+    # Neither the pull request nor the other upstream's issue.
+    assert "#12," not in body
+    assert "#11," not in body
+
+
+def test_bump_pr_test_closes_no_issues(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fakes = Fakes(monkeypatch, issues=[issue(10, "upgrade:up")])
+    assert downstream.run(["bump", "--version", DEV, "--directory", "down", "--pr", "--repo", "d/down"]) == 0
+    assert fakes.issue_labels == []
+    assert "Closes" not in fakes.created[0]["body"]
+
+
+def test_bump_pr_rerun_adds_new_upgrade_issues(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The run that opened #5 closed #10, and #11 was opened since.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(5, BRANCH, body=f"{MARKER}\n\n{closes(10)}\n")],
+        issues=[issue(11, "upgrade:up"), issue(10, "upgrade:up")],
+    )
+    assert downstream.run(PR_ARGS) == 0
+    assert fakes.changes == [("PATCH", "/pulls/5", {"body": f"{MARKER}\n\n{closes(10)}\n\n{closes(11)}"})]
+
+
+def test_bump_pr_fails_before_changing_anything_if_listing_issues_fails(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fakes = Fakes(monkeypatch)
+    request = fakes.request
+
+    def failing(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if url.startswith(f"{API}/issues?"):
+            raise urllib.error.HTTPError(url, 403, "no", email.message.Message(), io.BytesIO(b"no"))
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", failing)
+    assert downstream.run(PR_ARGS) == 1
+    assert capsys.readouterr().err.startswith("HTTP 403 from ")
+    assert fakes.changes == []
+    assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
+    assert remote_branches(upstream) == []
 
 
 MOVED = WORKFLOW.replace("@v0.3.0", "@v0.4.0")

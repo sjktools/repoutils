@@ -18,6 +18,8 @@ as its trusted publisher.
 Given a dev version, such as `0.4.1.dev123`, a test build on TestPyPI, `bump`
 checks TestPyPI's provenance instead, makes the downstream take the package
 from TestPyPI, and moves the actions to the commit the build came from.
+`upgrade-issues` makes sure each downstream has an open `upgrade:<name>` issue,
+creating the label and the issue where needed, and lists them.
 `finish` waits for the checks on a bump's pull request, and re-runs failed
 GitHub Actions jobs. It closes a test pull request without merging it if they
 all pass, and leaves a release's open for review.
@@ -37,6 +39,7 @@ from repoutils import (
     config,
     downstream_actions,
     downstream_finish,
+    downstream_issues,
     downstream_justfile,
     downstream_pins,
     downstream_plan,
@@ -497,7 +500,7 @@ def _follow_up(
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="repoutils downstream", description=summary(__doc__))
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{list,plan,bump,finish}")
+    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{list,plan,bump,finish,upgrade-issues}")
     list_parser = subparsers.add_parser(
         "list",
         help="check the downstream repositories, and print them as JSON for a job matrix",
@@ -656,6 +659,28 @@ def main(argv: list[str]) -> int:
         metavar="N",
         help="times to re-run the failed jobs if only GitHub Actions jobs failed, from 0 to 9 (default: %(default)s)",
     )
+    issues_parser = subparsers.add_parser(
+        "upgrade-issues",
+        help="make sure each downstream repository has an open upgrade issue, and list them",
+        description="Run in the upstream's checkout. For each repository that the upstream's DOWNSTREAM_REPOS "
+        "Actions variable names, create the label upgrade:<name>, where name is the upstream repository's, if "
+        "the repository lacks it, and an issue with that label, titled 'Tracking issue for next upgrade of "
+        "<name>', if none is open. Then print the URL of each open upgrade issue, and whether it was found or "
+        "created. It goes on to the next repository if one fails, and then exits 1.",
+        epilog="It uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Variables read permission "
+        "on the upstream to read DOWNSTREAM_REPOS, unless --repositories is given, and the Issues write "
+        "permission on each downstream.",
+    )
+    issues_parser.add_argument(
+        "--repositories",
+        help="the space-separated list of downstream repositories "
+        "(default: the upstream's DOWNSTREAM_REPOS Actions variable)",
+    )
+    issues_parser.add_argument(
+        "--upstream",
+        default=os.environ.get("GITHUB_REPOSITORY"),
+        help="owner/name of the upstream repository (default: $GITHUB_REPOSITORY, else gh's current repo)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -667,6 +692,15 @@ def main(argv: list[str]) -> int:
             for name, value in downstream_plan.plan(Path(), args.event_name, event, listed).items():
                 print_output(name, value)
             return 0
+        if args.mode == "upgrade-issues":
+            upstream = args.upstream or github.gh_output(
+                "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
+            )
+            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+            text = args.repositories
+            if text is None:
+                text = downstream_issues.variable(upstream, token)
+            return downstream_issues.upgrade_issues(repositories(text), token, upstream)
         if args.mode == "finish":
             package = args.package or package_name(Path())
             marker = config.marker(downstream_prs.marker_name(package, args.version))

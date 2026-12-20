@@ -8,7 +8,7 @@ with that label if none is open, then prints each open upgrade issue. A
 release's `downstream bump --pr` closes those issues, so the next one needs a
 new issue. Stdlib-only, like every repoutils module."""
 
-import sys
+import functools
 import urllib.error
 import urllib.parse
 from dataclasses import dataclass
@@ -81,9 +81,17 @@ def ensure_issues(repo: str, token: str, upstream: str) -> list[Issue]:
     found = downstream_prs.upgrade_issues(repo, token, upstream)
     if found:
         return [Issue(repo, number, created=False) for number in found]
-    fields = {"title": title(upstream), "labels": [downstream_prs.upgrade_label(upstream)]}
+    label = downstream_prs.upgrade_label(upstream)
+    fields = {"title": title(upstream), "labels": [label]}
     created: dict[str, Any] = github.request("POST", f"{github.API_URL}/repos/{repo}/issues", token, json_body=fields)
-    return [Issue(repo, int(created["number"]), created=True)]
+    issue = Issue(repo, int(created["number"]), created=True)
+    # GitHub drops the labels of a new issue, without an error, if the token can't set them.
+    if label.lower() not in {str(found["name"]).lower() for found in created.get("labels", [])}:
+        raise RuntimeError(
+            f"GitHub created {issue.url} without the label {label}, so `downstream bump` won't find it: "
+            "add the label to it by hand"
+        )
+    return [issue]
 
 
 def upgrade_issues(repositories: list[str], token: str, upstream: str) -> int:
@@ -92,18 +100,10 @@ def upgrade_issues(repositories: list[str], token: str, upstream: str) -> int:
     returns 1 if any failed, else 0."""
     failed = 0
     for repo in repositories:
-        try:
-            issues = ensure_issues(repo, token, upstream)
-        except urllib.error.HTTPError as e:
-            with e:
-                detail = e.read().decode(errors="replace")
-            print(f"{repo} failed: HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-            failed = 1
-            continue
-        except (OSError, RuntimeError, ValueError) as e:
-            print(f"{repo} failed: {e}", file=sys.stderr)
-            failed = 1
-            continue
-        for issue in issues:
-            print(f"{issue.url} ({'created' if issue.created else 'found'})")
+        failed |= github.guarded(f"{repo} failed: ", functools.partial(_report, repo, token, upstream))
     return failed
+
+
+def _report(repo: str, token: str, upstream: str) -> None:
+    for issue in ensure_issues(repo, token, upstream):
+        print(f"{issue.url} ({'created' if issue.created else 'found'})")

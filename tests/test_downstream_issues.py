@@ -1,8 +1,9 @@
+import http.client
 import io
 import urllib.error
 import urllib.parse
 from email.message import Message
-from typing import Any
+from typing import Any, override
 
 import pytest
 
@@ -28,12 +29,15 @@ class FakeGitHub:
         labels: dict[str, set[str]] | None = None,
         issues: dict[str, list[dict[str, Any]]] | None = None,
         failing: frozenset[str] = frozenset(),
+        unlabelled: frozenset[str] = frozenset(),
     ) -> None:
         self.variable = variable
         self.labels = labels if labels is not None else {"d/one": {LABEL}, "d/two": {LABEL}}
         self.issues = issues if issues is not None else {}
         # Repositories whose every request fails.
         self.failing = failing
+        # Repositories where GitHub drops a new issue's labels.
+        self.unlabelled = unlabelled
         # The requests that change something, in order.
         self.changes: list[tuple[str, str, Any]] = []
         monkeypatch.setattr(github, "request", self.request)
@@ -63,7 +67,9 @@ class FakeGitHub:
             return [issue for issue in self.issues.get(repo, []) if LABEL in issue["labels"]]
         self.changes.append((method, path, json_body))
         if (method, rest) == ("POST", "issues"):
-            return {"number": 9}
+            assert isinstance(json_body, dict)
+            labels: list[str] = [] if repo in self.unlabelled else json_body["labels"]  # pyright: ignore[reportUnknownVariableType]
+            return {"number": 9, "labels": [{"name": name} for name in labels]}
         return {}
 
 
@@ -157,6 +163,36 @@ def test_network_error_goes_on(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert "d/one failed: <urlopen error unreachable>" in captured.err
     assert "d/two failed: not JSON" in captured.err
     assert captured.out == "https://github.com/d/three/issues/9 (created)\n"
+
+
+def test_label_dropped(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    FakeGitHub(monkeypatch, unlabelled=frozenset({"d/one"}))
+    assert downstream.run(["upgrade-issues"]) == 1
+    captured = capsys.readouterr()
+    assert "d/one failed: GitHub created https://github.com/d/one/issues/9 without the label upgrade:up" in captured.err
+    assert captured.out == "https://github.com/d/two/issues/9 (created)\n"
+
+
+def test_unreadable_error_goes_on(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch)
+    request = fake.request
+
+    class CutOff(io.BytesIO):
+        @override
+        def read(self, size: int | None = -1) -> bytes:
+            raise http.client.IncompleteRead(b"{", 9)
+
+    def cut_off(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if "/d/one/" in url:
+            raise urllib.error.HTTPError(url, 500, "error", Message(), CutOff())
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", cut_off)
+    assert downstream.run(["upgrade-issues"]) == 1
+    captured = capsys.readouterr()
+    assert "d/one failed: HTTP 500 from" in captured.err
+    assert "(couldn't read the response: IncompleteRead(" in captured.err
+    assert captured.out == "https://github.com/d/two/issues/9 (created)\n"
 
 
 def test_title() -> None:

@@ -291,3 +291,25 @@ def test_fails_if_the_review_fails_on_an_unmoved_head(
     assert _review() == 2
     assert len(calls) == 1
     assert "moved" not in capsys.readouterr().err
+
+
+def test_stops_retrying_at_the_timeout_if_the_head_keeps_moving_before_the_review(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = GitHub(monkeypatch, [[run("a")]])
+    heads: list[str] = []
+
+    def fake_main(argv: list[str]) -> int:
+        heads.append(argv[-1])
+        # Each review takes 50 seconds, and a push lands during it, so review-pr refuses the head it was given.
+        fake.now += 50
+        fake.heads, fake.head_reads = [f"h{len(heads)}"], 0
+        return 1
+
+    monkeypatch.setattr(review_pr, "main", fake_main)
+    assert _review("--review-timeout", "200", "--review-quiet-period", "5") == 1
+    err = capsys.readouterr().err
+    assert "The pull request is still open" in err
+    # It gave up once the timeout passed, rather than retrying for ever.
+    assert 1 < len(heads) < 5
+    assert fake.now >= 200

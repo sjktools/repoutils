@@ -21,7 +21,8 @@ it with ``--no-setup``), it refuses a pull request opened by anyone other than t
 repository's owner, members and collaborators, skips linked issues opened by anyone
 else or in another repository, and leaves out comments and reviews from anyone
 other than those people and the bots that ``[tool.repoutils.agy] trusted-bots``
-names on the default branch (by default ``github-actions[bot]``)."""
+names on the default branch (by default ``github-actions[bot]``,
+``coderabbitai[bot]``, ``github-advanced-security[bot]`` and ``cubic-dev-ai[bot]``)."""
 
 import argparse
 import os
@@ -48,6 +49,12 @@ _CONTEXT_RE = re.compile(
 )
 PR_REVIEW_START = "BEGIN-PR-REVIEW"
 PR_REVIEW_END = "END-PR-REVIEW"
+DEFAULT_TRUSTED_BOTS = (
+    *agent_trust.DEFAULT_TRUSTED_BOTS,
+    "coderabbitai[bot]",
+    "github-advanced-security[bot]",
+    "cubic-dev-ai[bot]",
+)
 
 _PR_STATE = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -224,7 +231,7 @@ def filter_linked_issues(
     *,
     pr_repo: str,
     include_untrusted: bool,
-    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
+    trusted_bots: Collection[str] = DEFAULT_TRUSTED_BOTS,
 ) -> list[LinkedIssue]:
     """Keep linked issues in ``pr_repo`` from trusted authors (and their comments from trusted authors
     and ``trusted_bots``), or all of them when ``include_untrusted`` is true, printing a warning for
@@ -271,7 +278,7 @@ def check_review_current(
     base_ref: str,
     include_untrusted: bool,
     linked_issues: Sequence[LinkedIssue] = (),
-    trusted_bots: Collection[str] = agent_trust.DEFAULT_TRUSTED_BOTS,
+    trusted_bots: Collection[str] = DEFAULT_TRUSTED_BOTS,
 ) -> tuple[dict[str, Any] | None, str]:
     """Return ``(review_comment, reason)`` if a current trusted review exists, else ``(None, reason)``.
 
@@ -519,7 +526,7 @@ def _run(args: argparse.Namespace) -> int:
     print(f"Checking pull request {repo}#{number}...", file=sys.stderr)
     read_at = read_time()
     pr, comments, reviews, review_comments = fetch_open_pr(repo, number, token)
-    trusted_bots = agent_trust.repo_trusted_bots(repo, token)
+    trusted_bots = agent_trust.repo_trusted_bots(repo, token, default=DEFAULT_TRUSTED_BOTS)
     prompt_comments = agent_trust.prompt_comments(
         repo,
         number,

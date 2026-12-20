@@ -104,6 +104,25 @@ def test_repo_trusted_bots_reads_the_default_branch(
     assert urls == [f"{github.API_URL}/repos/o/r/contents/pyproject.toml"]
 
 
+def test_repo_trusted_bots_custom_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    custom = ("github-actions[bot]", "coderabbitai[bot]")
+
+    def missing(method: str, url: str, token: str) -> dict[str, Any]:
+        raise _http_error(404)
+
+    monkeypatch.setattr(github, "request", missing)
+    assert agent_trust.repo_trusted_bots("o/r", "tok", default=custom) == custom
+
+    for pyproject, expected in [
+        ('[tool.repoutils.agy]\nmemory = "8G"\n', custom),
+        ('[project]\nname = "x"\n', custom),
+        ('[tool.repoutils.agy]\ntrusted-bots = ["only[bot]"]\n', ("only[bot]",)),
+        ("[tool.repoutils.agy]\ntrusted-bots = []\n", ()),
+    ]:
+        monkeypatch.setattr(github, "request", lambda method, url, token, text=pyproject: _contents(text))
+        assert agent_trust.repo_trusted_bots("o/r", "tok", default=custom) == expected
+
+
 def test_repo_trusted_bots_without_pyproject(monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(method: str, url: str, token: str) -> dict[str, Any]:
         raise _http_error(404)

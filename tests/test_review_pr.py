@@ -1,6 +1,7 @@
 """Tests for repoutils.commands.review_pr."""
 
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Self, override
@@ -21,7 +22,13 @@ SHA_B = "b" * 40
 @pytest.fixture(autouse=True)
 def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
     """Trust the default bots without reading the repository's pyproject.toml from GitHub."""
-    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, token: agent_trust.DEFAULT_TRUSTED_BOTS)
+
+    def fake_trusted_bots(
+        repo: str, token: str, *, default: Sequence[str] = agent_trust.DEFAULT_TRUSTED_BOTS
+    ) -> tuple[str, ...]:
+        return tuple(default)
+
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", fake_trusted_bots)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -621,6 +628,18 @@ def test_untrusted_pr_and_comments_filtered(
             "author_association": "NONE",
         },
         {
+            "body": "coderabbit comment",
+            "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+            "created_at": "2026-01-01",
+            "author_association": "NONE",
+        },
+        {
+            "body": "other bot comment",
+            "user": {"login": "other-bot[bot]", "type": "Bot"},
+            "created_at": "2026-01-01",
+            "author_association": "NONE",
+        },
+        {
             "body": "untrusted comment",
             "user": {"login": "mallory"},
             "created_at": "2026-01-01",
@@ -629,19 +648,58 @@ def test_untrusted_pr_and_comments_filtered(
     ]
     reviews = [
         {
-            "body": "bot review summary",
+            "body": "coderabbit review summary",
             "state": "COMMENTED",
             "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "ghas review summary",
+            "state": "COMMENTED",
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "cubic review summary",
+            "state": "COMMENTED",
+            "user": {"login": "cubic-dev-ai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "other bot review summary",
+            "state": "COMMENTED",
+            "user": {"login": "other-bot[bot]", "type": "Bot"},
             "author_association": "NONE",
         },
         {"body": "untrusted review", "state": "COMMENTED", "user": {"login": "mallory"}, "author_association": "NONE"},
     ]
     inline = [
         {
-            "body": "bot inline suggestion",
+            "body": "coderabbit inline suggestion",
             "path": "app.py",
             "line": 2,
             "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "ghas inline alert",
+            "path": "app.py",
+            "line": 2,
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "cubic inline suggestion",
+            "path": "app.py",
+            "line": 2,
+            "user": {"login": "cubic-dev-ai[bot]", "type": "Bot"},
+            "author_association": "NONE",
+        },
+        {
+            "body": "other bot inline suggestion",
+            "path": "app.py",
+            "line": 2,
+            "user": {"login": "other-bot[bot]", "type": "Bot"},
             "author_association": "NONE",
         },
         {
@@ -709,16 +767,27 @@ def test_untrusted_pr_and_comments_filtered(
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 0
     captured = capsys.readouterr()
     assert "Warning: skipping comment by @mallory because the author is untrusted." in captured.err
+    assert "Warning: skipping comment by @other-bot[bot] because the author is untrusted." in captured.err
     assert "Warning: skipping review by @mallory because the author is untrusted." in captured.err
-    assert "Warning: skipping review by @coderabbitai[bot] because the author is untrusted." in captured.err
+    assert "Warning: skipping review by @other-bot[bot] because the author is untrusted." in captured.err
     assert "Warning: skipping review comment by @mallory because the author is untrusted." in captured.err
-    assert "Warning: skipping review comment by @coderabbitai[bot] because the author is untrusted." in captured.err
+    assert "Warning: skipping review comment by @other-bot[bot] because the author is untrusted." in captured.err
     assert "Warning: skipping linked issue #42 comment by @mallory because the author is untrusted." in captured.err
     assert "Warning: skipping linked issue #99 by @mallory because the author is untrusted." in captured.err
+    for default_bot in review_pr.DEFAULT_TRUSTED_BOTS:
+        assert f"@{default_bot}" not in captured.err
     assert "trusted comment" in prompts[0]
     assert "bot coverage comment" in prompts[0]
-    assert "bot review summary" not in prompts[0]
-    assert "bot inline suggestion" not in prompts[0]
+    assert "coderabbit comment" in prompts[0]
+    assert "coderabbit review summary" in prompts[0]
+    assert "ghas review summary" in prompts[0]
+    assert "cubic review summary" in prompts[0]
+    assert "coderabbit inline suggestion" in prompts[0]
+    assert "ghas inline alert" in prompts[0]
+    assert "cubic inline suggestion" in prompts[0]
+    assert "other bot comment" not in prompts[0]
+    assert "other bot review summary" not in prompts[0]
+    assert "other bot inline suggestion" not in prompts[0]
     assert "Linked issue details." in prompts[0]
     assert "bot plan on issue" in prompts[0]
     assert "untrusted comment" not in prompts[0]
@@ -727,13 +796,25 @@ def test_untrusted_pr_and_comments_filtered(
     assert "untrusted issue comment" not in prompts[0]
     assert "Untrusted issue body." not in prompts[0]
 
-    # A bot that the default branch's pyproject.toml names is trusted.
+    # An explicit [tool.repoutils.agy] trusted-bots on the default branch overrides the defaults.
     prompts.clear()
-    monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, tok: ("coderabbitai[bot]",))
+
+    def override_trusted_bots(
+        repo: str, tok: str, *, default: Sequence[str] = agent_trust.DEFAULT_TRUSTED_BOTS
+    ) -> tuple[str, ...]:
+        assert tuple(default) == review_pr.DEFAULT_TRUSTED_BOTS
+        return ("other-bot[bot]",)
+
+    monkeypatch.setattr(agent_trust, "repo_trusted_bots", override_trusted_bots)
     assert review_pr.main([URL, "--on-host", "--dry-run"]) == 0
-    assert "bot review summary" in prompts[0]
-    assert "bot inline suggestion" in prompts[0]
+    assert "other bot comment" in prompts[0]
+    assert "other bot review summary" in prompts[0]
+    assert "other bot inline suggestion" in prompts[0]
     assert "bot coverage comment" not in prompts[0]
+    assert "coderabbit comment" not in prompts[0]
+    assert "coderabbit review summary" not in prompts[0]
+    assert "ghas review summary" not in prompts[0]
+    assert "cubic review summary" not in prompts[0]
     capsys.readouterr()
 
     # With --include-untrusted (which needs --isolate), all are included with no warnings.
@@ -791,6 +872,48 @@ def test_skip_if_current_skips_clone_and_agy(
     )
     assert review_pr.main([URL, "--on-host", "--skip-if-current"]) == 0
     assert f"Skipping: o/r#7 already has a current review for {SHA_A[:12]}." in capsys.readouterr().out
+
+
+def test_skip_if_current_reruns_on_newer_default_trusted_bot_review(
+    origin: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, pr_head_sha, merge_base_sha = origin
+    marker = review_pr.review_marker()
+    existing = {
+        "body": review_pr.format_review_comment(marker, pr_head_sha, "## Done", context=CONTEXT),
+        "updated_at": "2026-01-02T10:00:00Z",
+        **OWNER,
+    }
+    newer_bot_review = {
+        "body": "Security finding.",
+        "state": "COMMENTED",
+        "submitted_at": "2026-01-02T11:00:00Z",
+        "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+        "author_association": "NONE",
+    }
+    monkeypatch.setattr(
+        review_pr,
+        "fetch_open_pr",
+        lambda repo, num, tok: (
+            _pr(head_sha=pr_head_sha, base_sha=merge_base_sha),
+            [existing],
+            [newer_bot_review],
+            [],
+        ),
+    )
+    monkeypatch.setattr(review_pr, "fetch_pr_last_edited_at", lambda repo, num, tok: None)
+    prompts: list[str] = []
+
+    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> issue_agent.AgentRun:
+        prompts.append(prompt)
+        return issue_agent.AgentRun("BEGIN-PR-REVIEW\n## Updated review\nEND-PR-REVIEW", None)
+
+    monkeypatch.setattr(issue_agent, "run_agent_result", fake_agy)
+    assert review_pr.main([URL, "--on-host", "--dry-run", "--skip-if-current"]) == 0
+    captured = capsys.readouterr()
+    assert "newer review submitted after the review" in captured.err
+    assert "## Updated review" in captured.out
+    assert "Security finding." in prompts[0]
 
 
 def test_update_only_skips_when_no_earlier_comment(

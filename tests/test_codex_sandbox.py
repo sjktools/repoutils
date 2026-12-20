@@ -10,7 +10,7 @@ import pytest
 from repoutils import issue_agent
 
 # Stand in for microsandbox, recording each invocation and mapping the guest's
-# prompt and answer onto temporary files. Run the actual guest shell redirection.
+# prompt onto a temporary file. Run the actual guest shell redirection.
 MSB = r"""
 import json, os, shlex, subprocess, sys
 from pathlib import Path
@@ -56,7 +56,7 @@ elif args[0] == "exec":
             if method == "thread/start":
                 assert "--workdir" in args and "/mnt/codex-auth/config.toml" in cmd[2]
                 assert request["params"]["ephemeral"]
-                reply["result"] = {"model":"guest-model","reasoningEffort":"high"}
+                reply["result"] = {"model": "guest-model", "reasoningEffort": "high"}
             if method == "account/rateLimits/read":
                 assert request["params"] is None
                 errors = {"login": "401 Unauthorized", "revoked": "refresh_token_revoked",
@@ -84,20 +84,28 @@ elif args[0] == "exec":
             sys.exit(1)
         (root / "auth.json").write_text("{}")
         logged_in.touch()
-    elif cmd[0] == "cat":
-        assert cmd[1] == "/tmp/repoutils-answer.md"
-        if failure != "answer":
-            print((root / "answer").read_text(), end="")
     elif "--stream" in args:
         assert sys.stdin.read() == ""
         assert cmd[4:8] == [*codex, "exec"]
-        assert cmd[cmd.index("--output-last-message")+1] == "/tmp/repoutils-answer.md"
+        assert "--output-last-message" not in cmd
         source = (root / "source").read_text()
         cmd[2] = cmd[2].replace("/tmp/repoutils-prompt", shlex.quote(source))
         cmd[4:] = ["cat"]
-        (root / "answer").write_bytes(subprocess.check_output(cmd))
+        answer = subprocess.check_output(cmd).decode()
         print('{"type":"turn.started"}')
+        def message(text, **fields):
+            print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": text, **fields}}))
+        message("Interim", phase="commentary")
+        if failure == "partial":
+            message("Incomplete", phase="partial_answer")
+        elif failure == "previous":
+            message("Earlier answer")
+            print('{"type":"turn.completed"}')
+            print('{"type":"turn.started"}')
+        elif failure != "answer":
+            message(answer, **({"phase": "final_answer"} if "--model" in cmd else {}))
         print(json.dumps({"type": "turn.failed" if failure == "turn" else "turn.completed"}))
+        message("Outside the completed turn")
     else:
         assert cmd[-1].endswith("setup step")
         sys.exit(int(failure == "setup"))
@@ -140,14 +148,14 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     for read_only in (True, False):
         assert _run(tmp_path, read_only=read_only) == PROMPT
     calls = _calls(tmp_path)
-    assert len(calls) == 18
+    assert len(calls) == 16
     assert "host-only-token" not in str(calls)
     assert "/private/host/codex" not in str(calls)
     assert "agy-auth" not in str(calls)
     assert "$(echo nope)" not in str(calls)
     names = set()
-    for index, mode in [(0, "ro,"), (9, "")]:
-        volume, create, lookup, probe, login, setup, execute, answer, remove = calls[index : index + 9]
+    for index, mode in [(0, "ro,"), (8, "")]:
+        volume, create, lookup, probe, login, setup, execute, remove = calls[index : index + 8]
         assert volume == ["volume", "list", "--format=json"]
         assert create[-1] == "sbx/codex:latest"
         assert "--memory=8G" in create
@@ -159,7 +167,7 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         assert not Path(mount.split(":")[0]).exists()
         name = create[create.index("--name") + 1]
         names.add(name)
-        assert all(name in cmd for cmd in (login, setup, execute, answer))
+        assert all(name in cmd for cmd in (login, setup, execute))
         assert "type -P codex" in lookup[-1]
         assert "auth.json" in probe[-1]
         assert login[-2:] == [str(tmp_path / "codex"), "app-server"]
@@ -192,6 +200,8 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         ("setup", "Command failed"),
         ("turn", "turn failed"),
         ("answer", "no final message"),
+        ("partial", "no final message"),
+        ("previous", "no final message"),
     ],
 )
 def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, message: str) -> None:

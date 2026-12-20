@@ -100,7 +100,7 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, r
         return response
 
 
-def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, source: IO[bytes] | int) -> None:
+def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, source: IO[bytes] | int) -> str | None:
     """Require a completed JSON turn and a successful process, locally or through msb exec."""
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=source, stdout=subprocess.PIPE)
@@ -119,12 +119,14 @@ def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, sour
                 proc.kill()
             raise
     turn.check(status)
+    return turn.answer
 
 
 class _Turn(NamedTuple):
     completed: bool
     failure: str | None
     last_error: str | None
+    answer: str | None
 
     def check(self, status: int) -> None:
         errors: list[str] = []
@@ -143,8 +145,8 @@ class _Turn(NamedTuple):
 
 
 def _progress(lines: Iterable[bytes]) -> _Turn:
-    failure = last_error = None
-    completed = False
+    failure = last_error = answer = None
+    active = completed = False
     for line in lines:
         if not line.strip():
             continue
@@ -160,16 +162,23 @@ def _progress(lines: Iterable[bytes]) -> _Turn:
             error = event.get("error")
             failure = _printable(str(error.get("message") if isinstance(error, dict) else error or "unknown error"))
         elif kind == "turn.completed":
+            active = False
             completed = True
             print(f"Codex completed its turn{_usage(event.get('usage'))}.", file=sys.stderr)
         elif kind == "turn.started":
+            active = True
+            answer = None
             completed = False
             print("Codex started a turn.", file=sys.stderr)
         elif kind in ("item.started", "item.completed"):
             item = event.get("item")
             if isinstance(item, dict):
+                if active and kind == "item.completed" and item.get("type") == "agent_message":
+                    # Older models omit phase. Keep only the last message from this turn.
+                    text = item.get("text")
+                    answer = text if item.get("phase") in (None, "final_answer") and isinstance(text, str) else None
                 print(f"Codex {kind}: {_describe(item)}", file=sys.stderr)
-    return _Turn(completed, failure, last_error)
+    return _Turn(completed, failure, last_error, answer)
 
 
 _MAX_DETAIL = 200

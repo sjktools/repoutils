@@ -14,7 +14,8 @@ from repoutils.commands import implement_issue, plan_issue, review_pr
 
 def test_harness_selection() -> None:
     for command, location in [(plan_issue, []), (implement_issue, ["--on-host"]), (review_pr, ["--on-host"])]:
-        assert command.parse_args(["url", *location]).effort == "medium"
+        defaults = command.parse_args(["url", *location])
+        assert defaults.harness == "agy" and defaults.effort == "medium"
         assert command.parse_args(["url", *location, "--harness", "agy"]).harness == "agy"
         args = command.parse_args(["url", "--harness", "codex", "--isolate"])
         issue_agent.validate_harness(args)

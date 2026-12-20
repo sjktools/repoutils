@@ -18,7 +18,6 @@ ENV = ["/usr/bin/env", f"CODEX_HOME={HOME}"]
 AUTH_MOUNT = f"{VOLUME}:{HOME}:{agy_sandbox.GUEST_UID_GID}"
 AUTH_OPTIONS = ["--mount-named", AUTH_MOUNT, "--env", f"CODEX_HOME={HOME}"]
 PROMPT = "/tmp/repoutils-prompt"
-ANSWER = "/tmp/repoutils-answer.md"
 
 
 def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequence[str]) -> list[str]:
@@ -169,8 +168,6 @@ def run(
         "--ignore-user-config",
         "--json",
         "--ephemeral",
-        "--output-last-message",
-        ANSWER,
         "--sandbox",
         "danger-full-access",
         "-c",
@@ -182,8 +179,7 @@ def run(
         cmd.append("--skip-git-repo-check")
     if model:
         cmd.extend(["--model", model])
-    codex_agent.stream([*cmd, "-"], cwd=None, env=None, source=subprocess.DEVNULL)
-    result = subprocess.run([*prefix, name, "--", "cat", ANSWER], capture_output=True, encoding="utf-8", check=False)
-    if result.returncode or not result.stdout.strip():
+    answer = codex_agent.stream([*cmd, "-"], cwd=None, env=None, source=subprocess.DEVNULL)
+    if not answer or not answer.strip():
         raise RuntimeError("Codex returned no final message in microsandbox.")
-    return result.stdout
+    return answer

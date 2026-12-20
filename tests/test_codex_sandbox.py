@@ -19,18 +19,50 @@ args = sys.argv[1:]
 with (root / "calls").open("a") as log:
     print(json.dumps(args), file=log)
 failure = os.getenv("REPOUTILS_TEST_MSB_FAILURE")
+logged_in = root / "logged-in"
 if args[0] == "volume":
+    if args[1] == "create":
+        assert args[2:] == ["--quiet", "codex-auth"]
+        (root / "volume").touch()
+        sys.exit(0)
     if failure == "list":
         sys.exit("volume service offline")
-    print(json.dumps([] if failure == "missing" else [{"name": "codex-auth"}]))
+    missing = failure == "missing" and not (root / "volume").exists()
+    print(json.dumps([] if missing else [{"name": "codex-auth"}]))
 elif args[0] == "create":
     (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
 elif args[0] == "exec":
-    assert "--no-stdin" in args
     cmd = args[args.index("--")+1:]
-    if cmd == ["codex", "login", "status"]:
-        print("private account details", file=sys.stderr)
-        sys.exit(int(failure == "login"))
+    if cmd == ["codex", "app-server"]:
+        assert "--stream" in args and "--no-stdin" not in args
+        for method in ("initialize", "initialized", "account/rateLimits/read"):
+            request = json.loads(sys.stdin.readline())
+            assert request["method"] == method
+            if method == "initialized":
+                continue
+            reply = {"id": request["id"], "result": {}}
+            if method == "account/rateLimits/read":
+                assert request["params"] is None
+                errors = {"login": "401 Unauthorized", "revoked": "refresh_token_revoked",
+                          "unavailable": "503 Service Unavailable", "quota": "429 Too Many Requests",
+                          "invalid": "codex account authentication required to read rate limits",
+                          "reject": "401 Unauthorized", "cancel": "401 Unauthorized"}
+                if failure in errors and (not logged_in.exists() or failure == "reject"):
+                    reply = {"id": request["id"], "error": {"message": errors[failure] + " private account details"}}
+                elif failure != "malformed":
+                    reply["result"] = {"rateLimits": {"primary": {"usedPercent": 100}}}
+            print(json.dumps(reply), flush=True)
+        sys.exit(0)
+    assert "--no-stdin" in args
+    if cmd[:2] == ["sh", "-c"] and "auth.json" in cmd[2]:
+        if failure in ("missing", "empty") and not logged_in.exists():
+            sys.exit(42)
+    elif cmd == ["codex", "login", "--device-auth"]:
+        assert "--stream" in args
+        print("Device instructions")
+        if failure == "cancel":
+            sys.exit(1)
+        logged_in.touch()
     elif cmd[0] == "cat":
         assert cmd[1] == "/tmp/repoutils-answer.md"
         if failure != "answer":
@@ -87,14 +119,14 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     for read_only in (True, False):
         assert _run(tmp_path, read_only=read_only) == PROMPT
     calls = _calls(tmp_path)
-    assert len(calls) == 14
+    assert len(calls) == 16
     assert "host-only-token" not in str(calls)
     assert "/private/host/codex" not in str(calls)
     assert "agy-auth" not in str(calls)
     assert "$(echo nope)" not in str(calls)
     names = set()
-    for index, mode in [(0, "ro,"), (7, "")]:
-        volume, create, login, setup, execute, answer, remove = calls[index : index + 7]
+    for index, mode in [(0, "ro,"), (8, "")]:
+        volume, create, probe, login, setup, execute, answer, remove = calls[index : index + 8]
         assert volume == ["volume", "list", "--format=json"]
         assert create[-1] == "sbx/codex:latest"
         assert "--memory=8G" in create
@@ -106,7 +138,8 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         name = create[create.index("--name") + 1]
         names.add(name)
         assert all(name in cmd for cmd in (login, setup, execute, answer))
-        assert login[-3:] == ["codex", "login", "status"]
+        assert "auth.json" in probe[-1]
+        assert login[-2:] == ["codex", "app-server"]
         assert "--json" in execute and "--ephemeral" in execute
         assert execute[execute.index("--sandbox") + 1] == "danger-full-access"
         assert 'model_reasoning_effort="high"' in execute
@@ -126,7 +159,10 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     ("failure", "message"),
     [
         ("list", "Failed to list microsandbox volumes: volume service offline"),
-        ("missing", "volume create codex-auth"),
+        ("missing", "login --device-auth"),
+        ("unavailable", "Could not check Codex rate limits"),
+        ("quota", "Could not check Codex rate limits"),
+        ("malformed", "Unexpected Codex rate limits"),
         ("login", "login --device-auth"),
         ("setup", "Command failed"),
         ("turn", "turn failed"),
@@ -134,18 +170,20 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     ],
 )
 def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, message: str) -> None:
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: failure in ("unavailable", "quota", "malformed"))
     monkeypatch.setenv("REPOUTILS_TEST_MSB_FAILURE", failure)
     with pytest.raises(RuntimeError, match=message) as exc:
         _run(tmp_path)
     assert "private account details" not in str(exc.value)
     calls = _calls(tmp_path)
-    if failure in ("list", "missing"):
+    assert "--device-auth" not in str(calls)
+    if failure == "list":
         assert len(calls) == 1
         return
     assert calls[-1][0] == "remove"
     assert not Path((tmp_path / "source").read_text()).exists()
     if failure in ("login", "setup"):
-        assert "--stream" not in str(calls)
+        assert "--ephemeral" not in str(calls)
     if failure == "turn":
         assert "cat" not in str(calls)
 
@@ -161,3 +199,35 @@ def test_missing_microsandbox(tmp_path: Path) -> None:
             isolate=True,
             msb_cmd=[str(tmp_path / "missing-msb")],
         )
+
+
+@pytest.mark.parametrize("failure", ["missing", "empty", "login", "revoked", "invalid"])
+def test_device_login_and_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], failure: str
+) -> None:
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setenv("REPOUTILS_TEST_MSB_FAILURE", failure)
+    for _ in range(2):
+        assert _run(tmp_path) == PROMPT
+    calls = _calls(tmp_path)
+    assert sum(cmd[:2] == ["volume", "create"] for cmd in calls) == int(failure == "missing")
+    assert sum("--device-auth" in cmd for cmd in calls) == 1
+    login = next(i for i, cmd in enumerate(calls) if "--device-auth" in cmd)
+    assert calls[login + 2][-1] == "app-server"
+    assert calls[login + 3][-1].endswith("setup step")
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.count("Device instructions") == 1
+    assert "private account details" not in err
+
+
+@pytest.mark.parametrize("failure", ["cancel", "reject"])
+def test_login_failure_stops_before_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setenv("REPOUTILS_TEST_MSB_FAILURE", failure)
+    with pytest.raises(RuntimeError, match="device login failed"):
+        _run(tmp_path)
+    calls = _calls(tmp_path)
+    assert sum("--device-auth" in cmd for cmd in calls) == 1
+    assert "setup step" not in str(calls)
+    assert calls[-1][0] == "remove"

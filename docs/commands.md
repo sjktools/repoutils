@@ -89,20 +89,22 @@ The `sbx/codex:latest` image supplies Codex.
 The host runs Git and handles GitHub requests.
 Repoutils passes neither its GitHub token nor your host Codex directory to the VM.
 
-Create the login volume once, then follow the device sign-in instructions in the terminal.
-The image runs `codex` as its entrypoint, so the arguments after `--` start with `login`.
+Run the command you want from a terminal.
+On first use, repoutils creates the `codex-auth` volume and starts `codex login --device-auth` in the VM.
+Follow the sign-in instructions on the terminal.
+Repoutils checks the new login and continues the same command.
 
-```sh
-uvx microsandbox volume create codex-auth
-uvx microsandbox run --memory=4G --mount-named codex-auth:/home/agent/.codex:uid=1000,gid=1000 sbx/codex:latest -- login --device-auth
-uvx microsandbox run --memory=4G --mount-named codex-auth:/home/agent/.codex:uid=1000,gid=1000 sbx/codex:latest -- login status
-```
+Before each VM runs setup, repoutils checks for `auth.json` and asks the guest Codex app server for rate limits, as `codex-usage` does.
+This checks the login without using a model turn.
+A missing or rejected login starts device sign-in once per VM.
+A network error, a service outage or a rate limit error stops the run and leaves the login in place.
+A valid response showing no quota left still counts as a successful login check.
 
-The last command checks that a fresh VM can reuse the login.
-If you pin microsandbox, use the same version for these commands and the runs below.
-Each agent VM checks the login before setup and stops on failure.
-To reset the login, stop all runs, remove the volume with `uvx microsandbox volume remove codex-auth` and repeat the steps above.
-Removing the volume deletes all Codex state stored there.
+If standard error is not a terminal and sign-in is needed, the command stops and prints a login command.
+Run that command interactively on the same machine with the same microsandbox volume, then retry.
+To reset the login, stop all runs and remove the volume with `uvx microsandbox volume remove codex-auth`.
+This deletes all Codex state stored there.
+The next interactive run creates the volume and prompts for sign-in again.
 
 #### Trust boundary
 
@@ -130,6 +132,7 @@ repoutils implement-issue https://github.com/owner/repo/issues/7 --harness codex
 ```
 
 Check that each run streams progress and prints the plan, review or proposed diff without posting or pushing.
+With a fresh volume, expect one device sign-in on the first command and no further prompts while the login stays valid.
 The last command should start two VMs and pass the unposted plan into implementation.
 Check `uvx microsandbox list` for leftover VMs after each run.
 

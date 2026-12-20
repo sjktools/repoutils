@@ -1,12 +1,14 @@
 """Codex-specific mounts, authentication and commands for the shared agent VM."""
 
+import re
 import shlex
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from repoutils import codex_agent
-from repoutils.commands import agy_sandbox
+from repoutils.commands import agy_sandbox, codex_usage
 
 IMAGE = "sbx/codex:latest"
 VOLUME = "codex-auth"
@@ -25,10 +27,8 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
         details = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
         raise RuntimeError(f"Failed to list microsandbox volumes: {details}") from exc
     if not exists:
-        raise RuntimeError(
-            f"Missing {VOLUME} volume. Run `{shlex.join([*msb_cmd, 'volume', 'create', VOLUME])}` "
-            f"and then {_login(msb_cmd)}."
-        )
+        print(f"Creating microsandbox volume {VOLUME}...", file=sys.stderr)
+        subprocess.run([*msb_cmd, "volume", "create", "--quiet", VOLUME], check=True)
     return [
         *msb_cmd,
         "create",
@@ -49,16 +49,57 @@ def _login(msb_cmd: Sequence[str]) -> str:
     return f"`{shlex.join(cmd)}`"
 
 
-def check_login(name: str, msb_cmd: Sequence[str]) -> None:
-    """Check before running repository setup. Discard account information."""
-    result = subprocess.run(
-        [*msb_cmd, "exec", "--no-stdin", name, "--", "codex", "login", "status"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+def _authenticated(name: str, msb_cmd: Sequence[str]) -> bool:
+    """Probe the guest login without reading credentials into the host or spending a model turn."""
+    # A distinct guest exit status avoids treating an msb error as a missing login.
+    probe = subprocess.run(
+        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", 'test -s "$CODEX_HOME/auth.json" || exit 42'],
         check=False,
     )
-    if result.returncode:
-        raise RuntimeError(f"Could not verify Codex login in {VOLUME}. Sign in with {_login(msb_cmd)}.")
+    if probe.returncode == 42:
+        return False
+    probe.check_returncode()
+
+    # The RPC handshake needs bidirectional pipes. The agent turn still uses --no-stdin.
+    cmd = [*msb_cmd, "exec", "--stream", name, "--", "codex", "app-server"]
+    try:
+        with codex_usage.app_server(cmd) as rpc:
+            try:
+                result = rpc.request(2, "account/rateLimits/read", None)
+            except codex_usage.RpcError as exc:
+                # Only retry authentication for explicit rejection. A backend failure, quota
+                # limit or unsupported method must not replace a working session.
+                if re.search(
+                    r"authentication required to read rate limits|\b401 Unauthorized\b|"
+                    r"refresh_token_(?:expired|reused|revoked)|invalid_grant",
+                    exc.message,
+                    re.IGNORECASE,
+                ):
+                    return False
+                raise
+    except (RuntimeError, EOFError, OSError) as exc:
+        # RPC errors can include response bodies or app-server stderr.
+        raise RuntimeError("Could not check Codex rate limits in microsandbox. Check connectivity and retry.") from exc
+    if not isinstance(result.get("rateLimits"), dict):
+        raise RuntimeError("Unexpected Codex rate limits response in microsandbox.")
+    return True
+
+
+def check_login(name: str, msb_cmd: Sequence[str]) -> None:
+    """Authenticate in the VM before any repository setup, at most once per run."""
+    print("Checking Codex authentication in microsandbox...", file=sys.stderr)
+    if _authenticated(name, msb_cmd):
+        return
+    if not sys.stderr.isatty():
+        raise RuntimeError(f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)}.")
+    print("Sign in to Codex for microsandbox using the device instructions below.", file=sys.stderr)
+    result = subprocess.run(
+        [*msb_cmd, "exec", "--stream", "--no-stdin", name, "--", "codex", "login", "--device-auth"],
+        stdout=sys.stderr,
+        check=False,
+    )
+    if result.returncode or not _authenticated(name, msb_cmd):
+        raise RuntimeError("Codex device login failed in microsandbox. Check device sign-in and retry.")
 
 
 def run(name: str, msb_cmd: Sequence[str], *, model: str | None, effort: str, read_only: bool) -> str:

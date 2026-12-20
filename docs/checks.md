@@ -210,6 +210,10 @@ It fails when a standard workflow breaks one of these rules:
 - It sets `PYTHONUNBUFFERED: "1"` in a top-level `env` block.
   On a runner, standard output is a pipe rather than a terminal, so Python buffers it until the buffer fills or the step ends.
   Setting `PYTHONUNBUFFERED: "1"` at the top level keeps the output of Python tools (such as `pytest`, `mypy` and `hatchling`) appearing live in the log.
+- It sets `permissions: {}` at the top level, so each job needs its own `permissions` block to get any `GITHUB_TOKEN` permissions.
+  Without the top-level block, a job without its own block gets the default permissions of the repository, which can include write access.
+  This matters most in workflows that run on comments, which anyone can post.
+  The command checks only the top-level block, not the blocks of the jobs.
 
 The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
 A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.

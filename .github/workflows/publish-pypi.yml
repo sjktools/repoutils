@@ -35,6 +35,8 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions: {}
+
 env:
   PYTHONUNBUFFERED: "1"
 

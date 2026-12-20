@@ -38,6 +38,8 @@ on:
         type: choice
         options: [patch, minor, major]
 
+permissions: {}
+
 env:
   PYTHONUNBUFFERED: "1"
 

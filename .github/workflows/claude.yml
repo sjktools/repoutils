@@ -22,6 +22,8 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('self-test-claude.yml-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
+permissions: {}
+
 env:
   PYTHONUNBUFFERED: "1"
 

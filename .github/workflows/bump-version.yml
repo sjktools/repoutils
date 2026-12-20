@@ -13,6 +13,8 @@ on:
           - minor
           - major
 
+permissions: {}
+
 env:
   PYTHONUNBUFFERED: "1"
 

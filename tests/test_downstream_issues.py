@@ -145,13 +145,18 @@ def test_network_error_goes_on(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     def unreachable(method: str, url: str, token: str, *, json_body: object = None) -> Any:
         if "/d/one/" in url:
             raise urllib.error.URLError("unreachable")
+        if "/d/two/" in url:
+            raise ValueError("not JSON")
         return request(method, url, token, json_body=json_body)
 
+    fake.labels["d/three"] = {LABEL}
+    fake.variable = "d/one d/two d/three"
     monkeypatch.setattr(github, "request", unreachable)
     assert downstream.run(["upgrade-issues"]) == 1
     captured = capsys.readouterr()
     assert "d/one failed: <urlopen error unreachable>" in captured.err
-    assert captured.out == "https://github.com/d/two/issues/9 (created)\n"
+    assert "d/two failed: not JSON" in captured.err
+    assert captured.out == "https://github.com/d/three/issues/9 (created)\n"
 
 
 def test_title() -> None:

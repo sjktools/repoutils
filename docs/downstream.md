@@ -176,7 +176,7 @@ For each repository that the `DOWNSTREAM_REPOS` Actions variable of the upstream
 - It prints the URL of each open issue with the label, followed by `(found)` or `(created)`.
 
 Then add the changes that each downstream project needs to its issue.
-Merging the pull request of a release closes the issues, so run the command again after that pull request merges.
+Merging the pull request of a release into the default branch closes the issues, so run the command again after that pull request merges.
 Pass `--repositories` to name the repositories instead of reading the variable.
 If the command fails for one repository, it continues with the next one, and exits `1` at the end.
 

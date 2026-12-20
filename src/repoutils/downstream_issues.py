@@ -38,7 +38,7 @@ def title(upstream: str) -> str:
 
 def variable(upstream: str, token: str) -> str:
     """The value of upstream's DOWNSTREAM_REPOS Actions variable, raising
-    ValueError if upstream has no such variable."""
+    ValueError if upstream has no such variable, or the token can't read it."""
     try:
         found: dict[str, Any] = github.request(
             "GET", f"{github.API_URL}/repos/{upstream}/actions/variables/{VARIABLE}", token
@@ -47,7 +47,11 @@ def variable(upstream: str, token: str) -> str:
         if e.code != 404:
             raise
         e.close()
-        raise ValueError(f"{upstream} has no {VARIABLE} Actions variable, so pass --repositories") from e
+        # GitHub also answers 404 when the token can't read the variables.
+        raise ValueError(
+            f"{upstream} has no {VARIABLE} Actions variable, or the token lacks the Variables read permission "
+            "on it, so pass --repositories"
+        ) from e
     return str(found["value"])
 
 
@@ -96,7 +100,7 @@ def upgrade_issues(repositories: list[str], token: str, upstream: str) -> int:
             print(f"{repo} failed: HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
             failed = 1
             continue
-        except OSError as e:
+        except (OSError, RuntimeError, ValueError) as e:
             print(f"{repo} failed: {e}", file=sys.stderr)
             failed = 1
             continue

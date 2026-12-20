@@ -12,9 +12,11 @@ from repoutils.commands import agy_sandbox, codex_usage
 
 IMAGE = "sbx/codex:latest"
 VOLUME = "codex-auth"
-HOME = f"{agy_sandbox.GUEST_HOME_DIR}/.codex"
+# The image installs Codex under ~/.codex/packages. Mounting over ~/.codex hides the CLI.
+HOME = "/mnt/codex-auth"
 ENV = ["/usr/bin/env", f"CODEX_HOME={HOME}"]
 AUTH_MOUNT = f"{VOLUME}:{HOME}:{agy_sandbox.GUEST_UID_GID}"
+AUTH_OPTIONS = ["--mount-named", AUTH_MOUNT, "--env", f"CODEX_HOME={HOME}"]
 PROMPT = "/tmp/repoutils-prompt"
 ANSWER = "/tmp/repoutils-answer.md"
 
@@ -37,8 +39,7 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
         "--quiet",
         "--name",
         name,
-        "--mount-named",
-        AUTH_MOUNT,
+        *AUTH_OPTIONS,
         "--mount-file",
         f"{prompt}:{PROMPT}:ro,{agy_sandbox.GUEST_UID_GID}",
         *options,
@@ -47,7 +48,7 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
 
 
 def _login(msb_cmd: Sequence[str]) -> str:
-    cmd = [*msb_cmd, "run", "--memory=4G", "--mount-named", AUTH_MOUNT, IMAGE, "--", "login", "--device-auth"]
+    cmd = [*msb_cmd, "run", "--memory=4G", *AUTH_OPTIONS, IMAGE, "--", "login", "--device-auth"]
     return f"`{shlex.join(cmd)}`"
 
 

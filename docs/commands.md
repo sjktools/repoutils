@@ -91,6 +91,7 @@ Repoutils passes neither its GitHub token nor your host Codex directory to the V
 
 Run the command you want from a terminal.
 On first use, repoutils creates the `codex-auth` volume and starts `codex login --device-auth` in the VM.
+The VM mounts the volume at `/mnt/codex-auth` and sets `CODEX_HOME` there so the Codex installation under `/home/agent/.codex/packages` stays visible.
 Follow the sign-in instructions on the terminal.
 Repoutils checks the new login and continues the same command.
 

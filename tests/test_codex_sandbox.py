@@ -33,7 +33,7 @@ elif args[0] == "create":
     (root / "source").write_text(args[args.index("--mount-file")+1].split(":")[0])
 elif args[0] == "exec":
     cmd = args[args.index("--")+1:]
-    codex = ["/usr/bin/env", "CODEX_HOME=/home/agent/.codex", str(root / "codex")]
+    codex = ["/usr/bin/env", "CODEX_HOME=/mnt/codex-auth", str(root / "codex")]
     if cmd[:2] == ["/bin/bash", "-c"]:
         if failure == "lookup":
             sys.exit("VM unavailable")
@@ -69,8 +69,8 @@ elif args[0] == "exec":
         auth = root / "auth.json"
         if not auth.exists() and failure != "missing":
             auth.write_text("" if failure == "empty" else "{}")
-        assert "/home/agent/.codex/auth.json" in cmd[2]
-        cmd[2] = cmd[2].replace("/home/agent/.codex/auth.json", shlex.quote(str(auth)))
+        assert "/mnt/codex-auth/auth.json" in cmd[2]
+        cmd[2] = cmd[2].replace("/mnt/codex-auth/auth.json", shlex.quote(str(auth)))
         sys.exit(subprocess.call(cmd))
     elif cmd == [*codex, "login", "--device-auth"]:
         assert "--stream" in args
@@ -146,7 +146,8 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         assert volume == ["volume", "list", "--format=json"]
         assert create[-1] == "sbx/codex:latest"
         assert "--memory=8G" in create
-        assert "codex-auth:/home/agent/.codex:uid=1000,gid=1000" in create
+        assert create[create.index("--env") + 1] == "CODEX_HOME=/mnt/codex-auth"
+        assert "codex-auth:/mnt/codex-auth:uid=1000,gid=1000" in create
         assert f"{tmp_path.resolve()}/repo:/home/agent/repo:{mode}uid=1000,gid=1000" in create
         mount = create[create.index("--mount-file") + 1]
         assert mount.endswith(":/tmp/repoutils-prompt:ro,uid=1000,gid=1000")
@@ -194,6 +195,10 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
     with pytest.raises(RuntimeError, match=message) as exc:
         _run(tmp_path)
     assert "private account details" not in str(exc.value)
+    if failure == "missing":
+        assert "--mount-named codex-auth:/mnt/codex-auth:uid=1000,gid=1000 --env CODEX_HOME=/mnt/codex-auth" in str(
+            exc.value
+        )
     calls = _calls(tmp_path)
     assert "--device-auth" not in str(calls)
     if failure == "list":

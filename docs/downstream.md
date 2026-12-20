@@ -136,7 +136,7 @@ It handles the pull requests that it finds as follows:
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
   In every case for the same version, the command opens no new pull request, and handles each earlier pull request.
   It also adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
-  It does the same for each open upgrade issue.
+  For a release, it does the same for each open upgrade issue.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
 - A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
   The command finds its own commits by their `Bumped-By: repoutils downstream bump` trailer.
@@ -154,14 +154,15 @@ It handles the pull requests that it finds as follows:
 
 An upgrade issue tracks the changes that a downstream project needs for the next release of the upstream project, such as a change that breaks backward compatibility:
 
-1. Before you release a change that breaks the downstream projects, open an issue in each of them with the label `upgrade:<name>`, and describe the changes that each one needs.
+1. Before you release a change that breaks the downstream projects, open an issue with the label `upgrade:<name>` in each of them.
+   Describe the changes that each one needs.
    Create the label first, because `downstream bump` finds the issues by it.
 2. The release opens a bump pull request in each downstream project, which links each of its upgrade issues with `Closes #N`.
    The checks of the pull request probably fail, until someone makes the changes.
 3. A person or a coding agent that fixes the pull request reads the linked issues to find the changes that it needs.
 4. When the pull request merges, GitHub closes the upgrade issues, if the pull request targets the default branch.
 
-If you open an upgrade issue after the pull request opens, run the workflow again for the same version.
+If you open an upgrade issue after the pull request opens, and no pull request for a newer release is open, run the workflow again for the same version.
 `downstream bump` then adds a `Closes #N` paragraph to the body of the pull request for each upgrade issue that the body does not link yet.
 
 ## Adopting the workflow

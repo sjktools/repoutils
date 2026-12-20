@@ -879,15 +879,18 @@ def test_bump_pr_test_closes_no_issues(upstream: Path, monkeypatch: pytest.Monke
     assert "Closes" not in fakes.created[0]["body"]
 
 
-def test_bump_pr_rerun_adds_new_upgrade_issues(upstream: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The run that opened #5 closed #10, and #11 was opened since.
+# The run that opened #5 closed #10, or someone reworded its note, and #11 was opened since.
+@pytest.mark.parametrize("closing", [closes(10), "Resolves #10.", "fixed: #10"])
+def test_bump_pr_rerun_adds_new_upgrade_issues(upstream: Path, monkeypatch: pytest.MonkeyPatch, closing: str) -> None:
     fakes = Fakes(
         monkeypatch,
-        [pull(5, BRANCH, body=f"{MARKER}\n\n{closes(10)}\n")],
+        # #100 isn't #10.
+        [pull(5, BRANCH, body=f"{MARKER}\n\nCloses #100.\n\n{closing}\n")],
         issues=[issue(11, "upgrade:up"), issue(10, "upgrade:up")],
     )
     assert downstream.run(PR_ARGS) == 0
-    assert fakes.changes == [("PATCH", "/pulls/5", {"body": f"{MARKER}\n\n{closes(10)}\n\n{closes(11)}"})]
+    body = f"{MARKER}\n\nCloses #100.\n\n{closing}\n\n{closes(11)}"
+    assert fakes.changes == [("PATCH", "/pulls/5", {"body": body})]
 
 
 def test_bump_pr_fails_before_changing_anything_if_listing_issues_fails(

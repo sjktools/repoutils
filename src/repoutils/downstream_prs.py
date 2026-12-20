@@ -196,7 +196,7 @@ def upgrade_label(upstream: str) -> str:
 
 
 def upgrade_issues(repo: str, token: str, upstream: str) -> list[int]:
-    """The numbers of the open issues in repo, oldest first, that have
+    """The numbers of the open issues in repo, lowest first, that have
     upstream's upgrade label. GitHub lists pull requests as issues too, but
     leaves them out here."""
     label = urllib.parse.quote(upgrade_label(upstream), safe="")

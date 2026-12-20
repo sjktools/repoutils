@@ -56,6 +56,8 @@ from repoutils.locked_actions import ACTIONS_LOCK
 # letters, digits, `.`, `_` and `-`.
 _REPOSITORY_RE = re.compile(r"[A-Za-z0-9](?:-?[A-Za-z0-9])*/[A-Za-z0-9._-]+")
 TRAILER = downstream_prs.TRAILER
+# The start of the note that closes an upgrade issue.
+_CLOSES_NOTE_RE = re.compile(r"Closes #(\d+),")
 # The title of a test bump's pull request, to a dev version, which is never merged.
 TEST_TITLE = "TEST PR: DO NOT MERGE: SKIP AI CODE REVIEW"
 # What starts a test bump's pull request, after its marker.
@@ -421,7 +423,7 @@ def _add_notes(repo: str, token: str, current: downstream_prs.Bump, notes: list[
     try:
         # Read again, as someone may have edited it since it was listed, and PATCH replaces it all.
         body: str = github.request("GET", url, token).get("body") or ""
-        if missing := [note for note in notes if note not in body]:
+        if missing := [note for note in notes if note not in body and not _closes_already(note, body)]:
             github.request("PATCH", url, token, json_body={"body": body.rstrip() + "\n\n" + "\n\n".join(missing)})
     except urllib.error.HTTPError as e:
         with e:
@@ -432,6 +434,13 @@ def _add_notes(repo: str, token: str, current: downstream_prs.Bump, notes: list[
         print(f"Adding notes to the body of {current.url} failed: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def _closes_already(note: str, body: str) -> bool:
+    """Whether note closes an issue that body already closes, in any wording GitHub accepts."""
+    if not (match := _CLOSES_NOTE_RE.match(note)):
+        return False
+    return re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#{match[1]}\b", body, re.IGNORECASE) is not None
 
 
 def _notes(package: str, upstream: str, kept: list[downstream_prs.Bump], closing: list[int]) -> list[str]:

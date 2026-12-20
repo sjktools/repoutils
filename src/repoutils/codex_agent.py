@@ -1,16 +1,53 @@
-"""Run a single headless Codex turn on the host."""
+"""Run Codex on the host and check headless turns on the host or in microsandbox."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple
+
+from repoutils.commands import codex_usage
 
 
-def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_only: bool) -> str:
+def _setting(value: object) -> str | None:
+    # Only publish identifiers, never arbitrary guest output or RPC diagnostics.
+    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,128}", value) else None
+
+
+def discover(
+    cmd: Sequence[str], cwd: Path | None, model: str | None, effort: str | None
+) -> tuple[str | None, str | None]:
+    """Resolve omitted settings for attribution without starting a turn or changing exec."""
+    if model and effort:
+        return model, effort
+    params: dict[str, Any] = {"ephemeral": True, "sandbox": "read-only"}
+    if model:
+        params["model"] = model
+    if effort:
+        params["config"] = {"model_reasoning_effort": effort}
+    try:
+        with codex_usage.app_server(cmd, cwd=cwd) as rpc:
+            thread = rpc.request(2, "thread/start", params)
+            model = model or _setting(thread.get("model"))
+            effort = effort or _setting(thread.get("reasoningEffort"))
+            if model and not effort:
+                page = rpc.request(3, "model/list", {"includeHidden": True})
+                entries = page.get("data")
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if isinstance(entry, dict) and entry.get("model") == model:
+                            effort = _setting(entry.get("defaultReasoningEffort"))
+                            break
+    except (EOFError, OSError, RuntimeError, subprocess.SubprocessError):
+        print("Warning: could not determine all Codex defaults for the footer.", file=sys.stderr)
+    return model, effort
+
+
+def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, read_only: bool) -> str:
     """Stream progress, keeping only the last message of a successful turn."""
     with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
         answer = Path(tmp) / "answer.md"
@@ -23,9 +60,9 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
             str(answer),
             "--sandbox",
             "read-only" if read_only else "workspace-write",
-            "-c",
-            f'model_reasoning_effort="{effort}"',
         ]
+        if effort:
+            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
         env = None
         if not read_only:
             # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.
@@ -56,33 +93,40 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
         with tempfile.TemporaryFile() as source:
             source.write(prompt.encode())
             source.seek(0)
-            try:
-                proc = subprocess.Popen([*cmd, "-"], cwd=repo_dir, env=env, stdin=source, stdout=subprocess.PIPE)
-            except FileNotFoundError as exc:
-                raise RuntimeError("Required executable not found: codex") from exc
-            with proc:
-                assert proc.stdout is not None
-                try:
-                    turn = _progress(proc.stdout)
-                    status = proc.wait()
-                except BaseException:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                    raise
-        turn.check(status)
+            stream([*cmd, "-"], cwd=repo_dir, env=env, source=source)
         response = answer.read_text(encoding="utf-8") if answer.is_file() else ""
         if not response.strip():
             raise RuntimeError("Codex returned no final message.")
         return response
 
 
+def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, source: IO[bytes] | int) -> str | None:
+    """Require a completed JSON turn and a successful process, locally or through msb exec."""
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=source, stdout=subprocess.PIPE)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Required executable not found: {cmd[0]}") from exc
+    with proc:
+        assert proc.stdout is not None
+        try:
+            turn = _progress(proc.stdout)
+            status = proc.wait()
+        except BaseException:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise
+    turn.check(status)
+    return turn.answer
+
+
 class _Turn(NamedTuple):
     completed: bool
     failure: str | None
     last_error: str | None
+    answer: str | None
 
     def check(self, status: int) -> None:
         errors: list[str] = []
@@ -101,8 +145,8 @@ class _Turn(NamedTuple):
 
 
 def _progress(lines: Iterable[bytes]) -> _Turn:
-    failure = last_error = None
-    completed = False
+    failure = last_error = answer = None
+    active = completed = False
     for line in lines:
         if not line.strip():
             continue
@@ -112,32 +156,43 @@ def _progress(lines: Iterable[bytes]) -> _Turn:
         kind = event.get("type")
         if kind == "error":
             # Reconnect notices can precede a successful turn.
-            last_error = _printable(str(event.get("message") or "Unknown Codex error"))
+            last_error = printable(str(event.get("message") or "Unknown Codex error"))
             print(f"Codex: {last_error}", file=sys.stderr)
         elif kind == "turn.failed":
             error = event.get("error")
-            failure = _printable(str(error.get("message") if isinstance(error, dict) else error or "unknown error"))
+            failure = printable(str(error.get("message") if isinstance(error, dict) else error or "unknown error"))
         elif kind == "turn.completed":
+            active = False
             completed = True
             print(f"Codex completed its turn{_usage(event.get('usage'))}.", file=sys.stderr)
         elif kind == "turn.started":
+            active = True
+            answer = None
             completed = False
             print("Codex started a turn.", file=sys.stderr)
         elif kind in ("item.started", "item.completed"):
             item = event.get("item")
             if isinstance(item, dict):
+                if active and kind == "item.completed" and item.get("type") == "agent_message":
+                    # Older models omit phase. Keep only the last message from this turn.
+                    text = item.get("text")
+                    answer = text if item.get("phase") in (None, "final_answer") and isinstance(text, str) else None
                 print(f"Codex {kind}: {_describe(item)}", file=sys.stderr)
-    return _Turn(completed, failure, last_error)
+    return _Turn(completed, failure, last_error, answer)
 
 
 _MAX_DETAIL = 200
 
 
 def _describe(item: dict[str, Any]) -> str:
-    """An item's type, with what it ran or changed where the item says."""
+    """Show messages in full and keep other progress details short."""
     kind = item.get("type")
     detail = ""
-    if kind == "command_execution":
+    if kind in ("error", "agent_message"):
+        message = item.get("message" if kind == "error" else "text")
+        if isinstance(message, str):
+            detail = message
+    elif kind == "command_execution":
         detail = str(item.get("command") or "")
         if isinstance(item.get("exit_code"), int):
             detail += f" (exit code {item['exit_code']})"
@@ -149,14 +204,14 @@ def _describe(item: dict[str, Any]) -> str:
         detail = f"{item.get('server')}/{item.get('tool')}"
     elif kind == "web_search":
         detail = str(item.get("query") or "")
-    detail = _printable(detail)
-    if len(detail) > _MAX_DETAIL:
+    detail = printable(detail)
+    if kind not in ("error", "agent_message") and len(detail) > _MAX_DETAIL:
         detail = detail[: _MAX_DETAIL - 3] + "..."
-    kind = _printable(str(kind))
+    kind = printable(str(kind))
     return f"{kind}: {detail}" if detail else kind
 
 
-def _printable(text: str) -> str:
+def printable(text: str) -> str:
     """``text`` on one line, with control characters such as ESC replaced, so it can't send
     escape sequences to the terminal."""
     return " ".join("".join(char if char.isprintable() else " " for char in text).split())

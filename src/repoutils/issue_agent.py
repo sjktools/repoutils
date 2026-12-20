@@ -1,7 +1,7 @@
 """The code that commands running an agent on a GitHub issue or pull request share.
 
 It parses issue and pull request URLs, reads the issue and its comments, runs
-Codex on the host or ``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
+Codex or ``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
 its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it.
 ``agent_trust`` decides whose text goes into the prompt."""
 
@@ -14,13 +14,14 @@ import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import codex_agent, github
+from repoutils import codex_agent, codex_sandbox, github
 from repoutils.commands import agy_sandbox
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
@@ -290,6 +291,9 @@ class AgentModel(NamedTuple):
 
     id: str
     label: str | None = None
+    effort: str | None = None
+    model_requested: bool = False
+    effort_requested: bool = False
 
 
 def query_model(
@@ -342,29 +346,36 @@ def isolated_sandbox(
     *,
     name_prefix: str,
     read_only: bool,
+    codex_prompt: Path | None = None,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
-) -> Generator[str]:
+) -> Generator[tuple[str, str | None]]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
-    command in it with ``sh -c``, yield its name, then remove it. ``msb_cmd``
-    runs microsandbox."""
+    command in it with ``sh -c``, yield its name and optional Codex path, then remove it. ``msb_cmd``
+    runs microsandbox. Supplying a Codex prompt selects the Codex image and login volume."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
-    run_cmd(
-        agy_sandbox.build_create_command(
-            name, [agy_sandbox.memory_option(memory), "--mount-dir", mount], msb_cmd=msb_cmd
-        )
+    options = [agy_sandbox.memory_option(memory), "--mount-dir", mount]
+    create = (
+        codex_sandbox.create_command(name, options, codex_prompt, msb_cmd)
+        if codex_prompt is not None
+        else agy_sandbox.build_create_command(name, options, msb_cmd=msb_cmd)
     )
+    run_cmd(create)
     try:
+        executable = None
+        if codex_prompt is not None:
+            executable = codex_sandbox.resolve_codex(name, msb_cmd)
+            codex_sandbox.check_login(name, msb_cmd, executable)
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
             exec_cmd = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, name]
             run_cmd([*exec_cmd, "--", "sh", "-c", f"{agy_sandbox.GUEST_ENV_EXPORT}\n{step}"])
-        yield name
+        yield name, executable
     finally:
         result = subprocess.run(
             [*msb_cmd, "remove", "--force", "--quiet", name],
@@ -392,8 +403,15 @@ def add_harness_argument(parser: argparse.ArgumentParser) -> None:
         "--harness",
         choices=("agy", "codex"),
         default="agy",
-        help="Agent CLI (default: agy). Codex runs on the host only.",
+        help="Agent CLI (default: agy). Use --isolate to run the selected CLI in microsandbox.",
     )
+
+
+def parse_agent_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    args = parser.parse_args(argv)
+    if args.harness == "agy" and args.effort is None:
+        args.effort = "medium"
+    return args
 
 
 def agent_name(harness: str) -> str:
@@ -418,12 +436,14 @@ def codex_sandbox_note(*, read_only: bool) -> str:
 def log_run(args: argparse.Namespace) -> None:
     name = "Codex" if args.harness == "codex" else "Antigravity"
     location = ", isolated in microsandbox" if args.isolate else ""
-    print(f"Running {name} ({args.model or 'default'}, effort={args.effort}{location})...", file=sys.stderr)
+    print(
+        f"Running {name} ({args.model or 'default'}, effort={args.effort or 'default'}{location})...", file=sys.stderr
+    )
 
 
 def validate_harness(args: argparse.Namespace) -> None:
     if args.harness == "codex":
-        for flag in ("isolate", "sandbox", "dangerously_skip_permissions"):
+        for flag in ("sandbox", "dangerously_skip_permissions"):
             if getattr(args, flag):
                 raise ValueError(f"--harness codex cannot be combined with --{flag.replace('_', '-')}.")
         if args.agy_cmd is not None:
@@ -433,7 +453,7 @@ def validate_harness(args: argparse.Namespace) -> None:
 
 
 def run_agent(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
-    """``run_agent_result``'s response alone, without asking agy for its model."""
+    """``run_agent_result``'s response alone, without querying the harness for attribution."""
     return run_agent_result(repo_dir, prompt, ask_model=False, **kwargs).response
 
 
@@ -443,7 +463,7 @@ def run_agent_result(
     *,
     harness: str = "agy",
     model: str | None = None,
-    effort: str,
+    effort: str | None,
     agy_cmd: list[str],
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
@@ -456,23 +476,54 @@ def run_agent_result(
     ask_model: bool = True,
 ) -> AgentRun:
     """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
-    and the requested Codex model or the model reported by agy when ``ask_model`` is true.
+    and available model and effort information when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     """
-    if harness == "codex":
-        response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
-        return AgentRun(response, AgentModel(model) if model else None)
+    with contextlib.ExitStack() as stack:
+        sandbox_name = executable = None
+        if isolate:
+            prompt_file = None
+            if harness == "codex":
+                tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
+                prompt_file = Path(tmp) / "prompt"
+                prompt_file.write_bytes(prompt.encode())
+            sandbox_name, executable = stack.enter_context(
+                isolated_sandbox(
+                    repo_dir,
+                    name_prefix=name_prefix,
+                    read_only=read_only,
+                    setup=setup,
+                    memory=memory,
+                    msb_cmd=msb_cmd,
+                    codex_prompt=prompt_file,
+                )
+            )
+        if harness == "codex":
+            if sandbox_name is not None:
+                assert executable is not None
+                response = codex_sandbox.run(
+                    sandbox_name, msb_cmd, executable=executable, model=model, effort=effort, read_only=read_only
+                )
+                probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
+                cwd = None
+            else:
+                response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
+                probe = ["codex", "app-server"]
+                cwd = repo_dir
+            if not ask_model:
+                return AgentRun(response, None)
+            resolved, level = codex_agent.discover(probe, cwd, model, effort)
+            info = (
+                AgentModel(resolved or "", effort=level, model_requested=bool(model), effort_requested=bool(effort))
+                if resolved or level
+                else None
+            )
+            return AgentRun(response, info)
 
-    isolation = (
-        isolated_sandbox(
-            repo_dir, name_prefix=name_prefix, read_only=read_only, setup=setup, memory=memory, msb_cmd=msb_cmd
-        )
-        if isolate
-        else None
-    )
-    with isolation or contextlib.nullcontext() as sandbox_name:
+        effort = effort or "medium"
+
         cmd = build_antigravity_command(
             prompt,
             model=model,

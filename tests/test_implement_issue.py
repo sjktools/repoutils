@@ -798,9 +798,12 @@ def test_main_plan_replan_and_reuse_plan_overrides(
 
 
 @pytest.mark.usefixtures("no_links")
-@pytest.mark.parametrize("harness", ["agy", "codex"])
+@pytest.mark.parametrize(
+    ("harness", "location"), [("agy", "--on-host"), ("codex", "--on-host"), ("codex", "--isolate")]
+)
 def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     harness: str,
+    location: str,
     origin: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -835,7 +838,14 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
 
     monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
 
-    assert implement_issue.main([URL, "--on-host", "--harness", harness, "--plan", "--dry-run"]) == 0
+    def unexpected_volume(**kwargs: Any) -> None:
+        pytest.fail("Codex must not initialize agy-auth")
+
+    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", unexpected_volume)
+    assert implement_issue.main([URL, location, "--harness", harness, "--plan", "--dry-run"]) == 0
+    assert all(call["isolate"] == (location == "--isolate") for call in calls)
+    if location == "--isolate":
+        assert all("no network access" not in call["prompt"] for call in calls)
     # The unposted plan needs no footer, so planning doesn't ask agy for its model.
     assert plan_model_asks[0] is False
     captured = capsys.readouterr()

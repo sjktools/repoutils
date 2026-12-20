@@ -1,6 +1,8 @@
 """Tests for repoutils.agent_changes."""
 
+import os
 import subprocess
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -80,6 +82,53 @@ def test_remove_git_entries(tmp_path: Path) -> None:
     assert sorted(path.relative_to(work).as_posix() for path in work.rglob("*")) == ["a", "b", "c", "c/file.git"]
     # The link went, not what it pointed to.
     assert (outside / "file").read_text() == "kept\n"
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_cleanup_keeps_the_enumerated_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: bool) -> None:
+    work = tmp_path / "work"
+    parent = work / "nested"
+    outside = tmp_path / "outside"
+    for folder in (parent, outside):
+        folder.mkdir(parents=True)
+        entry = folder / ".git"
+        if directory:
+            entry.mkdir()
+        else:
+            entry.write_text("metadata")
+
+    walk = os.fwalk
+
+    def swap(
+        root: Path, *, onerror: Callable[[OSError], None], follow_symlinks: bool
+    ) -> Iterator[tuple[str, list[str], list[str], int]]:
+        for row in walk(root, onerror=onerror, follow_symlinks=follow_symlinks):
+            if Path(row[0]) == parent:
+                parent.rename(work / "moved")
+                parent.symlink_to(outside, target_is_directory=True)
+            yield row
+
+    monkeypatch.setattr(os, "fwalk", swap)
+    assert agent_changes.remove_git_entries(work) == ["nested/.git"]
+    assert (outside / ".git").exists()
+    assert not (work / "moved" / ".git").exists()
+
+
+def test_cleanup_reports_disappearing_subdirectory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    walk = os.fwalk
+
+    def disappear(
+        root: Path, *, onerror: Callable[[OSError], None], follow_symlinks: bool
+    ) -> Iterator[tuple[str, list[str], list[str], int]]:
+        for row in walk(root, onerror=onerror, follow_symlinks=follow_symlinks):
+            yield row
+            nested.rmdir()
+
+    monkeypatch.setattr(os, "fwalk", disappear)
+    with pytest.raises(FileNotFoundError):
+        agent_changes.remove_git_entries(tmp_path)
 
 
 def test_stage_commit_and_push_never_run_what_the_agent_planted(clone: Path, tmp_path: Path) -> None:

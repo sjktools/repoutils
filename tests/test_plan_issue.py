@@ -296,28 +296,28 @@ def test_main_isolate_ensures_volume_and_passes_flag(
         return subprocess.CompletedProcess(cmd, 0, stdout=f"{SHA_A}\n", stderr="")
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)
-    agy_calls: list[dict[str, Any]] = []
+    agent_calls: list[dict[str, Any]] = []
 
-    def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> str:
-        events.append("agy")
-        agy_calls.append({"prompt": prompt, **kw})
+    def fake_agent(repo_dir: Path, prompt: str, **kw: Any) -> str:
+        events.append("agent")
+        agent_calls.append({"prompt": prompt, **kw})
         return "## Plan"
 
-    monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
+    monkeypatch.setattr(issue_agent, "run_agent", fake_agent)
 
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 0
     captured = capsys.readouterr()
     assert captured.out.strip() == "## Plan"
     assert "isolated in microsandbox" in captured.err
-    assert events == ["ensure_volume", "clone", "agy"]
-    assert agy_calls[-1]["isolate"] is True
-    assert agy_calls[-1]["name_prefix"] == "plan-issue"
-    assert agy_calls[-1]["read_only"] is True
-    assert agy_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
-    assert "locked environment is installed and on `PATH`" in agy_calls[-1]["prompt"]
+    assert events == ["ensure_volume", "clone", "agent"]
+    assert agent_calls[-1]["isolate"] is True
+    assert agent_calls[-1]["name_prefix"] == "plan-issue"
+    assert agent_calls[-1]["read_only"] is True
+    assert agent_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert "locked environment is installed and on `PATH`" in agent_calls[-1]["prompt"]
 
-    assert agy_calls[-1]["memory"] == "4G"
-    assert agy_calls[-1]["msb_cmd"] == ["uvx", "microsandbox"]
+    assert agent_calls[-1]["memory"] == "4G"
+    assert agent_calls[-1]["msb_cmd"] == ["uvx", "microsandbox"]
 
     assert (
         plan_issue.main(
@@ -325,26 +325,35 @@ def test_main_isolate_ensures_volume_and_passes_flag(
         )
         == 0
     )
-    assert agy_calls[-1]["setup"] == ["echo hi"]
-    assert agy_calls[-1]["memory"] == "8G"
-    assert "locked environment is installed and on `PATH`" not in agy_calls[-1]["prompt"]
+    assert agent_calls[-1]["setup"] == ["echo hi"]
+    assert agent_calls[-1]["memory"] == "8G"
+    assert "locked environment is installed and on `PATH`" not in agent_calls[-1]["prompt"]
     capsys.readouterr()
 
     monkeypatch.setenv(agy_sandbox.MSB_VERSION_ENV_VAR, "0.7.14")
     monkeypatch.setattr(agy_sandbox, "ensure_volume", lambda **kw: events.append(" ".join(kw["msb_cmd"])))
     events.clear()
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--dry-run"]) == 0
-    assert events == ["uvx microsandbox==0.7.14", "clone", "agy"]
-    assert agy_calls[-1]["msb_cmd"] == ["uvx", "microsandbox==0.7.14"]
+    assert events == ["uvx microsandbox==0.7.14", "clone", "agent"]
+    assert agent_calls[-1]["msb_cmd"] == ["uvx", "microsandbox==0.7.14"]
     monkeypatch.delenv(agy_sandbox.MSB_VERSION_ENV_VAR)
+    capsys.readouterr()
+
+    events.clear()
+    assert plan_issue.main(["https://github.com/o/r/issues/8", "--isolate", "--harness", "codex", "--dry-run"]) == 0
+    assert events == ["clone", "agent"]  # The patched runner, without initializing agy-auth.
+    codex_call = agent_calls.pop()
+    assert codex_call["harness"] == "codex"
+    assert codex_call["isolate"] and codex_call["read_only"]
+    assert "can't write files" not in codex_call["prompt"]
     capsys.readouterr()
 
     # Without --isolate, ensure_volume is not called.
     events.clear()
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--dry-run"]) == 0
     assert "isolated in microsandbox" not in capsys.readouterr().err
-    assert events == ["clone", "agy"]
-    plain_call = agy_calls[-1]
+    assert events == ["clone", "agent"]
+    plain_call = agent_calls[-1]
     assert plain_call["setup"] == []
     assert plain_call["isolate"] is False
     assert "locked environment is installed and on `PATH`" not in plain_call["prompt"]

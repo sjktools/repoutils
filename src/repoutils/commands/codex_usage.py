@@ -19,6 +19,7 @@ from collections.abc import Generator, Sequence
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
+from pathlib import Path
 from typing import Any, TypeGuard
 
 from repoutils.docstrings import summary
@@ -182,11 +183,14 @@ def _shutdown_process(proc: subprocess.Popen[bytes]) -> None:
 
 
 @contextlib.contextmanager
-def app_server(cmd: Sequence[str], timeout: float = DEFAULT_TIMEOUT) -> Generator[JsonRpcClient]:
+def app_server(
+    cmd: Sequence[str], timeout: float = DEFAULT_TIMEOUT, *, cwd: Path | None = None
+) -> Generator[JsonRpcClient]:
     """Start a Codex app-server session and always close the pipes and process."""
     try:
         proc = subprocess.Popen(
             list(cmd),
+            cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

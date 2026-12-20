@@ -126,7 +126,30 @@ def check_login(name: str, msb_cmd: Sequence[str], executable: str) -> None:
         raise RuntimeError("Codex device login failed in microsandbox. Check device sign-in and retry.")
 
 
-def run(name: str, msb_cmd: Sequence[str], *, executable: str, model: str | None, effort: str, read_only: bool) -> str:
+def discovery_command(name: str, msb_cmd: Sequence[str], executable: str) -> list[str]:
+    # exec ignores user config. Avoid reporting different settings from a persistent guest config.
+    script = f'{agy_sandbox.GUEST_ENV_EXPORT}; test ! -e {HOME}/config.toml && exec "$@"'
+    return [
+        *msb_cmd,
+        "exec",
+        "--stream",
+        "--workdir",
+        agy_sandbox.GUEST_REPO_DIR,
+        name,
+        "--",
+        "sh",
+        "-c",
+        script,
+        "_",
+        *ENV,
+        executable,
+        "app-server",
+    ]
+
+
+def run(
+    name: str, msb_cmd: Sequence[str], *, executable: str, model: str | None, effort: str | None, read_only: bool
+) -> str:
     """The VM and its repository mount enforce isolation, including read-only access."""
     prefix = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR]
     # Read the mounted prompt on guest stdin. Neither shell source nor argv contains issue text.
@@ -152,9 +175,9 @@ def run(name: str, msb_cmd: Sequence[str], *, executable: str, model: str | None
         "danger-full-access",
         "-c",
         'approval_policy="never"',
-        "-c",
-        f'model_reasoning_effort="{effort}"',
     ]
+    if effort:
+        cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
     if not read_only:
         cmd.append("--skip-git-repo-check")
     if model:

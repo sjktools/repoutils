@@ -2,15 +2,52 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
+from repoutils.commands import codex_usage
 
-def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_only: bool) -> str:
+
+def _setting(value: object) -> str | None:
+    # Only publish identifiers, never arbitrary guest output or RPC diagnostics.
+    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,128}", value) else None
+
+
+def discover(
+    cmd: Sequence[str], cwd: Path | None, model: str | None, effort: str | None
+) -> tuple[str | None, str | None]:
+    """Resolve omitted settings for attribution without starting a turn or changing exec."""
+    if model and effort:
+        return model, effort
+    params: dict[str, Any] = {"ephemeral": True, "sandbox": "read-only"}
+    if model:
+        params["model"] = model
+    if effort:
+        params["config"] = {"model_reasoning_effort": effort}
+    try:
+        with codex_usage.app_server(cmd, cwd=cwd) as rpc:
+            thread = rpc.request(2, "thread/start", params)
+            model = model or _setting(thread.get("model"))
+            effort = effort or _setting(thread.get("reasoningEffort"))
+            if model and not effort:
+                page = rpc.request(3, "model/list", {"includeHidden": True})
+                entries = page.get("data")
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if isinstance(entry, dict) and entry.get("model") == model:
+                            effort = _setting(entry.get("defaultReasoningEffort"))
+                            break
+    except (EOFError, OSError, RuntimeError, subprocess.SubprocessError):
+        print("Warning: could not determine all Codex defaults for the footer.", file=sys.stderr)
+    return model, effort
+
+
+def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, read_only: bool) -> str:
     """Stream progress, keeping only the last message of a successful turn."""
     with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
         answer = Path(tmp) / "answer.md"
@@ -23,9 +60,9 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str, read_onl
             str(answer),
             "--sandbox",
             "read-only" if read_only else "workspace-write",
-            "-c",
-            f'model_reasoning_effort="{effort}"',
         ]
+        if effort:
+            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
         env = None
         if not read_only:
             # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.

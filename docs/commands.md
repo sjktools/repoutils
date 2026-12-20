@@ -76,8 +76,11 @@ To protect the separate Git checkout, repoutils clears extra writable roots and 
 Tools that write directly to `/tmp` instead of using `TMPDIR` may fail.
 With `--plan`, the same harness writes any new plan, and a current trusted plan from either harness can be reused.
 Pass `--model` to request a model or leave it to Codex.
-The footer records the requested Codex model when given.
-For Codex, `--effort` accepts `low`, `medium` (the default), `high` or `xhigh`, subject to model support.
+Omit `--effort` to use the Codex default or Antigravity’s usual `medium`.
+Plan and review footers show the Codex model and effort when available.
+For omitted settings, repoutils asks the local or guest Codex app server for an ephemeral thread’s settings and falls back to the model’s advertised default effort.
+This starts no model turn and a failed lookup does not prevent posting.
+For Codex, `--effort` accepts `low`, `medium`, `high` or `xhigh`, subject to model support.
 Only Antigravity accepts `--agy-cmd`, `--sandbox` and `--dangerously-skip-permissions`.
 Both agents require `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
 

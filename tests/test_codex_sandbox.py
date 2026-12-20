@@ -44,14 +44,19 @@ elif args[0] == "exec":
         tool.touch(mode=0o755)
         print("image startup", flush=True)
         sys.exit(subprocess.call(cmd, env={"PATH": str(root)}))
-    if cmd == [*codex, "app-server"]:
+    discovery = cmd[4:] == [*codex, "app-server"]
+    if discovery or cmd == [*codex, "app-server"]:
         assert "--stream" in args and "--no-stdin" not in args
-        for method in ("initialize", "initialized", "account/rateLimits/read"):
+        for method in ("initialize", "initialized", "thread/start" if discovery else "account/rateLimits/read"):
             request = json.loads(sys.stdin.readline())
             assert request["method"] == method
             if method == "initialized":
                 continue
             reply = {"id": request["id"], "result": {}}
+            if method == "thread/start":
+                assert "--workdir" in args and "/mnt/codex-auth/config.toml" in cmd[2]
+                assert request["params"]["ephemeral"]
+                reply["result"] = {"model":"guest-model","reasoningEffort":"high"}
             if method == "account/rateLimits/read":
                 assert request["params"] is None
                 errors = {"login": "401 Unauthorized", "revoked": "refresh_token_revoked",
@@ -255,3 +260,21 @@ def test_login_failure_stops_before_setup(tmp_path: Path, monkeypatch: pytest.Mo
     assert sum("--device-auth" in cmd for cmd in calls) == 1
     assert "setup step" not in str(calls)
     assert calls[-1][0] == "remove"
+
+
+def test_guest_defaults(tmp_path: Path) -> None:
+    script = tmp_path / "msb.py"
+    script.write_text(MSB)
+    result = issue_agent.run_agent_result(
+        tmp_path / "repo",
+        PROMPT,
+        harness="codex",
+        effort=None,
+        agy_cmd=[],
+        isolate=True,
+        msb_cmd=[sys.executable, str(script)],
+    )
+    assert result.model == issue_agent.AgentModel("guest-model", effort="high")
+    calls = _calls(tmp_path)
+    assert "model_reasoning_effort" not in str(calls)
+    assert calls[-2][-1] == "app-server" and calls[-1][0] == "remove"

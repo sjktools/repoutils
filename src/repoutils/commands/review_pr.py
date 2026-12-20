@@ -676,8 +676,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
-        default="medium",
-        help="Reasoning effort (max is agy only) (default: %(default)s)",
+        help="Reasoning effort (agy defaults to medium and alone supports max, Codex uses its own default)",
     )
     parser.add_argument(
         "--marker-name",
@@ -731,7 +730,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the generated review to stdout instead of posting to GitHub",
     )
-    return parser.parse_args(argv)
+    return issue_agent.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

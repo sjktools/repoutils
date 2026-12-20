@@ -291,6 +291,8 @@ class AgentModel(NamedTuple):
 
     id: str
     label: str | None = None
+    effort: str | None = None
+    requested: bool = False
 
 
 def query_model(
@@ -404,6 +406,13 @@ def add_harness_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def parse_agent_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    args = parser.parse_args(argv)
+    if args.harness == "agy" and args.effort is None:
+        args.effort = "medium"
+    return args
+
+
 def agent_name(harness: str) -> str:
     """The name that messages and commit messages give the agent run with ``harness``."""
     return "Codex" if harness == "codex" else "agy"
@@ -426,7 +435,9 @@ def codex_sandbox_note(*, read_only: bool) -> str:
 def log_run(args: argparse.Namespace) -> None:
     name = "Codex" if args.harness == "codex" else "Antigravity"
     location = ", isolated in microsandbox" if args.isolate else ""
-    print(f"Running {name} ({args.model or 'default'}, effort={args.effort}{location})...", file=sys.stderr)
+    print(
+        f"Running {name} ({args.model or 'default'}, effort={args.effort or 'default'}{location})...", file=sys.stderr
+    )
 
 
 def validate_harness(args: argparse.Namespace) -> None:
@@ -441,7 +452,7 @@ def validate_harness(args: argparse.Namespace) -> None:
 
 
 def run_agent(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
-    """``run_agent_result``'s response alone, without asking agy for its model."""
+    """``run_agent_result``'s response alone, without querying the harness for attribution."""
     return run_agent_result(repo_dir, prompt, ask_model=False, **kwargs).response
 
 
@@ -451,7 +462,7 @@ def run_agent_result(
     *,
     harness: str = "agy",
     model: str | None = None,
-    effort: str,
+    effort: str | None,
     agy_cmd: list[str],
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
@@ -464,7 +475,7 @@ def run_agent_result(
     ask_model: bool = True,
 ) -> AgentRun:
     """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
-    and the requested Codex model or the model reported by agy when ``ask_model`` is true.
+    and available model and effort information when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
@@ -494,9 +505,19 @@ def run_agent_result(
                 response = codex_sandbox.run(
                     sandbox_name, msb_cmd, executable=executable, model=model, effort=effort, read_only=read_only
                 )
+                probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
+                cwd = None
             else:
                 response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
-            return AgentRun(response, AgentModel(model) if model else None)
+                probe = ["codex", "app-server"]
+                cwd = repo_dir
+            if not ask_model:
+                return AgentRun(response, None)
+            resolved, level = codex_agent.discover(probe, cwd, model, effort)
+            info = AgentModel(resolved or "", effort=level, requested=bool(model)) if resolved or level else None
+            return AgentRun(response, info)
+
+        effort = effort or "medium"
 
         cmd = build_antigravity_command(
             prompt,

@@ -154,7 +154,7 @@ def generate_plan(
     ask_model: bool,
 ) -> tuple[str, str, issue_agent.AgentModel | None]:
     """Clone ``repo`` into a temporary directory, run the agent to generate a
-    plan, and return ``(plan_md, head_commit, model)``, asking agy for its model
+    plan, and return ``(plan_md, head_commit, model)``, querying the harness for attribution
     only if ``ask_model``."""
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
@@ -420,8 +420,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
-        default="medium",
-        help="Reasoning effort (max is agy only) (default: %(default)s)",
+        help="Reasoning effort (agy defaults to medium and alone supports max, Codex uses its own default)",
     )
     parser.add_argument(
         "--marker-name",
@@ -479,7 +478,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the generated plan to stdout instead of posting to GitHub",
     )
-    return parser.parse_args(argv)
+    return issue_agent.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

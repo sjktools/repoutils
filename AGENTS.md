@@ -64,6 +64,7 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   `src/repoutils/downstream_justfile.py` brings a downstream's `justfile` up to the standard when `downstream bump` bumps `repoutils` itself, using `just --dump --dump-format json` and text-only edits.
   `src/repoutils/downstream_prs.py` finds the open PRs of earlier `downstream bump --pr` runs, rebuilds one for the same version when it is behind its base and untouched, and closes or comments on earlier ones.
   A dev version's bump opens a draft test PR with its own marker and branch prefix, so a release's bump and a test bump never close or comment on each other's PRs.
+  It also lists the downstream's open `upgrade:<upstream repository name>` issues, which a release's bump PR closes, but a test PR never does.
   `src/repoutils/downstream_plan.py` is `downstream plan`, which works out the version a Bump downstream run bumps to from the event that started it.
   `src/repoutils/downstream_finish.py` is `downstream finish`, which waits for a bump PR's checks and re-runs failed jobs.
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.
@@ -328,6 +329,7 @@ Before it commits `actions.lock`, it checks the file with `gh actions-lock --ver
 That secret lives in the main-only `downstream` environment, and needs Contents and Pull requests write on each downstream.
 It also needs Workflows write on each downstream where the PR changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses repoutils' actions.
 It also needs Actions write, so that `downstream finish` can re-run failed jobs.
+On a private downstream, it also needs Issues read, so that `downstream bump` can find the upgrade issues.
 
 `bump-downstream.yml` also makes a test run when a Publish run that someone started by hand on `main` succeeds, with the dev version that the run published to TestPyPI.
 Its plan job works out that version with `repoutils downstream plan`, which shares its code with the `repoutils bump-version patch --dev <run ID>` that Publish's `Set dev version` step runs.

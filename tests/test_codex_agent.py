@@ -49,6 +49,8 @@ if args == ["app-server"]:
             result = {"model": req["params"].get("model", "host-model"), "reasoningEffort": os.getenv("LEVEL")}
         elif req["method"] == "model/list":
             result = {"data": [{"model":"other"}, {"model":"host-model","defaultReasoningEffort":"low"}]}
+            if "REPOUTILS_TEST_MODEL_LIST" in os.environ:
+                result = json.loads(os.environ["REPOUTILS_TEST_MODEL_LIST"])
         print(json.dumps({"id":req["id"],"result":result}), flush=True)
     sys.exit(0)
 if "workspace-write" in args:
@@ -276,3 +278,17 @@ def test_footer_probe_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, capsy
     assert result.response == "Final answer"
     assert "requested model `chosen`" in agent_comments.footer("review-pr", result.model, "codex")
     assert "private diagnostic" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "page", [{}, {"data": [{"model": "other", "defaultReasoningEffort": "high"}]}], ids=["missing-data", "no-match"]
+)
+def test_unknown_default_effort(repo: Path, monkeypatch: pytest.MonkeyPatch, page: dict[str, object]) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    monkeypatch.delenv("LEVEL", raising=False)
+    monkeypatch.setenv("REPOUTILS_TEST_MODEL_LIST", json.dumps(page))
+    result = issue_agent.run_agent_result(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
+    assert result.response == "Final answer"
+    footer = agent_comments.footer("review-pr", result.model, "codex")
+    assert "default model `host-model`" in footer
+    assert "effort" not in footer

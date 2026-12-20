@@ -1,0 +1,140 @@
+"""`implement-issue --review`: wait for the checks on the pull request that
+`implement-issue` opened to finish, whether they pass or fail, then review
+it with `review-pr`, using the same agent settings. Kept apart from the
+command for length. Stdlib-only, like every repoutils module."""
+
+import argparse
+import sys
+from time import monotonic
+
+from repoutils import dependabot_merge, github, pr_checks
+from repoutils.commands import review_pr
+from repoutils.workflow_summaries import positive
+
+# Seconds between reads of the checks.
+POLL = 20
+DEFAULT_TIMEOUT = 3600
+DEFAULT_QUIET_PERIOD = 60
+
+
+def review_argv(args: argparse.Namespace, pr_url: str) -> list[str]:
+    """The `review-pr` arguments that review pr_url with the agent settings
+    that implement-issue's args give. They leave out `--include-untrusted`, so
+    `review-pr` applies its own trust rules to the pull request and the issue."""
+    argv = ["--harness", args.harness, pr_url, "--isolate" if args.isolate else "--on-host"]
+    for option, value in (
+        ("--model", args.model),
+        ("--effort", args.effort),
+        ("--agy-cmd", args.agy_cmd),
+        ("--memory", args.memory),
+        ("--microsandbox-version", args.microsandbox_version),
+    ):
+        if value is not None:
+            argv += [option, value]
+    for command in args.setup or []:
+        argv += ["--setup", command]
+    for flag in ("no_setup", "sandbox", "dangerously_skip_permissions"):
+        if getattr(args, flag):
+            argv.append(f"--{flag.replace('_', '-')}")
+    return argv
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add --review and the options that set how long it waits for the checks."""
+    parser.add_argument(
+        "--review",
+        action="store_true",
+        help="Once the pull request's checks finish, pass or fail, review it with review-pr and the same agent "
+        "settings (not with --dry-run)",
+    )
+    parser.add_argument(
+        "--review-timeout",
+        type=positive,
+        metavar="SECONDS",
+        help=f"With --review, seconds to wait for the checks before failing (default: {DEFAULT_TIMEOUT})",
+    )
+    parser.add_argument(
+        "--review-quiet-period",
+        type=positive,
+        metavar="SECONDS",
+        help="With --review, seconds in which no check may appear or finish before the checks count as done, "
+        f"which is also how long it waits on a repository with no checks (default: {DEFAULT_QUIET_PERIOD})",
+    )
+
+
+def validate(args: argparse.Namespace) -> None:
+    """Reject the review options without --review, and arguments that
+    `review-pr` would refuse, before any network or clone work."""
+    if not args.review:
+        for option in ("review_timeout", "review_quiet_period"):
+            if getattr(args, option) is not None:
+                raise ValueError(f"--{option.replace('_', '-')} needs --review.")
+        return
+    # Any pull request URL will do, as only the arguments are checked.
+    review_pr.parse_args(review_argv(args, "https://github.com/o/r/pull/1"))
+
+
+def _head(repo: str, token: str, number: int) -> str:
+    """The head commit of pull request number, raising RuntimeError if it's no longer open."""
+    pull = github.request("GET", f"{github.API_URL}/repos/{repo}/pulls/{number}", token)
+    if pull["state"] != "open":
+        raise RuntimeError(f"{pull['html_url']} is no longer open, so there's nothing to review.")
+    return str(pull["head"]["sha"])
+
+
+def wait(
+    repo: str, token: str, number: int, *, base: str, timeout: float, quiet: float, interval: float = POLL
+) -> pr_checks.Outcome:
+    """The checks on pull request number once they've all finished, whether
+    they passed, failed or were skipped, or what it was still waiting for after
+    timeout seconds. It waits for the checks that base's rulesets require,
+    and allows a pull request that gets no checks. If the head moves, it waits
+    for the new head instead."""
+    deadline = monotonic() + timeout
+    required = pr_checks.required_checks(repo, token, base)
+    sha = _head(repo, token, number)
+    while True:
+        print(f"Waiting for the checks on {repo}#{number} at {sha}...", file=sys.stderr)
+        try:
+            return pr_checks.settle(
+                repo,
+                token,
+                sha,
+                lambda: _head(repo, token, number),
+                required=required,
+                expected=set(),
+                interval=interval,
+                quiet=quiet,
+                deadline=deadline,
+                stop_on_failure=False,
+                allow_none=True,
+            )
+        except pr_checks.HeadChanged as e:
+            print(f"{repo}#{number} moved: {e}", file=sys.stderr)
+            sha = _head(repo, token, number)
+
+
+def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url: str, base: str) -> int:
+    """Wait for the checks on the pull request at url, then run `review-pr`
+    on it, and return its exit code, or 1 if the checks don't finish in time."""
+    timeout = args.review_timeout or DEFAULT_TIMEOUT
+    quiet = args.review_quiet_period or DEFAULT_QUIET_PERIOD
+    outcome = wait(repo, token, number, base=base, timeout=timeout, quiet=quiet)
+    if outcome.timed_out:
+        print(
+            f"Gave up after {timeout:g} seconds waiting for {', '.join(outcome.waiting)} on {url} at {outcome.sha}, "
+            f"so didn't review it. The pull request is still open; run `{review_pr.PROG}` on it later.",
+            file=sys.stderr,
+        )
+        return 1
+    if outcome.failed:
+        print(f"Reviewing {url} although these checks failed:", file=sys.stderr)
+        dependabot_merge.print_checks(outcome.failed)
+    elif outcome.checks:
+        print(f"All {len(outcome.checks)} checks passed on {url}.", file=sys.stderr)
+    else:
+        print(f"No checks ran on {url}.", file=sys.stderr)
+    code = review_pr.main(review_argv(args, url))
+    if code:
+        print(f"Reviewing {url} failed. The pull request is still open.", file=sys.stderr)
+    return code

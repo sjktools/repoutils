@@ -16,7 +16,10 @@ than the repository's owner, members and collaborators, and leaves out comments
 from anyone other than those people and the bots that ``[tool.repoutils.agy]
 trusted-bots`` names (by default ``github-actions[bot]``). It refuses an issue that
 an open pull request closes or mentions, unless given ``--force``. If a step fails
-once the agent has started, it keeps the copy the agent worked on, and prints where."""
+once the agent has started, it keeps the copy the agent worked on, and prints where.
+
+With ``--review``, it then waits for the pull request's checks to finish, pass
+or fail, and reviews it with ``review-pr`` and the same agent settings."""
 
 import argparse
 import os
@@ -28,7 +31,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from repoutils import agent_changes, agent_output, agent_trust, checkout, github, issue_agent, pull_request
+from repoutils import (
+    agent_changes,
+    agent_output,
+    agent_trust,
+    checkout,
+    github,
+    implement_review,
+    issue_agent,
+    pull_request,
+)
 from repoutils.commands import agy_sandbox, plan_issue
 from repoutils.docstrings import summary
 
@@ -200,6 +212,7 @@ def _run(args: argparse.Namespace) -> int:
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value < 1:
             raise ValueError(f"{option} must be at least 1.")
+    implement_review.validate(args)
     branch = f"{args.branch_prefix}{number}"
     token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
 
@@ -319,10 +332,15 @@ def _run(args: argparse.Namespace) -> int:
     tmp_dir.cleanup()
 
     if args.dry_run:
+        if args.review:
+            print("Not reviewing, as --dry-run opened no pull request.", file=sys.stderr)
         return 0
     url = pull_request.create(repo, token, branch=branch, base=base, title=title, body=body, draft=not args.ready)
     print(f"Opened {url} for {repo}#{number}.")
-    return 0
+    if not args.review:
+        return 0
+    _, pr_number = issue_agent.parse_pr_url(url)
+    return implement_review.review(args, repo, token, number=pr_number, url=url, base=base)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -412,6 +430,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Prefix of the branch, which ends with the issue's number (default: %(default)s)",
     )
     parser.add_argument("--ready", action="store_true", help="Open the pull request ready for review, not as a draft")
+    implement_review.add_arguments(parser)
     parser.add_argument(
         "--dry-run",
         action="store_true",

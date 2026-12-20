@@ -102,6 +102,13 @@ jobs:
            scrub works, so say that the scrub itself is unverified.
         6. Note anything in the workflow that looks likely to stop a normal review working.
 
+        Run all Bash commands one at a time, not in parallel. If a Bash call fails before
+        it starts with a `bwrap` missing-path error on any path (such as `Can't get type of
+        source ...`, `Can't find source path ...`, or `Can't bind mount ... No such file or
+        directory`), it is Claude Code issue 94008: retry the same command once, and if the
+        retry succeeds, don't report it as a problem or as a sandbox startup failure. If
+        the retry also fails, report it as a problem.
+
         Your final message is posted as a comment on the PR, so make it a short Markdown
         report with no heading, as the workflow adds one: a table of each check with pass,
         fail or skipped, then any problems found.

@@ -1,8 +1,8 @@
 """Check that the root AGENTS.md is no larger than Codex reads.
 
-Codex reads at most 32,768 bytes of a project's AGENTS.md files (its
-``project_doc_max_bytes`` setting), and silently leaves out the rest, so an
-agent works without the instructions at the end of a larger file. This fails if
+Codex loads at most 32,768 bytes of a project's AGENTS.md files, root first
+(its ``project_doc_max_bytes`` setting), and cuts off the rest, so an agent
+works without the instructions at the end of a larger file. This fails if
 AGENTS.md in the current directory is over that limit, giving its size, and
 passes if the file is within it or absent. It never shortens the file: move
 material that only some changes need into topic documents, and link to each

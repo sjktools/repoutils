@@ -1,0 +1,74 @@
+from pathlib import Path
+
+import pytest
+
+from repoutils.commands import check_agents_md
+from repoutils.commands.check_agents_md import LIMIT
+
+
+def test_limit_is_codex_default() -> None:
+    assert LIMIT == 32_768
+
+
+def test_missing_file_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert check_agents_md.main(root=tmp_path) == 0
+    assert capsys.readouterr().out == "No AGENTS.md, so nothing to check.\n"
+
+
+def test_exactly_the_limit_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * LIMIT)
+    assert check_agents_md.main(root=tmp_path) == 0
+    assert capsys.readouterr().out == "AGENTS.md is 32,768 bytes, within the 32,768-byte limit that Codex reads.\n"
+
+
+def test_one_byte_over_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * (LIMIT + 1))
+    assert check_agents_md.main(root=tmp_path) == 1
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "AGENTS.md is 32,769 bytes, over the 32,768-byte limit that Codex reads, "
+        "so Codex leaves out its last 1 bytes.\n"
+    )
+    assert "topic documents" in out
+    # It never shortens the file.
+    assert (tmp_path / "AGENTS.md").stat().st_size == LIMIT + 1
+
+
+def test_counts_bytes_not_characters(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 8,193 four-byte characters: within the limit in characters, over it in bytes.
+    text = "\U0001f600" * (LIMIT // 4 + 1)
+    assert len(text) < LIMIT
+    (tmp_path / "AGENTS.md").write_text(text, encoding="utf-8")
+    assert check_agents_md.main(root=tmp_path) == 1
+    assert "AGENTS.md is 32,772 bytes" in capsys.readouterr().out
+
+    (tmp_path / "AGENTS.md").write_text("é" * (LIMIT // 2), encoding="utf-8")
+    assert check_agents_md.main(root=tmp_path) == 0
+
+
+def test_exit_zero_forgives_size_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * (LIMIT + 1))
+    assert check_agents_md.main(exit_zero=True, root=tmp_path) == 0
+    assert "over the 32,768-byte limit" in capsys.readouterr().out
+
+    (tmp_path / "AGENTS.md").unlink()
+    (tmp_path / "AGENTS.md").mkdir()
+    assert check_agents_md.main(exit_zero=True, root=tmp_path) == 1
+    assert capsys.readouterr().out.startswith("Can't read AGENTS.md: ")
+
+
+def test_follows_a_symlink(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "docs.md").write_bytes(b"x" * (LIMIT + 1))
+    (tmp_path / "AGENTS.md").symlink_to("docs.md")
+    assert check_agents_md.main(root=tmp_path) == 1
+    capsys.readouterr()
+
+
+def test_run_reads_the_current_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * (LIMIT + 1))
+    assert check_agents_md.run([]) == 1
+    assert check_agents_md.run(["--exit-zero"]) == 0
+    capsys.readouterr()

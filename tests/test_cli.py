@@ -147,6 +147,7 @@ def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         (["check-workflows"], "standard workflows"),
         (["check-dependabot"], "standard updates"),
         (["check-build-hooks"], "configured as expected"),
+        (["check-agents-md"], "within the 32,768-byte limit"),
     ],
 )
 def test_repo_checks(

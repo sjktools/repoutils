@@ -140,7 +140,7 @@ secret-protection = true
 push-protection = true
 immutable-releases = true
 
-# The secrets `repoutils secrets` checks the repository has (see AGENTS.md).
+# The secrets `repoutils secrets` checks the repository has (see docs/development/ci.md).
 [tool.repoutils.secrets]
 actions = ["CLAUDE_CODE_OAUTH_TOKEN"]
 dependabot = ["DEPENDABOT_FIX_TOKEN"]

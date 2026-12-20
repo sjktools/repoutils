@@ -456,6 +456,14 @@ check-build-hooks:
 """,
     ),
     _recipe(
+        "check-agents-md",
+        """
+# Check that AGENTS.md is no larger than the 32 KiB that Codex reads
+check-agents-md:
+    uv run repoutils check-agents-md
+""",
+    ),
+    _recipe(
         "secrets-export-test",
         """
 # Check `secrets export` round-trips made-up secrets through age (on the PATH), also encrypting to the GitHub key given as USER/SHA256:FINGERPRINT
@@ -548,7 +556,8 @@ requirements-fix:
         "# Run all checks, without fixing anything or running tests",
         "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
-        " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks lock-platforms-check"
+        " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks"
+        " check-agents-md lock-platforms-check"
         " requirements-check screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(

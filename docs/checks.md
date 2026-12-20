@@ -105,6 +105,22 @@ The command does not check these links:
 - the `#` part of a link to a file that is not Markdown, such as `src/cli.py#L10`
 - the `#` part of a link with a query, such as `README.md?plain=1#L10`
 
+## AGENTS.md size
+
+Codex reads at most 32,768 bytes of the `AGENTS.md` files of a project, which is the default of its `project_doc_max_bytes` setting.
+It leaves out the rest without a warning, so an agent works without the instructions at the end of a larger file.
+`repoutils check-agents-md` fails if the root `AGENTS.md` is larger than that limit, and prints the size of the file and the limit.
+It passes if the file is at most 32,768 bytes, or if there is no `AGENTS.md`.
+It counts bytes and not characters, so a character outside ASCII counts as two to four bytes.
+
+The command never shortens the file.
+To bring the file under the limit, move material that only some changes need into topic documents, such as one for the modules and one for CI and releases.
+Link to each topic document from `AGENTS.md`, and say when an agent should read it.
+This repository's own `AGENTS.md` does this with the documents in [`docs/development/`](development/).
+
+The standard `check-agents-md` justfile recipe runs the command as part of `just check`.
+When `downstream bump` brings a project up to a version of `repoutils` with this recipe, it adds the recipe, so the bump pull request fails until the `AGENTS.md` of the project is small enough.
+
 ## Justfile
 
 `repoutils check-justfile` checks the justfile in the current directory against the standard justfile of `repoutils`.

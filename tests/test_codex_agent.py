@@ -140,10 +140,11 @@ def test_codex(
     footer = agent_comments.footer("plan-issue", result.model, "codex")
     assert "Codex" in footer
     assert ("requested model `test-model`" in footer) == read_only
-    assert "effort `high`" in footer
+    assert "requested effort `high`" in footer
     if read_only:
         assert not (repo / "params").exists()
     else:
+        assert "default model `host-model`" in footer
         assert json.loads((repo / "params").read_text())["config"] == {"model_reasoning_effort": "high"}
     captured = capsys.readouterr()
     assert not captured.out
@@ -265,7 +266,7 @@ def test_host_defaults(repo: Path, monkeypatch: pytest.MonkeyPatch, level: str |
     assert "--model" not in args and "model_reasoning_effort" not in args
     assert json.loads((repo / "params").read_text()) == {"ephemeral": True, "sandbox": "read-only"}
     footer = agent_comments.footer("review-pr", result.model, "codex")
-    assert f"model `host-model`, effort `{level or 'low'}`" in footer
+    assert f"default model `host-model`, default effort `{level or 'low'}`" in footer
 
 
 def test_footer_probe_failure(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

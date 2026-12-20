@@ -292,7 +292,8 @@ class AgentModel(NamedTuple):
     id: str
     label: str | None = None
     effort: str | None = None
-    requested: bool = False
+    model_requested: bool = False
+    effort_requested: bool = False
 
 
 def query_model(
@@ -514,7 +515,11 @@ def run_agent_result(
             if not ask_model:
                 return AgentRun(response, None)
             resolved, level = codex_agent.discover(probe, cwd, model, effort)
-            info = AgentModel(resolved or "", effort=level, requested=bool(model)) if resolved or level else None
+            info = (
+                AgentModel(resolved or "", effort=level, model_requested=bool(model), effort_requested=bool(effort))
+                if resolved or level
+                else None
+            )
             return AgentRun(response, info)
 
         effort = effort or "medium"

@@ -16,6 +16,7 @@ marked for it."""
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,17 +47,22 @@ def remove_git_entries(work: Path) -> list[str]:
     case (as macOS's file system ignores case), and return their paths
     relative to work. Never follows a link."""
     removed: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(work):
+
+    # A surviving guest could rename a parent after enumeration. Only use the
+    # path for reporting. Both deletion operations stay relative to the open parent.
+    def fail(error: OSError) -> None:
+        raise error
+
+    for dirpath, dirnames, filenames, parent in os.fwalk(work, onerror=fail, follow_symlinks=False):
         base = Path(dirpath)
         for name in [*dirnames, *filenames]:
             if name.lower() != ".git":
                 continue
-            path = base / name
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
+            if stat.S_ISDIR(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
+                shutil.rmtree(name, dir_fd=parent)
             else:
-                path.unlink()
-            removed.append(path.relative_to(work).as_posix())
+                os.unlink(name, dir_fd=parent)
+            removed.append((base / name).relative_to(work).as_posix())
         # Don't walk into a directory just deleted.
         dirnames[:] = [name for name in dirnames if name.lower() != ".git"]
     return removed

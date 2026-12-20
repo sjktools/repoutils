@@ -77,9 +77,10 @@ Tools that write directly to `/tmp` instead of using `TMPDIR` may fail.
 With `--plan`, the same harness writes any new plan, and a current trusted plan from either harness can be reused.
 Pass `--model` to request a model or leave it to Codex.
 Omit `--effort` to use the Codex default or Antigravity’s usual `medium`.
-Plan and review footers show the Codex model and effort when available.
+Plan and review footers label each setting as requested or default when available.
 For omitted settings, repoutils asks the local or guest Codex app server for an ephemeral thread’s settings and falls back to the model’s advertised default effort.
-This starts no model turn and a failed lookup does not prevent posting.
+The lookup reports defaults at the time of the query and cannot confirm which settings the completed turn used.
+It starts no model turn and a failed lookup does not prevent posting.
 For Codex, `--effort` accepts `low`, `medium`, `high` or `xhigh`, subject to model support.
 Only Antigravity accepts `--agy-cmd`, `--sandbox` and `--dangerously-skip-permissions`.
 Both agents require `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
@@ -159,7 +160,7 @@ repoutils implement-issue https://github.com/owner/repo/issues/7 --harness codex
 Expect both read-only checks and the writable export check to print their confirmation before Codex starts.
 Check that each run streams progress and prints the plan, review or proposed diff without posting or pushing.
 With a fresh volume, expect one device sign-in on the first command and no further prompts while the login stays valid.
-The last command should start two VMs and pass the unposted plan into implementation.
+The `implement-issue --plan --replan` example should start two VMs and pass the unposted plan into implementation.
 Check `uvx microsandbox list` for leftover VMs after each run.
 
 ## Pull request reporting

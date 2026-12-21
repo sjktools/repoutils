@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_trust, github, issue_agent, pull_request
+from repoutils import agent_trust, github, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
 
@@ -909,3 +909,40 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     assert len(posted) == 1
     assert "## Saved Plan" in posted[0]
     assert "impl failed" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_review_waits_and_reviews_the_new_pull_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, []))
+    monkeypatch.setattr(pull_request, "create", lambda *a, **kw: "https://github.com/o/r/pull/8")
+    reviewed: list[dict[str, Any]] = []
+
+    def fake_review(args: Any, repo: str, token: str, **kw: Any) -> int:
+        reviewed.append({"repo": repo, "token": token, "timeout": args.review_timeout, **kw})
+        return 3
+
+    monkeypatch.setattr(implement_review, "review", fake_review)
+    assert implement_issue.main([URL, "--on-host", "--review", "--review-timeout", "90"]) == 3
+    # It prints the URL before it waits.
+    assert capsys.readouterr().out == "Opened https://github.com/o/r/pull/8 for o/r#7.\n"
+    assert reviewed == [
+        {
+            "repo": "o/r",
+            "token": "tok",
+            "timeout": 90,
+            "number": 8,
+            "url": "https://github.com/o/r/pull/8",
+        }
+    ]
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+def test_main_review_skips_on_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, []))
+    monkeypatch.setattr(
+        implement_review, "review", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not review"))
+    )
+    assert implement_issue.main([URL, "--on-host", "--review", "--dry-run"]) == 0
+    assert "Not reviewing, as --dry-run opened no pull request." in capsys.readouterr().err

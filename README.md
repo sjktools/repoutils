@@ -46,6 +46,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-justfile`](docs/commands.md#check-justfile) | Fails unless the justfile has the standard recipes for the features of the project, and their dependencies. |
 | [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names, their jobs and the `repoutils` actions that they use. |
 | [`check-build-hooks`](docs/commands.md#check-build-hooks) | Fails unless `pyproject.toml` enables and configures the hatchling build hooks of `repoutils`. |
+| [`check-agents-md`](docs/commands.md#check-agents-md) | Fails if the root `AGENTS.md` is larger than the 32 KiB that Codex reads. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |
 
 ### GitHub Actions workflows
@@ -100,7 +101,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | Command | What it does |
 | --- | --- |
 | [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy` or Codex, and posts it as a comment on the issue. Unless you pass `--include-untrusted`, it accepts issues only from owners, members and collaborators and omits comments from untrusted authors. |
-| [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy` or Codex, and opens a draft pull request that closes the issue. |
+| [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy` or Codex, and opens a draft pull request that closes the issue. With `--review`, it then reviews the pull request with `review-pr` once its checks finish. |
 
 ### GitHub repository
 

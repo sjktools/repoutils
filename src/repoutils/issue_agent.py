@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 from repoutils import codex_agent, codex_sandbox, github
-from repoutils.commands import agy_sandbox
+from repoutils.commands import agy_sandbox, check_agents_md
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 PR_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/pull/(\d+)(?:/(?:files|commits|checks))?/?$")
@@ -474,13 +474,17 @@ def run_agent_result(
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
     ask_model: bool = True,
+    trusted_config: bool = True,
 ) -> AgentRun:
     """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
     and available model and effort information when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
+    Codex gets ``repo_dir``'s ``[tool.repoutils.agents-md] max-bytes`` only if ``trusted_config``.
     """
+    # Read before any VM starts, so a bad setting fails first. Discovery takes no turn, so it needs none.
+    doc_limit = check_agents_md.codex_limit(repo_dir) if harness == "codex" and trusted_config else None
     with contextlib.ExitStack() as stack:
         sandbox_name = executable = None
         if isolate:
@@ -504,12 +508,20 @@ def run_agent_result(
             if sandbox_name is not None:
                 assert executable is not None
                 response = codex_sandbox.run(
-                    sandbox_name, msb_cmd, executable=executable, model=model, effort=effort, read_only=read_only
+                    sandbox_name,
+                    msb_cmd,
+                    executable=executable,
+                    model=model,
+                    effort=effort,
+                    read_only=read_only,
+                    project_doc_max_bytes=doc_limit,
                 )
                 probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
                 cwd = None
             else:
-                response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
+                response = codex_agent.run(
+                    repo_dir, prompt, model=model, effort=effort, read_only=read_only, project_doc_max_bytes=doc_limit
+                )
                 probe = ["codex", "app-server"]
                 cwd = repo_dir
             if not ask_model:

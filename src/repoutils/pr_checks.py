@@ -1,7 +1,8 @@
 """The checks on a commit, for the commands that wait for them: `downstream
-finish` and `dependabot-merge`. It reads the checks that a branch's
-rulesets require, lists the check runs and commit statuses on a commit,
-waits for them to finish, and re-runs failed GitHub Actions jobs.
+finish`, `dependabot-merge` and `implement-issue --review`. It reads the
+checks that a branch's rulesets require, lists the check runs and commit
+statuses on a commit, waits for them to finish, and re-runs failed GitHub
+Actions jobs.
 Stdlib-only, like every repoutils module."""
 
 import sys

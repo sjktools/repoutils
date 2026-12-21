@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
@@ -112,6 +112,21 @@ def run(
 
 def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, source: IO[bytes] | int) -> str | None:
     """Require a completed JSON turn and a successful process, locally or through msb exec."""
+    turn, status = read_output(cmd, cwd=cwd, env=env, source=source, read=_progress)
+    turn.check(status)
+    return turn.answer
+
+
+def read_output[T](
+    cmd: list[str],
+    *,
+    cwd: Path | None,
+    env: dict[str, str] | None,
+    source: IO[bytes] | int,
+    read: Callable[[Iterable[bytes]], T],
+) -> tuple[T, int]:
+    """Run ``cmd``, pass its stdout's lines to ``read`` as they come, and return what ``read`` returns and
+    the exit status. If ``read`` raises, stop ``cmd`` (killing it if it doesn't exit within 5 seconds)."""
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=source, stdout=subprocess.PIPE)
     except FileNotFoundError as exc:
@@ -119,7 +134,7 @@ def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, sour
     with proc:
         assert proc.stdout is not None
         try:
-            turn = _progress(proc.stdout)
+            parsed = read(proc.stdout)
             status = proc.wait()
         except BaseException:
             proc.terminate()
@@ -128,8 +143,7 @@ def stream(cmd: list[str], *, cwd: Path | None, env: dict[str, str] | None, sour
             except subprocess.TimeoutExpired:
                 proc.kill()
             raise
-    turn.check(status)
-    return turn.answer
+    return parsed, status
 
 
 class _Turn(NamedTuple):

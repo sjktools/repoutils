@@ -29,7 +29,7 @@ from repoutils import github
 DEFAULT_WORKFLOW = "inspect-secrets.yml"
 # The workflow input that takes the secret names set at each level.
 SECRET_NAMES_INPUT = "secret-names"
-# The prefix of the artifacts that hold a run's step summaries (see AGENTS.md).
+# The prefix of the artifacts that hold a run's step summaries (see docs/development/ci.md).
 ARTIFACT_PREFIX = "step-summaries-"
 PER_PAGE = 100
 # How long a run just dispatched can answer 404 before GitHub serves it, and

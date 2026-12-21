@@ -46,6 +46,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-justfile`](docs/commands.md#check-justfile) | Fails unless the justfile has the standard recipes for the features of the project, and their dependencies. |
 | [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names, their jobs and the `repoutils` actions that they use. |
 | [`check-build-hooks`](docs/commands.md#check-build-hooks) | Fails unless `pyproject.toml` enables and configures the hatchling build hooks of `repoutils`. |
+| [`check-agents-md`](docs/commands.md#check-agents-md) | Fails if the root `AGENTS.md` is larger than the 32 KiB that Codex reads. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |
 
 ### GitHub Actions workflows
@@ -73,7 +74,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`dependabot-uv`](docs/commands.md#dependabot-uv) | Prints the `uv` version of Dependabot, checks the project against it, or bumps the project to it. |
 | [`check-dependabot`](docs/commands.md#check-dependabot) | Fails unless `.github/dependabot.yml` has the standard updates, each with the required labels, ignores and groups. |
 | [`dependabot-merge`](docs/commands.md#dependabot-merge) | Syncs the open Dependabot pull requests with the default branch and squash-merges the ready ones, one at a time. |
-| [`downstream`](docs/commands.md#downstream) | Lists the downstream repositories of this package, or bumps one downstream project to a release of this package (with `--pr`, in a pull request). |
+| [`downstream`](docs/commands.md#downstream) | Lists the downstream repositories of this package, bumps one downstream project to a release or a dev version of this package (with `--pr`, in a pull request), or makes sure that each downstream project has an open upgrade issue. |
 
 ### Pinned GitHub releases
 

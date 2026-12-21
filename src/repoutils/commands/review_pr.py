@@ -648,6 +648,8 @@ def _run(args: argparse.Namespace) -> int:
             setup=setup,
             memory=memory,
             msb_cmd=msb_cmd,
+            # Nor does its [tool.repoutils.agents-md] max-bytes.
+            trusted_config=not args.include_untrusted,
             # A dry run prints no footer.
             ask_model=not args.dry_run,
         )

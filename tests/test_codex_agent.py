@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from repoutils import agent_comments, issue_agent
+from repoutils import agent_comments, config, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
 
@@ -266,6 +266,7 @@ def test_host_defaults(repo: Path, monkeypatch: pytest.MonkeyPatch, level: str |
     result = issue_agent.run_agent_result(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
     args = (repo / "args").read_text()
     assert "--model" not in args and "model_reasoning_effort" not in args
+    assert "project_doc_max_bytes" not in args
     assert json.loads((repo / "params").read_text()) == {"ephemeral": True, "sandbox": "read-only"}
     footer = agent_comments.footer("review-pr", result.model, "codex")
     assert f"default model `host-model`, default effort `{level or 'low'}`" in footer
@@ -292,3 +293,25 @@ def test_unknown_default_effort(repo: Path, monkeypatch: pytest.MonkeyPatch, pag
     footer = agent_comments.footer("review-pr", result.model, "codex")
     assert "default model `host-model`" in footer
     assert "effort" not in footer
+
+
+def test_host_passes_raised_agents_md_limit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    (repo / "pyproject.toml").write_text("[tool.repoutils.agents-md]\nmax-bytes = 65536\n")
+    issue_agent.run_agent(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
+    args = json.loads((repo / "args").read_text())
+    assert args[args.index("project_doc_max_bytes=65536") - 1] == "-c"
+
+
+def test_host_bad_agents_md_limit_stops_before_codex(repo: Path) -> None:
+    (repo / "pyproject.toml").write_text("[tool.repoutils.agents-md]\nmax-bytes = 'big'\n")
+    with pytest.raises(config.ConfigError, match="max-bytes"):
+        issue_agent.run_agent(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
+    assert not (repo / "args").exists()
+
+
+def test_host_ignores_untrusted_agents_md_limit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    (repo / "pyproject.toml").write_text("[tool.repoutils.agents-md]\nmax-bytes = 'big'\n")
+    issue_agent.run_agent(repo, "prompt", harness="codex", effort=None, agy_cmd=[], trusted_config=False)
+    assert "project_doc_max_bytes" not in (repo / "args").read_text()

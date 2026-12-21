@@ -47,7 +47,15 @@ def discover(
     return model, effort
 
 
-def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, read_only: bool) -> str:
+def run(
+    repo_dir: Path,
+    prompt: str,
+    *,
+    model: str | None,
+    effort: str | None,
+    read_only: bool,
+    project_doc_max_bytes: int | None = None,
+) -> str:
     """Stream progress, keeping only the last message of a successful turn."""
     with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
         answer = Path(tmp) / "answer.md"
@@ -63,6 +71,8 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, r
         ]
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        if project_doc_max_bytes is not None:
+            cmd.extend(["-c", f"project_doc_max_bytes={project_doc_max_bytes}"])
         env = None
         if not read_only:
             # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.

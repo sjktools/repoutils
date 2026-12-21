@@ -147,6 +147,7 @@ def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         (["check-workflows"], "standard workflows"),
         (["check-dependabot"], "standard updates"),
         (["check-build-hooks"], "configured as expected"),
+        (["check-agents-md"], "within the 32,768-byte limit"),
     ],
 )
 def test_repo_checks(
@@ -182,7 +183,7 @@ def test_check_screenshots_dir(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         (["dependabot-uv"], "{show,check,bump}"),
         (["dependabot-merge", "--retries", "10"], "--retries"),
         (["github-releases"], "{check,bump}"),
-        (["downstream"], "{list,plan,bump,finish}"),
+        (["downstream"], "{list,plan,bump,finish,upgrade-issues}"),
         (["requirements-min-versions", "neither"], "{check,fix}"),
         (["check-attestations", "a", "b"], "[dist]"),
         (["labels"], "{check,ensure,dump}"),
@@ -283,6 +284,12 @@ def test_comment_posters(
             ["check-build-hooks", "--exit-zero"],
             "[tool.repoutils]\nfeatures = 'pypi-publication'\n",
             "[tool.repoutils] features must be a list of strings",
+            False,
+        ),
+        (
+            ["check-agents-md", "--exit-zero"],
+            "[tool.repoutils.agents-md]\nmax-bytes = 'big'\n",
+            "[tool.repoutils.agents-md] max-bytes must be a whole number, 0 or more",
             False,
         ),
         (

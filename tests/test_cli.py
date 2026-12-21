@@ -556,6 +556,11 @@ def test_claude_route(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
     assert capsys.readouterr().out == "review\n"
 
 
+def test_claude_self_test_prompt(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["claude-self-test-prompt", "--workflow", "claude.yml", "--pr", "3", "--base-ref", "main"]) == 0
+    assert "Pull request #3\n" in capsys.readouterr().out
+
+
 def test_comment_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("/autofix\n\n---\nfooter"))
     assert cli.main(["comment-command", "/autofix"]) == 0

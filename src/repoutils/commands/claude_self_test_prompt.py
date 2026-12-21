@@ -49,7 +49,9 @@ WORKFLOWS: dict[str, _Phrases] = {
 
 # The paragraph on Bash calls works around
 # https://github.com/anthropics/claude-code/issues/94008 (a bwrap placeholder
-# race between parallel calls), so drop it once that's fixed.
+# race between parallel calls), so drop it once that's fixed. The paragraph on
+# `$/` stops Claude reporting that syntax, which is newer than its training
+# data, as a problem.
 TEMPLATE = """\
 This is a self-test, not a normal {request}. Pull request #{pr}
 changes .github/workflows/{workflow}, and this run uses the PR's copy of that
@@ -63,6 +65,11 @@ fails before it starts with a `bwrap` missing-path error on any path (such as
 ... No such file or directory`), it is Claude Code issue 94008: retry the same
 command once, and if the retry succeeds, don't report it as a problem or as a
 sandbox startup failure. If the retry also fails, report it as a problem.
+
+A `uses:` value that starts with `$/`, such as `$/.github/actions/post-comment`,
+is valid. It is GitHub Actions syntax from 2026, newer than your training data,
+that names an action in the workflow's own repository at the workflow's own
+commit. Don't report it as a problem.
 
 Don't review the PR's code and don't change any files. Instead, check that your
 environment {intends}:

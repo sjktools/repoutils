@@ -12,6 +12,7 @@ def test_prompt_names_workflow_pr_and_base(workflow: str) -> None:
     assert f"1. Read the PR's copy of .github/workflows/{workflow}.\n" in text
     assert "`git diff --stat origin/develop...HEAD`" in text
     assert "issue 94008" in text
+    assert "A `uses:` value that starts with `$/`" in text
     assert "{" not in text
     assert text.endswith("fail or skipped, then any problems found.\n")
 

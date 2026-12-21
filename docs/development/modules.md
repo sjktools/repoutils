@@ -56,7 +56,7 @@ This page describes what each module of repoutils does, for contributors and cod
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.
 - `src/repoutils/coverage_status.py` writes and parses the descriptions of the project and patch coverage commit statuses (`coverage/project` and `coverage/patch` unless `[tool.repoutils.coverage]` renames them), and posts and reads those statuses.
   `post-coverage-status`, `post-patch-coverage` and `wait-for-base-coverage` share it.
-- `src/repoutils/pr_checks.py` holds the check reading and waiting that `downstream finish` and `dependabot-merge` share.
+- `src/repoutils/pr_checks.py` holds the check reading and waiting that `downstream finish`, `dependabot-merge` and `implement-issue --review` share.
   It reads the checks that a branch's rulesets require, lists a commit's check runs and statuses, waits for them to settle, and re-runs failed Actions jobs.
   It reads a commit's check runs from GraphQL's `statusCheckRollup`, as `gh pr checks` does, since the REST API also lists check runs that GitHub doesn't count as checks (such as Copilot code review's).
 - `src/repoutils/dependabot_merge.py` is `dependabot-merge`'s reads and changes of the PRs (its listing, reviews, sync, PR Fixes run and squash merge), kept apart from the command for length.
@@ -82,6 +82,7 @@ This page describes what each module of repoutils does, for contributors and cod
   When `uv.lock` exists, they also install uv at `[tool.uv] required-version`'s minimum, as the image's uv may be older, and run `uv sync --locked`.
   `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
   That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
+- `src/repoutils/implement_review.py` is `implement-issue --review`, which waits for the checks on the new PR with `pr_checks.settle()` and then runs `review-pr` with the same agent settings, kept apart from the command for length.
 - `src/repoutils/agent_output.py` extracts delimited Markdown sections from agy's output and rewrites local `file://` URLs into repository-relative inline code, shared by `implement-issue` and `review-pr`.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
   agy works on a copy of the checkout's files without `.git`.

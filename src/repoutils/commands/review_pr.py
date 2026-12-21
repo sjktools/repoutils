@@ -39,6 +39,7 @@ from repoutils import agent_comments, agent_output, agent_trust, checkout, confi
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
+_FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 PROG = "repoutils review-pr"
 DEFAULT_MARKER_NAME = "pr-review"
 REVIEW_COMMIT_KIND = "review-commit"
@@ -465,9 +466,18 @@ def build_prompt(
     )
 
 
-def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> tuple[str, str]:
+def _check_head(repo: str, number: int, head_sha: str, expect_head: str | None) -> None:
+    """Raise RuntimeError if ``expect_head`` is given and isn't ``head_sha``."""
+    if expect_head is not None and head_sha != expect_head:
+        raise RuntimeError(f"{repo}#{number}'s head is {head_sha}, not the --expect-head {expect_head}.")
+
+
+def _checkout_pr(
+    repo: str, number: int, pr: dict[str, Any], repo_dir: Path, expect_head: str | None = None
+) -> tuple[str, str]:
     """Clone ``repo`` into ``repo_dir`` (with every branch, the base included), check out the PR head
-    detached, and return ``(head_sha, merge_base)``."""
+    detached, and return ``(head_sha, merge_base)``. Raise RuntimeError if
+    ``expect_head`` is given and the head checked out isn't it."""
     env = checkout.git_env()
     print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
     # --origin, as the fetch below needs that name whatever clone.defaultRemoteName says.
@@ -478,6 +488,7 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
     issue_agent.run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=repo_dir, env=env)
 
     head_sha = issue_agent.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo_dir, env=env).stdout.strip()
+    _check_head(repo, number, head_sha, expect_head)
     expected = pr["head"]["sha"]
     if head_sha != expected:
         print(
@@ -500,9 +511,8 @@ def _checkout_pr(repo: str, number: int, pr: dict[str, Any], repo_dir: Path) -> 
     return head_sha, merge_base
 
 
-def _run(args: argparse.Namespace) -> int:
-    issue_agent.validate_harness(args)
-    repo, number = issue_agent.parse_pr_url(args.pr_url)
+def validate_untrusted(args: argparse.Namespace) -> None:
+    """Reject --include-untrusted without --isolate, or without --no-setup or --setup."""
     if args.include_untrusted and not args.isolate:
         # The agent may run pull request code with host credentials.
         raise ValueError("--include-untrusted needs --isolate, as the agent may run the pull request's code.")
@@ -511,11 +521,19 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError(
             "--include-untrusted needs --no-setup or --setup, as the default setup comes from the pull request."
         )
+
+
+def _run(args: argparse.Namespace) -> int:
+    issue_agent.validate_harness(args)
+    repo, number = issue_agent.parse_pr_url(args.pr_url)
+    validate_untrusted(args)
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")
     if not agy_cmd:
         raise ValueError("--agy-cmd must not be empty.")
+    if args.expect_head is not None and not _FULL_SHA.fullmatch(args.expect_head):
+        raise ValueError("--expect-head must be a full commit SHA in lowercase hex.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
     agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
@@ -526,6 +544,8 @@ def _run(args: argparse.Namespace) -> int:
     print(f"Checking pull request {repo}#{number}...", file=sys.stderr)
     read_at = read_time()
     pr, comments, reviews, review_comments = fetch_open_pr(repo, number, token)
+    # Before cloning, and again once checked out, as the head may move in between.
+    _check_head(repo, number, str(pr["head"]["sha"]), args.expect_head)
     trusted_bots = agent_trust.repo_trusted_bots(repo, token, default=DEFAULT_TRUSTED_BOTS)
     prompt_comments = agent_trust.prompt_comments(
         repo,
@@ -589,7 +609,7 @@ def _run(args: argparse.Namespace) -> int:
 
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
         repo_dir = Path(tmp) / "repo"
-        head_sha, merge_base = _checkout_pr(repo, number, pr, repo_dir)
+        head_sha, merge_base = _checkout_pr(repo, number, pr, repo_dir, args.expect_head)
         base_ref = str(pr["base"]["ref"])
         pr_context = format_pr_context(
             pr,
@@ -733,6 +753,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Review a pull request opened by someone who isn't an owner, member or collaborator, "
         "and include comments and reviews from untrusted authors and bots (needs --isolate, "
         "and --no-setup or --setup, as the default setup comes from the pull request)",
+    )
+    parser.add_argument(
+        "--expect-head",
+        metavar="SHA",
+        help="Refuse to review unless the pull request's head is this full commit SHA, "
+        "such as the commit whose checks the caller waited for",
     )
     parser.add_argument(
         "--dry-run",

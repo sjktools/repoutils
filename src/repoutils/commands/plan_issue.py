@@ -54,7 +54,7 @@ def format_plan_comment(
     plan_md: str,
     *,
     model: issue_agent.AgentModel | None = None,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
     command: str = "plan-issue",
 ) -> str:
     """Format a plan comment body with its marker, recorded commit SHA, and a
@@ -274,9 +274,13 @@ def ensure_plan(
 
 
 def build_prompt(
-    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+    issue_context: str,
+    *,
+    dev_env_installed: bool = False,
+    harness: str = issue_agent.DEFAULT_HARNESS,
+    isolate: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "

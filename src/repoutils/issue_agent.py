@@ -340,15 +340,21 @@ def query_model(
     return None
 
 
+CreateVm = Callable[[str, list[str], Path, Sequence[str]], list[str]]
+"""Builds the command that creates VM ``name`` with ``options``, given the prompt's file and ``msb_cmd``."""
+PrepareVm = Callable[[str, Sequence[str]], str | None]
+"""Checks VM ``name`` before setup, returning the guest executable's path if the harness needs one."""
+
+
 @contextlib.contextmanager
 def isolated_sandbox(
     repo_dir: Path,
     *,
     name_prefix: str,
     read_only: bool,
-    create_vm: Callable[[str, list[str], Path | None, Sequence[str]], list[str]],
-    prepare_vm: Callable[[str, Sequence[str]], str | None] | None = None,
-    prompt_file: Path | None = None,
+    create_vm: CreateVm,
+    prompt_file: Path,
+    prepare_vm: PrepareVm | None = None,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
@@ -356,7 +362,8 @@ def isolated_sandbox(
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
     command in it with ``sh -c``, yield its name and optional guest executable path,
-    then remove it. ``msb_cmd`` runs microsandbox."""
+    then remove it. ``create_vm`` builds the create command, and may mount
+    ``prompt_file``, which holds the prompt. ``msb_cmd`` runs microsandbox."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
@@ -434,14 +441,13 @@ class Harness(NamedTuple):
     format_footer_model: Callable[[AgentModel | None], str]
     run: Callable[[AgentRunContext], str]
     resolve_model: Callable[[AgentRunContext], AgentModel | None]
-    create_vm: Callable[[str, list[str], Path | None, Sequence[str]], list[str]]
+    create_vm: CreateVm
     default_effort: str | None = None
     refused_options: tuple[str, ...] = ()
     unsupported_efforts: frozenset[str] = frozenset()
     sandbox_notes: SandboxNotes = SandboxNotes()
     seeds_sandbox_volume: bool = False
-    mount_prompt: bool = False
-    prepare_vm: Callable[[str, Sequence[str]], str | None] | None = None
+    prepare_vm: PrepareVm | None = None
     preflight: Callable[[AgentRunContext], AgentRunContext] | None = None
 
 
@@ -478,11 +484,17 @@ def _format_codex_footer_model(model: AgentModel | None) -> str:
     return f" ({', '.join(details)})" if details else ""
 
 
+def _agy_effort(ctx: AgentRunContext) -> str:
+    # run_agent_result fills in the table's default_effort, so agy always has one.
+    assert ctx.effort is not None
+    return ctx.effort
+
+
 def _run_agy(ctx: AgentRunContext) -> str:
     cmd = build_antigravity_command(
         ctx.prompt,
         model=ctx.model,
-        effort=ctx.effort or "medium",
+        effort=_agy_effort(ctx),
         agy_cmd=ctx.agy_cmd,
         sandbox=ctx.sandbox,
         dangerously_skip_permissions=ctx.dangerously_skip_permissions,
@@ -498,7 +510,7 @@ def _resolve_agy_model(ctx: AgentRunContext) -> AgentModel | None:
     # agy's output names no model, unless given --model, so ask it the way it ran.
     return query_model(
         model=ctx.model,
-        effort=ctx.effort or "medium",
+        effort=_agy_effort(ctx),
         agy_cmd=ctx.agy_cmd,
         cwd=None if ctx.sandbox_name is not None else ctx.repo_dir,
         sandbox_name=ctx.sandbox_name,
@@ -506,7 +518,7 @@ def _resolve_agy_model(ctx: AgentRunContext) -> AgentModel | None:
     )
 
 
-def _create_agy_vm(name: str, options: list[str], _prompt_file: Path | None, msb_cmd: Sequence[str]) -> list[str]:
+def _create_agy_vm(name: str, options: list[str], _prompt_file: Path, msb_cmd: Sequence[str]) -> list[str]:
     return agy_sandbox.build_create_command(name, options, msb_cmd=msb_cmd)
 
 
@@ -548,8 +560,7 @@ def _resolve_codex_model(ctx: AgentRunContext) -> AgentModel | None:
     return None
 
 
-def _create_codex_vm(name: str, options: list[str], prompt_file: Path | None, msb_cmd: Sequence[str]) -> list[str]:
-    assert prompt_file is not None
+def _create_codex_vm(name: str, options: list[str], prompt_file: Path, msb_cmd: Sequence[str]) -> list[str]:
     return codex_sandbox.create_command(name, options, prompt_file, msb_cmd)
 
 
@@ -597,7 +608,6 @@ HARNESSES: dict[str, Harness] = {
             host_writable=codex_sandbox_note(read_only=False) + _CODEX_IMPLEMENT_NOTE,
             isolated_writable=_CODEX_IMPLEMENT_NOTE,
         ),
-        mount_prompt=True,
         prepare_vm=_prepare_codex_vm,
         preflight=_codex_preflight,
     ),
@@ -710,11 +720,9 @@ def run_agent_result(
         ctx = spec.preflight(ctx)
     with contextlib.ExitStack() as stack:
         if isolate:
-            prompt_file = None
-            if spec.mount_prompt:
-                tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
-                prompt_file = Path(tmp) / "prompt"
-                prompt_file.write_bytes(prompt.encode())
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
+            prompt_file = Path(tmp) / "prompt"
+            prompt_file.write_bytes(prompt.encode())
             sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,

@@ -750,28 +750,21 @@ def test_validate_harness_rejects_empty_agy_cmd_for_codex() -> None:
         issue_agent.validate_harness(args)
 
 
+_IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+
+
 @pytest.mark.parametrize(
-    ("harness", "read_only", "isolate", "expected_substrings", "forbidden_substrings"),
+    ("harness", "read_only", "isolate", "expected"),
     [
-        ("agy", True, False, (), ("sandbox", "couldn't run")),
-        ("agy", False, False, (), ("sandbox", "couldn't run")),
-        ("agy", True, True, (), ("sandbox", "couldn't run")),
-        ("agy", False, True, (), ("sandbox", "couldn't run")),
-        ("codex", True, False, ("can't write files",), ("couldn't run",)),
-        ("codex", False, False, ("can write only in the current working directory", "couldn't run"), ()),
-        ("codex", True, True, (), ("sandbox", "couldn't run")),
-        ("codex", False, True, ("couldn't run",), ("no network access",)),
+        ("agy", True, False, ""),
+        ("agy", False, False, ""),
+        ("agy", True, True, ""),
+        ("agy", False, True, ""),
+        ("codex", True, False, issue_agent.codex_sandbox_note(read_only=True)),
+        ("codex", False, False, issue_agent.codex_sandbox_note(read_only=False) + _IMPLEMENT_NOTE),
+        ("codex", True, True, ""),
+        ("codex", False, True, _IMPLEMENT_NOTE),
     ],
 )
-def test_sandbox_note(
-    harness: str,
-    read_only: bool,
-    isolate: bool,
-    expected_substrings: tuple[str, ...],
-    forbidden_substrings: tuple[str, ...],
-) -> None:
-    note = issue_agent.sandbox_note(harness, read_only=read_only, isolate=isolate)
-    for text in expected_substrings:
-        assert text in note
-    for text in forbidden_substrings:
-        assert text not in note
+def test_sandbox_note(harness: str, read_only: bool, isolate: bool, expected: str) -> None:
+    assert issue_agent.sandbox_note(harness, read_only=read_only, isolate=isolate) == expected

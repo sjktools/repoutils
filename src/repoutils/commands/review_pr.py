@@ -126,7 +126,7 @@ def format_review_comment(
     *,
     context: ReviewContext,
     model: issue_agent.AgentModel | None = None,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
 ) -> str:
     """Format a review comment body with its marker, recorded commit SHA and ``context``,
     and a footer naming ``model``."""
@@ -426,10 +426,10 @@ def build_prompt(
     base_ref: str,
     merge_base: str,
     dev_env_installed: bool = False,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
     isolate: bool = False,
 ) -> str:
-    """Build the headless agent code review prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent code review prompt, with ``harness``'s sandbox note, if it has one."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
         "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "

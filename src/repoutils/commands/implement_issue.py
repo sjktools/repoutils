@@ -110,9 +110,13 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
 
 
 def build_prompt(
-    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+    issue_context: str,
+    *,
+    dev_env_installed: bool = False,
+    harness: str = issue_agent.DEFAULT_HARNESS,
+    isolate: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
         "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "

@@ -111,7 +111,8 @@ Codex loads at most 32,768 bytes of project instructions, which is the default o
 That budget covers all the `AGENTS.md` files that it loads, from the root of the project down to the working directory, with the root file first.
 Codex cuts off what doesn't fit, so an agent works without the instructions at the end of a larger file.
 `repoutils check-agents-md` fails if the root `AGENTS.md` is larger than that limit, and prints the size of the file and the limit.
-It passes if the file is at most 32,768 bytes, or if there is no `AGENTS.md`.
+It passes if the file is within the limit, or if there is no `AGENTS.md`.
+The limit is 32,768 bytes, unless `max-bytes` sets another, as below.
 It counts bytes and not characters, so a character outside ASCII counts as two to four bytes.
 The command checks only the root file, so a root file within the limit can still leave too little of the budget for nested `AGENTS.md` files.
 

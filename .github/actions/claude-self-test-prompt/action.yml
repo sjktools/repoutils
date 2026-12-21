@@ -1,0 +1,41 @@
+name: Claude self-test prompt
+description: >-
+  Gives the prompt of a Claude workflow's self-test, from
+  `repoutils claude-self-test-prompt`, so a repoutils upgrade brings its changes.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing, so it needs no checkout. The prompt comes from the
+# action's commit, so a downstream project gets the prompt of the repoutils
+# release it uses, and repoutils' own pull requests get their own copy.
+inputs:
+  workflow:
+    description: The workflow's file name, claude.yml or claude-code-review.yml.
+    required: true
+  pr:
+    description: The number of the pull request the self-test runs on.
+    required: true
+  base-ref:
+    description: The pull request's base branch, such as main.
+    required: true
+
+outputs:
+  prompt:
+    description: The prompt, for claude-code-action's prompt input.
+    value: ${{ steps.prompt.outputs.prompt }}
+
+runs:
+  using: composite
+  steps:
+    - name: Write the prompt
+      id: prompt
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        PR: ${{ inputs.pr }}
+        BASE_REF: ${{ inputs.base-ref }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        prompt=$(python3 -m repoutils claude-self-test-prompt --workflow "$WORKFLOW" --pr "$PR" --base-ref "$BASE_REF")
+        delimiter="EOF_$(openssl rand -hex 16)"
+        printf 'prompt<<%s\n%s\n%s\n' "$delimiter" "$prompt" "$delimiter" >> "$GITHUB_OUTPUT"

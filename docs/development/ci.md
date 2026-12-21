@@ -34,6 +34,10 @@ The `long-files` and `added-strings` actions check out the PR's head into `head/
 `claude.yml` and `claude-code-review.yml` run Claude Code when a comment starts with `@claude` (with the `CLAUDE_CODE_OAUTH_TOKEN` secret).
 Their `route` jobs run `repoutils claude-route` through the `claude-route` action, with the runner's `python3`, installing nothing.
 On a PR that changes either workflow, its self-test posts its report with the `post-comment` action, which hides the earlier reports.
+The self-test's prompt comes from `repoutils claude-self-test-prompt` through the `claude-self-test-prompt` action, in the same way as `claude-route`.
+So a downstream project gets the prompt of the repoutils release it uses, and a repoutils PR's self-test uses that PR's prompt.
+Both workflows' `pull_request` `paths` list the command's module and the action as well, so a PR that changes only the prompt runs the self-tests too.
+A downstream project's copy lists only its own workflow file, as it has neither of them.
 
 ## Secrets and variables
 

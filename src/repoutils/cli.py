@@ -78,7 +78,11 @@ GROUPS: dict[str, list[Command]] = {
         Command("dependabot-uv", "dependabot_uv", "Print, check or bump to Dependabot's uv version"),
         Command("check-dependabot", "check_dependabot", "Check .github/dependabot.yml has the standard updates"),
         Command("dependabot-merge", "dependabot_merge", "Sync and squash-merge clean Dependabot PRs, one at a time"),
-        Command("downstream", "downstream", "List downstream repositories, or bump one to a release of this package"),
+        Command(
+            "downstream",
+            "downstream",
+            "List downstream repositories, bump one to a release of this package, or open their upgrade issues",
+        ),
     ],
     "Pinned GitHub releases": [
         Command("github-releases", "github_releases", "Check for, or bump to, a newer release whose assets are pinned"),

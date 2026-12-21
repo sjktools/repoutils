@@ -182,7 +182,7 @@ def test_check_screenshots_dir(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         (["dependabot-uv"], "{show,check,bump}"),
         (["dependabot-merge", "--retries", "10"], "--retries"),
         (["github-releases"], "{check,bump}"),
-        (["downstream"], "{list,plan,bump,finish}"),
+        (["downstream"], "{list,plan,bump,finish,upgrade-issues}"),
         (["requirements-min-versions", "neither"], "{check,fix}"),
         (["check-attestations", "a", "b"], "[dist]"),
         (["labels"], "{check,ensure,dump}"),

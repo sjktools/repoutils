@@ -194,6 +194,16 @@ def react(repo: str, comment_id: int, token: str) -> None:
         print(f"{annotation('warning')}Couldn't react to comment {comment_id}: {e}", file=sys.stderr)
 
 
+def http_detail(e: urllib.error.HTTPError) -> str:
+    """The body of e's response, closing it, or a note that it can't be read,
+    as a cut-off response raises on reading it."""
+    with e:
+        try:
+            return e.read().decode(errors="replace")
+        except (OSError, http.client.HTTPException) as read_error:
+            return f"(couldn't read the response: {read_error!r})"
+
+
 def guarded(error: str, action: Callable[[], int | None]) -> int:
     """Run action, returning its exit code (0 for None). If it raises an
     error from gh, the API or the network, or a ValueError or RuntimeError,
@@ -203,9 +213,7 @@ def guarded(error: str, action: Callable[[], int | None]) -> int:
     except subprocess.CalledProcessError as e:
         print(f"{error}{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
     except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"{error}HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
+        print(f"{error}HTTP {e.code} from {e.filename}:\n{http_detail(e)}", file=sys.stderr)
     except (OSError, ValueError, RuntimeError) as e:
         print(f"{error}{e}", file=sys.stderr)
     return 1

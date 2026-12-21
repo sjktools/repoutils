@@ -340,8 +340,9 @@ def query_model(
     return None
 
 
-CreateVm = Callable[[str, list[str], Path, Sequence[str]], list[str]]
-"""Builds the command that creates VM ``name`` with ``options``, given the prompt's file and ``msb_cmd``."""
+CreateVm = Callable[[str, list[str], Callable[[], Path], Sequence[str]], list[str]]
+"""Builds the command that creates VM ``name`` with ``options`` and ``msb_cmd``.
+A harness that mounts the prompt calls the third argument, which writes it to a file and returns its path."""
 PrepareVm = Callable[[str, Sequence[str]], str | None]
 """Checks VM ``name`` before setup, returning the guest executable's path if the harness needs one."""
 
@@ -353,7 +354,7 @@ def isolated_sandbox(
     name_prefix: str,
     read_only: bool,
     create_vm: CreateVm,
-    prompt_file: Path,
+    write_prompt: Callable[[], Path],
     prepare_vm: PrepareVm | None = None,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
@@ -362,14 +363,14 @@ def isolated_sandbox(
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
     command in it with ``sh -c``, yield its name and optional guest executable path,
-    then remove it. ``create_vm`` builds the create command, and may mount
-    ``prompt_file``, which holds the prompt. ``msb_cmd`` runs microsandbox."""
+    then remove it. ``create_vm`` builds the create command, and may call
+    ``write_prompt`` to mount the prompt's file. ``msb_cmd`` runs microsandbox."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
     options = [agy_sandbox.memory_option(memory), "--mount-dir", mount]
-    run_cmd(create_vm(name, options, prompt_file, msb_cmd))
+    run_cmd(create_vm(name, options, write_prompt, msb_cmd))
     try:
         executable = prepare_vm(name, msb_cmd) if prepare_vm is not None else None
         for step in setup:
@@ -518,7 +519,9 @@ def _resolve_agy_model(ctx: AgentRunContext) -> AgentModel | None:
     )
 
 
-def _create_agy_vm(name: str, options: list[str], _prompt_file: Path, msb_cmd: Sequence[str]) -> list[str]:
+def _create_agy_vm(
+    name: str, options: list[str], _write_prompt: Callable[[], Path], msb_cmd: Sequence[str]
+) -> list[str]:
     return agy_sandbox.build_create_command(name, options, msb_cmd=msb_cmd)
 
 
@@ -560,8 +563,10 @@ def _resolve_codex_model(ctx: AgentRunContext) -> AgentModel | None:
     return None
 
 
-def _create_codex_vm(name: str, options: list[str], prompt_file: Path, msb_cmd: Sequence[str]) -> list[str]:
-    return codex_sandbox.create_command(name, options, prompt_file, msb_cmd)
+def _create_codex_vm(
+    name: str, options: list[str], write_prompt: Callable[[], Path], msb_cmd: Sequence[str]
+) -> list[str]:
+    return codex_sandbox.create_command(name, options, write_prompt(), msb_cmd)
 
 
 def _prepare_codex_vm(name: str, msb_cmd: Sequence[str]) -> str:
@@ -719,10 +724,15 @@ def run_agent_result(
     if spec.preflight is not None:
         ctx = spec.preflight(ctx)
     with contextlib.ExitStack() as stack:
-        if isolate:
+
+        def write_prompt() -> Path:
+            # Only for a harness that mounts it, and removed after the VM.
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
             prompt_file = Path(tmp) / "prompt"
             prompt_file.write_bytes(prompt.encode())
+            return prompt_file
+
+        if isolate:
             sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,
@@ -730,7 +740,7 @@ def run_agent_result(
                     read_only=read_only,
                     create_vm=spec.create_vm,
                     prepare_vm=spec.prepare_vm,
-                    prompt_file=prompt_file,
+                    write_prompt=write_prompt,
                     setup=setup,
                     memory=memory,
                     msb_cmd=msb_cmd,

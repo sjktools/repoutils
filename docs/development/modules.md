@@ -54,6 +54,8 @@ This page describes what each module of repoutils does, for contributors and cod
   `src/repoutils/downstream_plan.py` is `downstream plan`, which works out the version a Bump downstream run bumps to from the event that started it.
   `src/repoutils/downstream_finish.py` is `downstream finish`, which waits for a bump PR's checks and re-runs failed jobs.
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.
+- `src/repoutils/coverage_status.py` writes and parses the descriptions of the `coverage/project` and `coverage/patch` commit statuses, and posts and reads those statuses.
+  `post-coverage-status`, `post-patch-coverage` and `wait-for-base-coverage` share it.
 - `src/repoutils/pr_checks.py` holds the check reading and waiting that `downstream finish` and `dependabot-merge` share.
   It reads the checks that a branch's rulesets require, lists a commit's check runs and statuses, waits for them to settle, and re-runs failed Actions jobs.
   It reads a commit's check runs from GraphQL's `statusCheckRollup`, as `gh pr checks` does, since the REST API also lists check runs that GitHub doesn't count as checks (such as Copilot code review's).

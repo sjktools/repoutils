@@ -47,7 +47,7 @@ Read the document for a topic before you change what it describes.
 - [Comment commands](docs/development/comment-commands.md) describes `/testpypi` and `/autofix`, and the workflows behind them.
 - [Dependency updates](docs/development/dependencies.md) describes the Dependabot jobs, Bump uv and `dependabot-merge.yml`.
 
-Codex reads only the first 32 KiB of this file, so `just check-agents-md` fails if it is larger.
+Codex loads at most 32 KiB of instructions, this file first and then any nested `AGENTS.md`, so `just check-agents-md` fails if this file alone is larger.
 Keep it to 12 to 16 KiB, to leave room for growth, and put detail that only some changes need in a topic document, linked from the list above with a note on when to read it.
 
 ## Conventions
@@ -128,7 +128,7 @@ That pin lives in the action's `install.sh`, which the `downstream-bump` and `do
 
 ## Workflows
 
-`ci.yml` runs the tests on Linux and macOS for each supported Python version, then `just check`, the build and a smoke test of the wheel, and also coverage, which it posts to PRs.
+`ci.yml` runs the tests on Linux and macOS for each supported Python version, then `just check`, the build and a smoke test of the wheel, and also coverage, which it posts to PRs from this repository that aren't Dependabot's.
 These rules hold for every workflow, and [CI and workflows](docs/development/ci.md) gives the reasons and the rest:
 
 - A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:` and `permissions: {}` at the top level, and gives each job its own `permissions:`, which `check-workflows` checks.

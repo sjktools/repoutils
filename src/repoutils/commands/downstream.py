@@ -661,14 +661,14 @@ def main(argv: list[str]) -> int:
     )
     issues_parser = subparsers.add_parser(
         "upgrade-issues",
-        help="make sure each downstream repository has an open upgrade issue, and list them",
+        help="make sure each downstream repository has an open upgrade issue (unless --list), and list them",
         description="Run in the upstream's checkout. For each repository that the upstream's DOWNSTREAM_REPOS "
         "Actions variable names, create the label upgrade:<name>, where name is the upstream repository's, if "
         "the repository lacks it, and an issue with that label, titled 'Tracking issue for next upgrade of "
         "<name>', if none is open. Then print the URL of each open upgrade issue, and whether it was found or "
         "created. With --list, it creates nothing, and prints the URL of each open upgrade issue, or that the "
-        "repository has none and whether it lacks the label. It goes on to the next repository if one fails, "
-        "and then exits 1.",
+        "repository has none, adding that it lacks the label if it does. It goes on to the next repository if "
+        "one fails, and then exits 1.",
         epilog="It uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Variables read permission "
         "on the upstream to read DOWNSTREAM_REPOS, unless --repositories is given, and the Issues write "
         "permission on each downstream (with --list, the Issues read permission).",

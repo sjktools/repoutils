@@ -183,7 +183,7 @@ If the command fails for one repository, it continues with the next one, and exi
 
 Pass `--list` to only list the upgrade issues, for example from a session with read-only access, or to see before a release which downstream projects have one.
 With `--list`, the command creates nothing, and for each repository prints the URL of each open issue with the label.
-If a repository has no such issue, the command prints that, and also whether the repository lacks the label.
+If a repository has no such issue, the command prints that, and adds that the repository lacks the label if it does.
 A repository with no open upgrade issue is not an error, so the command exits `0` if it reads every repository, and `1` if a request fails.
 
 ## Adopting the workflow

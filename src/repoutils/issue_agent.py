@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
@@ -346,31 +346,25 @@ def isolated_sandbox(
     *,
     name_prefix: str,
     read_only: bool,
-    codex_prompt: Path | None = None,
+    create_vm: Callable[[str, list[str], Path | None, Sequence[str]], list[str]],
+    prepare_vm: Callable[[str, Sequence[str]], str | None] | None = None,
+    prompt_file: Path | None = None,
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
 ) -> Generator[tuple[str, str | None]]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
-    command in it with ``sh -c``, yield its name and optional Codex path, then remove it. ``msb_cmd``
-    runs microsandbox. Supplying a Codex prompt selects the Codex image and login volume."""
+    command in it with ``sh -c``, yield its name and optional guest executable path,
+    then remove it. ``msb_cmd`` runs microsandbox."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
     options = [agy_sandbox.memory_option(memory), "--mount-dir", mount]
-    create = (
-        codex_sandbox.create_command(name, options, codex_prompt, msb_cmd)
-        if codex_prompt is not None
-        else agy_sandbox.build_create_command(name, options, msb_cmd=msb_cmd)
-    )
-    run_cmd(create)
+    run_cmd(create_vm(name, options, prompt_file, msb_cmd))
     try:
-        executable = None
-        if codex_prompt is not None:
-            executable = codex_sandbox.resolve_codex(name, msb_cmd)
-            codex_sandbox.check_login(name, msb_cmd, executable)
+        executable = prepare_vm(name, msb_cmd) if prepare_vm is not None else None
         for step in setup:
             print(f"Running setup command: {step}", file=sys.stderr)
             exec_cmd = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR, name]
@@ -398,25 +392,57 @@ class AgentRun(NamedTuple):
     model: AgentModel | None
 
 
-def add_harness_argument(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--harness",
-        choices=("agy", "codex"),
-        default="agy",
-        help="Agent CLI (default: agy). Use --isolate to run the selected CLI in microsandbox.",
-    )
+class SandboxNotes(NamedTuple):
+    """Prompt notes describing harness sandbox limits for host and isolated runs."""
+
+    host_read_only: str = ""
+    host_writable: str = ""
+    isolated_read_only: str = ""
+    isolated_writable: str = ""
+
+    def for_run(self, *, read_only: bool, isolate: bool) -> str:
+        """Return the prompt note for this run mode."""
+        if isolate:
+            return self.isolated_read_only if read_only else self.isolated_writable
+        return self.host_read_only if read_only else self.host_writable
 
 
-def parse_agent_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
-    args = parser.parse_args(argv)
-    if args.harness == "agy" and args.effort is None:
-        args.effort = "medium"
-    return args
+class AgentRunContext(NamedTuple):
+    """Parameters passed to a harness runner, preflight check and model resolver."""
+
+    repo_dir: Path
+    prompt: str
+    model: str | None
+    effort: str | None
+    agy_cmd: list[str]
+    sandbox: bool
+    dangerously_skip_permissions: bool
+    read_only: bool
+    msb_cmd: Sequence[str]
+    trusted_config: bool
+    sandbox_name: str | None = None
+    executable: str | None = None
+    project_doc_max_bytes: int | None = None
 
 
-def agent_name(harness: str) -> str:
-    """The name that messages and commit messages give the agent run with ``harness``."""
-    return "Codex" if harness == "codex" else "agy"
+class Harness(NamedTuple):
+    """Per-harness names, CLI restrictions, prompt notes and execution hooks."""
+
+    display_name: str
+    commit_name: str
+    footer_label: str
+    format_footer_model: Callable[[AgentModel | None], str]
+    run: Callable[[AgentRunContext], str]
+    resolve_model: Callable[[AgentRunContext], AgentModel | None]
+    create_vm: Callable[[str, list[str], Path | None, Sequence[str]], list[str]]
+    default_effort: str | None = None
+    refused_options: tuple[str, ...] = ()
+    unsupported_efforts: frozenset[str] = frozenset()
+    sandbox_notes: SandboxNotes = SandboxNotes()
+    seeds_sandbox_volume: bool = False
+    mount_prompt: bool = False
+    prepare_vm: Callable[[str, Sequence[str]], str | None] | None = None
+    preflight: Callable[[AgentRunContext], AgentRunContext] | None = None
 
 
 def codex_sandbox_note(*, read_only: bool) -> str:
@@ -433,8 +459,193 @@ def codex_sandbox_note(*, read_only: bool) -> str:
     )
 
 
+def _format_agy_footer_model(model: AgentModel | None) -> str:
+    if model is None:
+        return " with a model it didn't name"
+    if model.label:
+        return f" with {model.label} (`{model.id}`)"
+    return f" with `{model.id}`"
+
+
+def _format_codex_footer_model(model: AgentModel | None) -> str:
+    details = []
+    if model and model.id:
+        kind = "requested model" if model.model_requested else "default model"
+        details.append(f"{kind} `{model.id}`")
+    if model and model.effort:
+        kind = "requested effort" if model.effort_requested else "default effort"
+        details.append(f"{kind} `{model.effort}`")
+    return f" ({', '.join(details)})" if details else ""
+
+
+def _run_agy(ctx: AgentRunContext) -> str:
+    cmd = build_antigravity_command(
+        ctx.prompt,
+        model=ctx.model,
+        effort=ctx.effort or "medium",
+        agy_cmd=ctx.agy_cmd,
+        sandbox=ctx.sandbox,
+        dangerously_skip_permissions=ctx.dangerously_skip_permissions,
+        sandbox_name=ctx.sandbox_name,
+        msb_cmd=ctx.msb_cmd,
+    )
+    if ctx.sandbox_name is not None:
+        return _stream_antigravity(cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True)
+    return _stream_antigravity(cmd, cwd=ctx.repo_dir, display_repo_dir=ctx.repo_dir)
+
+
+def _resolve_agy_model(ctx: AgentRunContext) -> AgentModel | None:
+    # agy's output names no model, unless given --model, so ask it the way it ran.
+    return query_model(
+        model=ctx.model,
+        effort=ctx.effort or "medium",
+        agy_cmd=ctx.agy_cmd,
+        cwd=None if ctx.sandbox_name is not None else ctx.repo_dir,
+        sandbox_name=ctx.sandbox_name,
+        msb_cmd=ctx.msb_cmd,
+    )
+
+
+def _create_agy_vm(name: str, options: list[str], _prompt_file: Path | None, msb_cmd: Sequence[str]) -> list[str]:
+    return agy_sandbox.build_create_command(name, options, msb_cmd=msb_cmd)
+
+
+def _run_codex(ctx: AgentRunContext) -> str:
+    if ctx.sandbox_name is not None:
+        assert ctx.executable is not None
+        return codex_sandbox.run(
+            ctx.sandbox_name,
+            ctx.msb_cmd,
+            executable=ctx.executable,
+            model=ctx.model,
+            effort=ctx.effort,
+            read_only=ctx.read_only,
+            project_doc_max_bytes=ctx.project_doc_max_bytes,
+        )
+    return codex_agent.run(
+        ctx.repo_dir,
+        ctx.prompt,
+        model=ctx.model,
+        effort=ctx.effort,
+        read_only=ctx.read_only,
+        project_doc_max_bytes=ctx.project_doc_max_bytes,
+    )
+
+
+def _resolve_codex_model(ctx: AgentRunContext) -> AgentModel | None:
+    if ctx.sandbox_name is not None:
+        assert ctx.executable is not None
+        probe = codex_sandbox.discovery_command(ctx.sandbox_name, ctx.msb_cmd, ctx.executable)
+        cwd: Path | None = None
+    else:
+        probe = ["codex", "app-server"]
+        cwd = ctx.repo_dir
+    resolved, level = codex_agent.discover(probe, cwd, ctx.model, ctx.effort)
+    if resolved or level:
+        return AgentModel(
+            resolved or "", effort=level, model_requested=bool(ctx.model), effort_requested=bool(ctx.effort)
+        )
+    return None
+
+
+def _create_codex_vm(name: str, options: list[str], prompt_file: Path | None, msb_cmd: Sequence[str]) -> list[str]:
+    assert prompt_file is not None
+    return codex_sandbox.create_command(name, options, prompt_file, msb_cmd)
+
+
+def _prepare_codex_vm(name: str, msb_cmd: Sequence[str]) -> str:
+    executable = codex_sandbox.resolve_codex(name, msb_cmd)
+    codex_sandbox.check_login(name, msb_cmd, executable)
+    return executable
+
+
+def _codex_preflight(ctx: AgentRunContext) -> AgentRunContext:
+    # Read before any VM starts, so a bad setting fails first. Discovery takes no turn, so it needs none.
+    if not ctx.trusted_config:
+        return ctx
+    return ctx._replace(project_doc_max_bytes=check_agents_md.codex_limit(ctx.repo_dir))
+
+
+_CODEX_IMPLEMENT_NOTE = (
+    " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+)
+DEFAULT_HARNESS = "agy"
+HARNESSES: dict[str, Harness] = {
+    "agy": Harness(
+        display_name="Antigravity",
+        commit_name="agy",
+        footer_label="Antigravity (`agy`)",
+        format_footer_model=_format_agy_footer_model,
+        run=_run_agy,
+        resolve_model=_resolve_agy_model,
+        create_vm=_create_agy_vm,
+        default_effort="medium",
+        seeds_sandbox_volume=True,
+    ),
+    "codex": Harness(
+        display_name="Codex",
+        commit_name="Codex",
+        footer_label="Codex (`codex`)",
+        format_footer_model=_format_codex_footer_model,
+        run=_run_codex,
+        resolve_model=_resolve_codex_model,
+        create_vm=_create_codex_vm,
+        refused_options=("sandbox", "dangerously_skip_permissions", "agy_cmd"),
+        unsupported_efforts=frozenset({"max"}),
+        sandbox_notes=SandboxNotes(
+            host_read_only=codex_sandbox_note(read_only=True),
+            host_writable=codex_sandbox_note(read_only=False) + _CODEX_IMPLEMENT_NOTE,
+            isolated_writable=_CODEX_IMPLEMENT_NOTE,
+        ),
+        mount_prompt=True,
+        prepare_vm=_prepare_codex_vm,
+        preflight=_codex_preflight,
+    ),
+}
+
+
+def harness_spec(harness: str) -> Harness:
+    """Return the ``Harness`` description for ``harness``, or raise ValueError."""
+    try:
+        return HARNESSES[harness]
+    except KeyError as exc:
+        raise ValueError(f"Unknown harness: {harness!r}.") from exc
+
+
+def sandbox_note(harness: str, *, read_only: bool, isolate: bool) -> str:
+    """Return the prompt's sandbox note for ``harness`` and the run mode."""
+    return harness_spec(harness).sandbox_notes.for_run(read_only=read_only, isolate=isolate)
+
+
+def prepare_isolated(harness: str, *, msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD) -> None:
+    """Prepare any host-side microsandbox volume required before an isolated run."""
+    if harness_spec(harness).seeds_sandbox_volume:
+        ensure_sandbox_volume(msb_cmd=msb_cmd)
+
+
+def add_harness_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--harness",
+        choices=tuple(HARNESSES),
+        default=DEFAULT_HARNESS,
+        help=f"Agent CLI (default: {DEFAULT_HARNESS}). Use --isolate to run the selected CLI in microsandbox.",
+    )
+
+
+def parse_agent_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    args = parser.parse_args(argv)
+    if args.effort is None:
+        args.effort = harness_spec(args.harness).default_effort
+    return args
+
+
+def agent_name(harness: str) -> str:
+    """The name that messages and commit messages give the agent run with ``harness``."""
+    return harness_spec(harness).commit_name
+
+
 def log_run(args: argparse.Namespace) -> None:
-    name = "Codex" if args.harness == "codex" else "Antigravity"
+    name = harness_spec(args.harness).display_name
     location = ", isolated in microsandbox" if args.isolate else ""
     print(
         f"Running {name} ({args.model or 'default'}, effort={args.effort or 'default'}{location})...", file=sys.stderr
@@ -442,14 +653,13 @@ def log_run(args: argparse.Namespace) -> None:
 
 
 def validate_harness(args: argparse.Namespace) -> None:
-    if args.harness == "codex":
-        for flag in ("sandbox", "dangerously_skip_permissions"):
-            if getattr(args, flag):
-                raise ValueError(f"--harness codex cannot be combined with --{flag.replace('_', '-')}.")
-        if args.agy_cmd is not None:
-            raise ValueError("--harness codex cannot be combined with --agy-cmd.")
-        if args.effort == "max":
-            raise ValueError("--harness codex does not support --effort max.")
+    spec = harness_spec(args.harness)
+    for option in spec.refused_options:
+        value = getattr(args, option)
+        if value is not None and value is not False:
+            raise ValueError(f"--harness {args.harness} cannot be combined with --{option.replace('_', '-')}.")
+    if args.effort in spec.unsupported_efforts:
+        raise ValueError(f"--harness {args.harness} does not support --effort {args.effort}.")
 
 
 def run_agent(repo_dir: Path, prompt: str, **kwargs: Any) -> str:
@@ -461,7 +671,7 @@ def run_agent_result(
     repo_dir: Path,
     prompt: str,
     *,
-    harness: str = "agy",
+    harness: str = DEFAULT_HARNESS,
     model: str | None = None,
     effort: str | None,
     agy_cmd: list[str],
@@ -483,13 +693,25 @@ def run_agent_result(
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     Codex gets ``repo_dir``'s ``[tool.repoutils.agents-md] max-bytes`` only if ``trusted_config``.
     """
-    # Read before any VM starts, so a bad setting fails first. Discovery takes no turn, so it needs none.
-    doc_limit = check_agents_md.codex_limit(repo_dir) if harness == "codex" and trusted_config else None
+    spec = harness_spec(harness)
+    ctx = AgentRunContext(
+        repo_dir=repo_dir,
+        prompt=prompt,
+        model=model,
+        effort=effort or spec.default_effort,
+        agy_cmd=agy_cmd,
+        sandbox=sandbox,
+        dangerously_skip_permissions=dangerously_skip_permissions,
+        read_only=read_only,
+        msb_cmd=msb_cmd,
+        trusted_config=trusted_config,
+    )
+    if spec.preflight is not None:
+        ctx = spec.preflight(ctx)
     with contextlib.ExitStack() as stack:
-        sandbox_name = executable = None
         if isolate:
             prompt_file = None
-            if harness == "codex":
+            if spec.mount_prompt:
                 tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="repoutils-prompt-"))
                 prompt_file = Path(tmp) / "prompt"
                 prompt_file.write_bytes(prompt.encode())
@@ -498,73 +720,17 @@ def run_agent_result(
                     repo_dir,
                     name_prefix=name_prefix,
                     read_only=read_only,
+                    create_vm=spec.create_vm,
+                    prepare_vm=spec.prepare_vm,
+                    prompt_file=prompt_file,
                     setup=setup,
                     memory=memory,
                     msb_cmd=msb_cmd,
-                    codex_prompt=prompt_file,
                 )
             )
-        if harness == "codex":
-            if sandbox_name is not None:
-                assert executable is not None
-                response = codex_sandbox.run(
-                    sandbox_name,
-                    msb_cmd,
-                    executable=executable,
-                    model=model,
-                    effort=effort,
-                    read_only=read_only,
-                    project_doc_max_bytes=doc_limit,
-                )
-                probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
-                cwd = None
-            else:
-                response = codex_agent.run(
-                    repo_dir, prompt, model=model, effort=effort, read_only=read_only, project_doc_max_bytes=doc_limit
-                )
-                probe = ["codex", "app-server"]
-                cwd = repo_dir
-            if not ask_model:
-                return AgentRun(response, None)
-            resolved, level = codex_agent.discover(probe, cwd, model, effort)
-            info = (
-                AgentModel(resolved or "", effort=level, model_requested=bool(model), effort_requested=bool(effort))
-                if resolved or level
-                else None
-            )
-            return AgentRun(response, info)
-
-        effort = effort or "medium"
-
-        cmd = build_antigravity_command(
-            prompt,
-            model=model,
-            effort=effort,
-            agy_cmd=agy_cmd,
-            sandbox=sandbox,
-            dangerously_skip_permissions=dangerously_skip_permissions,
-            sandbox_name=sandbox_name,
-            msb_cmd=msb_cmd,
-        )
-        if sandbox_name is not None:
-            response = _stream_antigravity(
-                cmd, cwd=None, display_repo_dir=Path(agy_sandbox.GUEST_REPO_DIR), isolated=True
-            )
-        else:
-            response = _stream_antigravity(cmd, cwd=repo_dir, display_repo_dir=repo_dir)
-        # agy's output names no model, unless given --model, so ask it the way it ran.
-        used = (
-            query_model(
-                model=model,
-                effort=effort,
-                agy_cmd=agy_cmd,
-                cwd=None if sandbox_name is not None else repo_dir,
-                sandbox_name=sandbox_name,
-                msb_cmd=msb_cmd,
-            )
-            if ask_model
-            else None
-        )
+            ctx = ctx._replace(sandbox_name=sandbox_name, executable=executable)
+        response = spec.run(ctx)
+        used = spec.resolve_model(ctx) if ask_model else None
     return AgentRun(response, used)
 
 

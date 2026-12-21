@@ -66,6 +66,7 @@ This page describes what each module of repoutils does, for contributors and cod
   `secrets check-workflows` and `variables check-workflows` use it.
 - `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue` and `review-pr` share, kept apart from the commands for length.
   It parses issue and PR URLs, reads issues and comments, and runs agy on the host or in a microsandbox VM.
+  Its `HARNESSES` table holds each harness's names, CLI limits, prompt notes and execution hooks.
   For `--harness codex`, `src/repoutils/codex_agent.py` runs Codex on the host and checks the JSON stream in both modes.
   `src/repoutils/codex_sandbox.py` selects the Codex image, creates or reuses the separate `codex-auth` volume and runs Codex in the VM.
   Before setup it resolves the Codex executable, deletes everything in the volume but a regular file `auth.json`, and checks the guest login through the `codex-usage` app-server client.

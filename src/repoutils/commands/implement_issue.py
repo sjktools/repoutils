@@ -120,10 +120,7 @@ def build_prompt(
         if dev_env_installed
         else "Run the tests and checks if you can."
     )
-    if harness == "codex":
-        if not isolate:
-            check_step += issue_agent.codex_sandbox_note(read_only=False)
-        check_step += " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+    check_step += issue_agent.sandbox_note(harness, read_only=False, isolate=isolate)
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -230,8 +227,8 @@ def _run(args: argparse.Namespace) -> int:
     )
     _check_linked(repo, number, branch, token, force=args.force)
 
-    if args.isolate and args.harness == "agy":
-        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+    if args.isolate:
+        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     if args.plan:
         issue, issue_context = plan_issue.ensure_plan(

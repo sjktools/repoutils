@@ -1,5 +1,6 @@
 """Tests for repoutils.issue_agent."""
 
+import argparse
 import errno
 import itertools
 import json
@@ -727,3 +728,50 @@ def test_query_model_failure_only_warns(
     monkeypatch.setattr(subprocess, "run", fail)
     assert issue_agent.query_model(model=None, effort="low", agy_cmd=["agy"], cwd=None) is None
     assert "Warning: couldn't ask agy for its model" in capsys.readouterr().err
+
+
+def test_harness_table_and_cli_choices() -> None:
+    parser = argparse.ArgumentParser()
+    issue_agent.add_harness_argument(parser)
+    harness_action = next(action for action in parser._actions if action.dest == "harness")
+    assert harness_action.choices == tuple(issue_agent.HARNESSES)
+    assert harness_action.default == issue_agent.DEFAULT_HARNESS
+    for name, spec in issue_agent.HARNESSES.items():
+        assert issue_agent.harness_spec(name) is spec
+    with pytest.raises(ValueError, match="Unknown harness: 'unknown'"):
+        issue_agent.harness_spec("unknown")
+
+
+def test_validate_harness_rejects_empty_agy_cmd_for_codex() -> None:
+    args = argparse.Namespace(
+        harness="codex", sandbox=False, dangerously_skip_permissions=False, agy_cmd="", effort=None
+    )
+    with pytest.raises(ValueError, match="--harness codex cannot be combined with --agy-cmd."):
+        issue_agent.validate_harness(args)
+
+
+@pytest.mark.parametrize(
+    ("harness", "read_only", "isolate", "expected_substrings", "forbidden_substrings"),
+    [
+        ("agy", True, False, (), ("sandbox", "couldn't run")),
+        ("agy", False, False, (), ("sandbox", "couldn't run")),
+        ("agy", True, True, (), ("sandbox", "couldn't run")),
+        ("agy", False, True, (), ("sandbox", "couldn't run")),
+        ("codex", True, False, ("can't write files",), ("couldn't run",)),
+        ("codex", False, False, ("can write only in the current working directory", "couldn't run"), ()),
+        ("codex", True, True, (), ("sandbox", "couldn't run")),
+        ("codex", False, True, ("couldn't run",), ("no network access",)),
+    ],
+)
+def test_sandbox_note(
+    harness: str,
+    read_only: bool,
+    isolate: bool,
+    expected_substrings: tuple[str, ...],
+    forbidden_substrings: tuple[str, ...],
+) -> None:
+    note = issue_agent.sandbox_note(harness, read_only=read_only, isolate=isolate)
+    for text in expected_substrings:
+        assert text in note
+    for text in forbidden_substrings:
+        assert text not in note

@@ -284,8 +284,7 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    if harness == "codex" and not isolate:
-        env_note += issue_agent.codex_sandbox_note(read_only=True)
+    env_note += issue_agent.sandbox_note(harness, read_only=True, isolate=isolate)
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
         "current working directory, then producing a concrete implementation plan.\n"
@@ -367,8 +366,8 @@ def _run(args: argparse.Namespace) -> int:
 
     issue_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
 
-    if args.isolate and args.harness == "agy":
-        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+    if args.isolate:
+        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     plan_md, commit, model = generate_plan(
         repo,

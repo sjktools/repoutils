@@ -19,6 +19,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | <a id="check-justfile"></a>`check-justfile` | Fails unless the justfile has the standard recipes for the features of the project, and `check`, `fix`, `ci` and `patch-coverage` run the standard recipes that they depend on, and with `--extras` lists the recipes and aliases beyond the standard (see [Justfile](checks.md#justfile)). |
 | <a id="check-workflows"></a>`check-workflows` | Fails unless `.github/workflows` has the standard workflows for the features of the project, each with its standard file name, `name`, jobs, top-level `env` (`PYTHONUNBUFFERED: "1"`), top-level `permissions: {}` and composite actions of `repoutils`, `ci.yml` cancels the earlier run of a pull request, and every workflow lays out its jobs in block style; with `--extras`, also lists the workflows and jobs beyond the standard (see [Standard workflows](checks.md#standard-workflows)). |
 | <a id="check-build-hooks"></a>`check-build-hooks` | Fails unless `pyproject.toml` enables and configures the `repoutils-readme` and `repoutils-build-info` hatchling hooks as required by the features of the project (see [Checking pyproject.toml](builds.md#checking-pyprojecttoml)). |
+| <a id="check-agents-md"></a>`check-agents-md` | Fails if `AGENTS.md` in the current directory is larger than 32,768 bytes, the most that Codex reads by default, or than the limit that `[tool.repoutils.agents-md] max-bytes` or `--max-bytes` sets in its place, and prints its size and how to shrink it. Passes if the file is absent, and fails if it can't read the file. With `--exit-zero`, it reports a file over the limit but exits 0. It never shortens the file (see [AGENTS.md size](checks.md#agentsmd-size)). |
 | <a id="ruff-check"></a>`ruff-check` | Runs `ruff check --no-cache` with the arguments you give it, and fails if `ruff` fails or gives any warning, such as for an invalid `noqa` directive, which `ruff` only warns about. It runs the `ruff` on `PATH`, such as the one in the dev dependency group of the project under `uv run`. |
 
 ## GitHub Actions workflows
@@ -77,6 +78,8 @@ Tools that write directly to `/tmp` instead of using `TMPDIR` may fail.
 With `--plan`, the same harness writes any new plan, and a current trusted plan from either harness can be reused.
 Pass `--model` to request a model or leave it to Codex.
 Omit `--effort` to use the Codex default or Antigravity’s usual `medium`.
+If the checkout's `pyproject.toml` sets `[tool.repoutils.agents-md] max-bytes` to other than 32,768, Codex gets it as `project_doc_max_bytes`, on the host and with `--isolate`, so Codex reads as much of `AGENTS.md` as `check-agents-md` allows.
+`review-pr --include-untrusted` ignores the setting, as it then comes from the pull request.
 Plan and review footers label each setting as requested or default when available.
 For omitted settings, repoutils asks the local or guest Codex app server for an ephemeral thread’s settings and falls back to the model’s advertised default effort.
 The lookup reports defaults at the time of the query and cannot confirm which settings the completed turn used.

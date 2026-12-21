@@ -298,6 +298,7 @@ def test_guest_defaults(tmp_path: Path) -> None:
     assert result.model == issue_agent.AgentModel("guest-model", effort="high")
     calls = _calls(tmp_path)
     assert "model_reasoning_effort" not in str(calls)
+    assert "project_doc_max_bytes" not in str(calls)
     assert calls[-2][-1] == "app-server" and calls[-1][0] == "remove"
 
 
@@ -340,3 +341,12 @@ def test_reset_reports_a_name_that_is_not_utf8(tmp_path: Path, capsys: pytest.Ca
     assert _run(tmp_path) == PROMPT
     assert not list(home.iterdir())
     assert "bad\ufffdname" in capsys.readouterr().err
+
+
+def test_guest_passes_raised_agents_md_limit(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "pyproject.toml").write_text("[tool.repoutils.agents-md]\nmax-bytes = 40000\n")
+    _run(tmp_path)
+    execute = next(cmd for cmd in _calls(tmp_path) if "--ephemeral" in cmd)
+    assert execute[execute.index("project_doc_max_bytes=40000") - 1] == "-c"
+    assert sum("project_doc_max_bytes" in arg for cmd in _calls(tmp_path) for arg in cmd) == 1

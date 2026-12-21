@@ -46,6 +46,12 @@ allow-after-sentence = false
 files = ["AGENTS.md", "README.md", "docs/**/*.md"]
 max-words-per-sentence = 18
 
+# The most bytes `repoutils check-agents-md` allows the root AGENTS.md
+# (default 32768, Codex's default project_doc_max_bytes), for a project that
+# raises Codex's limit; see docs/checks.md.
+[tool.repoutils.agents-md]
+max-bytes = 32768
+
 [tool.repoutils.screenshots]
 dir = "screenshots"
 

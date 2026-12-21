@@ -134,6 +134,26 @@ def test_sync_adds_missing_recipe_dependency_and_updates_actions_lock(tmp_path: 
     ) == ([], [])
 
 
+def test_sync_adds_check_agents_md_to_check(tmp_path: Path) -> None:
+    """A downstream bump brings in check-agents-md, so the bump fails until AGENTS.md is small enough."""
+    check_line = next(line for line in _standard_justfile().splitlines() if line.startswith("check:"))
+    text = _standard_justfile(
+        drop={"check-agents-md"},
+        override={"check": "# Run all checks\n" + check_line.replace(" check-agents-md", "") + "\n"},
+    )
+    _make_project(tmp_path, text)
+    assert "check-agents-md" not in text
+
+    result = downstream_justfile.sync(tmp_path, "repoutils")
+    assert "- `justfile`: add `check-agents-md` recipe" in result.changes
+    assert "- `justfile`: add `check-agents-md` to `check`" in result.changes
+    assert result.remaining == ()
+    updated = (tmp_path / "justfile").read_text(encoding="utf-8")
+    assert "check-agents-md:\n    uv run repoutils check-agents-md\n" in updated
+    assert updated.index("check-build-hooks:") < updated.index("check-agents-md:")
+    _assert_just_fmt_clean(tmp_path / "justfile")
+
+
 def test_sync_respects_features_omit_omit_dependencies_and_default_branch(tmp_path: Path) -> None:
     pyproject = """\
 [project]

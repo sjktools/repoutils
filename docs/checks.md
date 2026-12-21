@@ -105,6 +105,39 @@ The command does not check these links:
 - the `#` part of a link to a file that is not Markdown, such as `src/cli.py#L10`
 - the `#` part of a link with a query, such as `README.md?plain=1#L10`
 
+## AGENTS.md size
+
+Codex loads at most 32,768 bytes of project instructions, which is the default of its `project_doc_max_bytes` setting.
+That budget covers all the `AGENTS.md` files that it loads, from the root of the project down to the working directory, with the root file first.
+Codex cuts off what doesn't fit, so an agent works without the instructions at the end of a larger file.
+`repoutils check-agents-md` fails if the root `AGENTS.md` is larger than that limit, and prints the size of the file and the limit.
+It passes if the file is within the limit, or if there is no `AGENTS.md`.
+The limit is 32,768 bytes, unless `max-bytes` sets another, as below.
+It counts bytes and not characters, so a character outside ASCII counts as two to four bytes.
+The command checks only the root file, so a root file within the limit can still leave too little of the budget for nested `AGENTS.md` files.
+
+A project that raises `project_doc_max_bytes` in its Codex configuration can raise the limit of the command to match, with `max-bytes` in `pyproject.toml`:
+
+```toml
+[tool.repoutils.agents-md]
+max-bytes = 65536
+```
+
+The `--max-bytes` option overrides that setting for one run.
+When the `max-bytes` setting isn't 32,768, `plan-issue`, `implement-issue` and `review-pr` pass it to Codex as `project_doc_max_bytes`, so other Codex runs need the same setting in the Codex configuration.
+`review-pr --include-untrusted` doesn't pass it, as the setting then comes from the pull request.
+The `--max-bytes` option of `check-agents-md` doesn't reach Codex.
+
+The command never shortens the file.
+To bring the file under the limit, move material that only some changes need into topic documents, such as one for the modules and one for CI and releases.
+Link to each topic document from `AGENTS.md`, and say when an agent should read it.
+This repository's own `AGENTS.md` does this with the documents in [`docs/development/`](development/).
+
+The standard `check-agents-md` justfile recipe runs the command as part of `just check`.
+When `downstream bump` brings a project up to a version of `repoutils` with this recipe, it adds the recipe to the justfile of the project.
+It does so only where it syncs the justfile at all (see [Bumping downstream projects](downstream.md)).
+The bump pull request then fails until the `AGENTS.md` of the project is small enough.
+
 ## Justfile
 
 `repoutils check-justfile` checks the justfile in the current directory against the standard justfile of `repoutils`.

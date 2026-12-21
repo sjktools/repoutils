@@ -287,6 +287,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-agents-md", "--exit-zero"],
+            "[tool.repoutils.agents-md]\nmax-bytes = 'big'\n",
+            "[tool.repoutils.agents-md] max-bytes must be a whole number, 0 or more",
+            False,
+        ),
+        (
             ["check-lock-platforms"],
             "[tool.repoutils.lock-platforms]\nsupported = 3\n",
             "[tool.repoutils.lock-platforms] supported must be a list of strings",

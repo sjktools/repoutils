@@ -115,6 +115,15 @@ It passes if the file is at most 32,768 bytes, or if there is no `AGENTS.md`.
 It counts bytes and not characters, so a character outside ASCII counts as two to four bytes.
 The command checks only the root file, so a root file within the limit can still leave too little of the budget for nested `AGENTS.md` files.
 
+A project that raises `project_doc_max_bytes` in its Codex configuration can raise the limit of the command to match, with `max-bytes` in `pyproject.toml`:
+
+```toml
+[tool.repoutils.agents-md]
+max-bytes = 65536
+```
+
+The `--max-bytes` option overrides that setting for one run.
+
 The command never shortens the file.
 To bring the file under the limit, move material that only some changes need into topic documents, such as one for the modules and one for CI and releases.
 Link to each topic document from `AGENTS.md`, and say when an agent should read it.

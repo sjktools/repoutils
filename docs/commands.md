@@ -78,6 +78,7 @@ Tools that write directly to `/tmp` instead of using `TMPDIR` may fail.
 With `--plan`, the same harness writes any new plan, and a current trusted plan from either harness can be reused.
 Pass `--model` to request a model or leave it to Codex.
 Omit `--effort` to use the Codex default or Antigravity’s usual `medium`.
+If the checkout's `pyproject.toml` sets `[tool.repoutils.agents-md] max-bytes` to other than 32,768, Codex gets it as `project_doc_max_bytes`, on the host and with `--isolate`, so Codex reads as much of `AGENTS.md` as `check-agents-md` allows.
 Plan and review footers label each setting as requested or default when available.
 For omitted settings, repoutils asks the local or guest Codex app server for an ephemeral thread’s settings and falls back to the model’s advertised default effort.
 The lookup reports defaults at the time of the query and cannot confirm which settings the completed turn used.

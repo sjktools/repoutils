@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 from repoutils import codex_agent, codex_sandbox, github
-from repoutils.commands import agy_sandbox
+from repoutils.commands import agy_sandbox, check_agents_md
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
 PR_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/pull/(\d+)(?:/(?:files|commits|checks))?/?$")
@@ -481,6 +481,8 @@ def run_agent_result(
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
     """
+    # Read before any VM starts, so a bad setting fails first. Discovery takes no turn, so it needs none.
+    overrides = check_agents_md.codex_overrides(repo_dir) if harness == "codex" else []
     with contextlib.ExitStack() as stack:
         sandbox_name = executable = None
         if isolate:
@@ -504,12 +506,20 @@ def run_agent_result(
             if sandbox_name is not None:
                 assert executable is not None
                 response = codex_sandbox.run(
-                    sandbox_name, msb_cmd, executable=executable, model=model, effort=effort, read_only=read_only
+                    sandbox_name,
+                    msb_cmd,
+                    executable=executable,
+                    model=model,
+                    effort=effort,
+                    read_only=read_only,
+                    overrides=overrides,
                 )
                 probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
                 cwd = None
             else:
-                response = codex_agent.run(repo_dir, prompt, model=model, effort=effort, read_only=read_only)
+                response = codex_agent.run(
+                    repo_dir, prompt, model=model, effort=effort, read_only=read_only, overrides=overrides
+                )
                 probe = ["codex", "app-server"]
                 cwd = repo_dir
             if not ask_model:

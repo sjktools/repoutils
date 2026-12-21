@@ -190,7 +190,14 @@ def discovery_command(name: str, msb_cmd: Sequence[str], executable: str) -> lis
 
 
 def run(
-    name: str, msb_cmd: Sequence[str], *, executable: str, model: str | None, effort: str | None, read_only: bool
+    name: str,
+    msb_cmd: Sequence[str],
+    *,
+    executable: str,
+    model: str | None,
+    effort: str | None,
+    read_only: bool,
+    overrides: Sequence[str] = (),
 ) -> str:
     """The VM and its repository mount enforce isolation, including read-only access."""
     prefix = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR]
@@ -219,6 +226,7 @@ def run(
     ]
     if effort:
         cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+    cmd.extend(overrides)
     if not read_only:
         cmd.append("--skip-git-repo-check")
     if model:

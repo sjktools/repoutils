@@ -47,8 +47,17 @@ def discover(
     return model, effort
 
 
-def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, read_only: bool) -> str:
-    """Stream progress, keeping only the last message of a successful turn."""
+def run(
+    repo_dir: Path,
+    prompt: str,
+    *,
+    model: str | None,
+    effort: str | None,
+    read_only: bool,
+    overrides: Sequence[str] = (),
+) -> str:
+    """Stream progress, keeping only the last message of a successful turn. ``overrides`` are more
+    ``codex exec`` options, such as ``check_agents_md.codex_overrides``."""
     with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
         answer = Path(tmp) / "answer.md"
         cmd = [
@@ -63,6 +72,7 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, r
         ]
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        cmd.extend(overrides)
         env = None
         if not read_only:
             # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.

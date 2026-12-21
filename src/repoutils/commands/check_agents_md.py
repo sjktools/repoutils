@@ -33,6 +33,13 @@ def max_bytes(root: Path = Path()) -> int:
     return config.integer(config.section("agents-md", root), "max-bytes", LIMIT, WHERE)
 
 
+def codex_overrides(root: Path = Path()) -> list[str]:
+    """The ``codex`` options that pass a ``max-bytes`` other than the default on as ``project_doc_max_bytes``,
+    so Codex reads as much of ``AGENTS.md`` as this check allows. Empty with the default, which Codex shares."""
+    limit = max_bytes(root)
+    return [] if limit == LIMIT else ["-c", f"project_doc_max_bytes={limit}"]
+
+
 def main(exit_zero: bool = False, root: Path = Path(), limit: int | None = None) -> int:
     if limit is None:
         limit = max_bytes(root)

@@ -831,6 +831,7 @@ def test_untrusted_pr_and_comments_filtered(
     monkeypatch.setattr(issue_agent, "run_agent_result", isolated_agy)
     assert review_pr.main([URL, "--isolate", "--no-setup", "--dry-run", "--include-untrusted"]) == 0
     assert seen[0]["memory"] == agy_sandbox.DEFAULT_MEMORY
+    assert seen[0]["trusted_config"] is False
     assert seen[0]["setup"] == []
     assert "Warning: skipping" not in capsys.readouterr().err
     assert "untrusted comment" in prompts[0]

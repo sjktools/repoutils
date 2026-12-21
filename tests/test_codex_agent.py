@@ -308,3 +308,10 @@ def test_host_bad_agents_md_limit_stops_before_codex(repo: Path) -> None:
     with pytest.raises(config.ConfigError, match="max-bytes"):
         issue_agent.run_agent(repo, "prompt", harness="codex", effort=None, agy_cmd=[])
     assert not (repo / "args").exists()
+
+
+def test_host_ignores_untrusted_agents_md_limit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVENTS", '{"type":"turn.completed"}')
+    (repo / "pyproject.toml").write_text("[tool.repoutils.agents-md]\nmax-bytes = 'big'\n")
+    issue_agent.run_agent(repo, "prompt", harness="codex", effort=None, agy_cmd=[], trusted_config=False)
+    assert "project_doc_max_bytes" not in (repo / "args").read_text()

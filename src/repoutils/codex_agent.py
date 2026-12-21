@@ -54,10 +54,9 @@ def run(
     model: str | None,
     effort: str | None,
     read_only: bool,
-    overrides: Sequence[str] = (),
+    project_doc_max_bytes: int | None = None,
 ) -> str:
-    """Stream progress, keeping only the last message of a successful turn. ``overrides`` are more
-    ``codex exec`` options, such as ``check_agents_md.codex_overrides``."""
+    """Stream progress, keeping only the last message of a successful turn."""
     with tempfile.TemporaryDirectory(prefix="repoutils-codex-") as tmp:
         answer = Path(tmp) / "answer.md"
         cmd = [
@@ -72,7 +71,8 @@ def run(
         ]
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-        cmd.extend(overrides)
+        if project_doc_max_bytes is not None:
+            cmd.extend(["-c", f"project_doc_max_bytes={project_doc_max_bytes}"])
         env = None
         if not read_only:
             # Keep tool scratch files outside the staged copy. Only the child gets this TMPDIR.

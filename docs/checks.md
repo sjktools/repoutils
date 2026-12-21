@@ -124,7 +124,9 @@ max-bytes = 65536
 ```
 
 The `--max-bytes` option overrides that setting for one run.
-When `max-bytes` isn't 32,768, `plan-issue`, `implement-issue` and `review-pr` pass it to Codex as `project_doc_max_bytes`, so other Codex runs need the same setting in the Codex configuration.
+When the `max-bytes` setting isn't 32,768, `plan-issue`, `implement-issue` and `review-pr` pass it to Codex as `project_doc_max_bytes`, so other Codex runs need the same setting in the Codex configuration.
+`review-pr --include-untrusted` doesn't pass it, as the setting then comes from the pull request.
+The `--max-bytes` option of `check-agents-md` doesn't reach Codex.
 
 The command never shortens the file.
 To bring the file under the limit, move material that only some changes need into topic documents, such as one for the modules and one for CI and releases.

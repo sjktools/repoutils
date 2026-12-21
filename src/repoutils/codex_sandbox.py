@@ -197,7 +197,7 @@ def run(
     model: str | None,
     effort: str | None,
     read_only: bool,
-    overrides: Sequence[str] = (),
+    project_doc_max_bytes: int | None = None,
 ) -> str:
     """The VM and its repository mount enforce isolation, including read-only access."""
     prefix = [*msb_cmd, "exec", "--no-stdin", "--workdir", agy_sandbox.GUEST_REPO_DIR]
@@ -226,7 +226,8 @@ def run(
     ]
     if effort:
         cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-    cmd.extend(overrides)
+    if project_doc_max_bytes is not None:
+        cmd.extend(["-c", f"project_doc_max_bytes={project_doc_max_bytes}"])
     if not read_only:
         cmd.append("--skip-git-repo-check")
     if model:

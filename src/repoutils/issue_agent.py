@@ -474,15 +474,17 @@ def run_agent_result(
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
     ask_model: bool = True,
+    trusted_config: bool = True,
 ) -> AgentRun:
     """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
     and available model and effort information when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
     ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
+    Codex gets ``repo_dir``'s ``[tool.repoutils.agents-md] max-bytes`` only if ``trusted_config``.
     """
     # Read before any VM starts, so a bad setting fails first. Discovery takes no turn, so it needs none.
-    overrides = check_agents_md.codex_overrides(repo_dir) if harness == "codex" else []
+    doc_limit = check_agents_md.codex_limit(repo_dir) if harness == "codex" and trusted_config else None
     with contextlib.ExitStack() as stack:
         sandbox_name = executable = None
         if isolate:
@@ -512,13 +514,13 @@ def run_agent_result(
                     model=model,
                     effort=effort,
                     read_only=read_only,
-                    overrides=overrides,
+                    project_doc_max_bytes=doc_limit,
                 )
                 probe = codex_sandbox.discovery_command(sandbox_name, msb_cmd, executable)
                 cwd = None
             else:
                 response = codex_agent.run(
-                    repo_dir, prompt, model=model, effort=effort, read_only=read_only, overrides=overrides
+                    repo_dir, prompt, model=model, effort=effort, read_only=read_only, project_doc_max_bytes=doc_limit
                 )
                 probe = ["codex", "app-server"]
                 cwd = repo_dir

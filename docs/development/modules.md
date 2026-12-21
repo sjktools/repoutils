@@ -50,7 +50,7 @@ This page describes what each module of repoutils does, for contributors and cod
   `src/repoutils/downstream_prs.py` finds the open PRs of earlier `downstream bump --pr` runs, rebuilds one for the same version when it is behind its base and untouched, and closes or comments on earlier ones.
   A dev version's bump opens a draft test PR with its own marker and branch prefix, so a release's bump and a test bump never close or comment on each other's PRs.
   It also lists the downstream's open `upgrade:<upstream repository name>` issues, which a release's bump PR closes, but a test PR never does.
-  `src/repoutils/downstream_issues.py` is `downstream upgrade-issues`, which creates that label and an open issue with it in each downstream that lacks them, and lists the open ones.
+  `src/repoutils/downstream_issues.py` is `downstream upgrade-issues`, which creates that label and an open issue with it in each downstream that lacks them, and lists the open ones, or with `--list` only lists them.
   `src/repoutils/downstream_plan.py` is `downstream plan`, which works out the version a Bump downstream run bumps to from the event that started it.
   `src/repoutils/downstream_finish.py` is `downstream finish`, which waits for a bump PR's checks and re-runs failed jobs.
   `src/repoutils/pypi_provenance.py` checks that PyPI's provenance for a release, or TestPyPI's for a dev version, names the upstream's repository as its trusted publisher.

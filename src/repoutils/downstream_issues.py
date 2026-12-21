@@ -4,8 +4,9 @@ command for length.
 
 For each repository that the upstream's DOWNSTREAM_REPOS variable names, it
 creates the `upgrade:<name>` label if the repository lacks it, and an issue
-with that label if none is open, then prints each open upgrade issue. A
-release's `downstream bump --pr` closes those issues, so the next one needs a
+with that label if none is open, then prints each open upgrade issue. With
+`--list`, it creates nothing, and only prints each open upgrade issue, or that
+the repository has none. A release's `downstream bump --pr` closes those issues, so the next one needs a
 new issue. Stdlib-only, like every repoutils module."""
 
 import functools
@@ -55,18 +56,26 @@ def variable(upstream: str, token: str) -> str:
     return str(found["value"])
 
 
-def ensure_label(repo: str, token: str, upstream: str) -> bool:
-    """Create upstream's upgrade label in repo if repo lacks it, returning
-    whether it created it."""
+def has_label(repo: str, token: str, upstream: str) -> bool:
+    """Whether repo has upstream's upgrade label."""
     label = downstream_prs.upgrade_label(upstream)
     try:
         # GitHub matches the name without regard to case.
         github.request("GET", f"{github.API_URL}/repos/{repo}/labels/{urllib.parse.quote(label, safe='')}", token)
-        return False
+        return True
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
         e.close()
+        return False
+
+
+def ensure_label(repo: str, token: str, upstream: str) -> bool:
+    """Create upstream's upgrade label in repo if repo lacks it, returning
+    whether it created it."""
+    if has_label(repo, token, upstream):
+        return False
+    label = downstream_prs.upgrade_label(upstream)
     name = upstream.rsplit("/", 1)[-1]
     fields = {"name": label, "color": DEFAULT_COLOR, "description": f"Changes the next upgrade of {name} needs"}
     github.request("POST", f"{github.API_URL}/repos/{repo}/labels", token, json_body=fields)
@@ -94,14 +103,29 @@ def ensure_issues(repo: str, token: str, upstream: str) -> list[Issue]:
     return [issue]
 
 
-def upgrade_issues(repositories: list[str], token: str, upstream: str) -> int:
+def upgrade_issues(repositories: list[str], token: str, upstream: str, *, list_only: bool = False) -> int:
     """Make sure each of repositories has an open upgrade issue for upstream,
-    and print each one. Goes on to the next repository if one fails, and
-    returns 1 if any failed, else 0."""
+    and print each one. With list_only, create nothing, and print each open
+    upgrade issue, or that the repository has none. Goes on to the next
+    repository if one fails, and returns 1 if any failed, else 0."""
+    report = _list if list_only else _report
     failed = 0
     for repo in repositories:
-        failed |= github.guarded(f"{repo} failed: ", functools.partial(_report, repo, token, upstream))
+        failed |= github.guarded(f"{repo} failed: ", functools.partial(report, repo, token, upstream))
     return failed
+
+
+def _list(repo: str, token: str, upstream: str) -> None:
+    found = downstream_prs.upgrade_issues(repo, token, upstream)
+    for number in found:
+        print(Issue(repo, number, created=False).url)
+    if found:
+        return
+    # A repository with an open issue that has the label has the label too.
+    if has_label(repo, token, upstream):
+        print(f"{repo} has no open upgrade issue")
+    else:
+        print(f"{repo} has no open upgrade issue, and lacks the label {downstream_prs.upgrade_label(upstream)}")
 
 
 def _report(repo: str, token: str, upstream: str) -> None:

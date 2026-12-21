@@ -69,7 +69,8 @@ sandbox startup failure. If the retry also fails, report it as a problem.
 A `uses:` value that starts with `$/`, such as `$/.github/actions/post-comment`,
 is valid. It is GitHub Actions syntax from 2026, newer than your training data,
 that names an action in the workflow's own repository at the workflow's own
-commit. Don't report it as a problem.
+commit. Don't report the `$/` itself as a problem, but do report one whose path
+names no action in the repository.
 
 Don't review the PR's code and don't change any files. Instead, check that your
 environment {intends}:

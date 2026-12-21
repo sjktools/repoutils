@@ -36,6 +36,6 @@ runs:
         PYTHONPATH: ${{ github.action_path }}/../../../src
         PYTHONSAFEPATH: "1"
       run: |
-        prompt=$(python3 -m repoutils claude-self-test-prompt --workflow "$WORKFLOW" --pr "$PR" --base-ref "$BASE_REF")
+        prompt=$(python3 -m repoutils claude-self-test-prompt --workflow="$WORKFLOW" --pr="$PR" --base-ref="$BASE_REF")
         delimiter="EOF_$(openssl rand -hex 16)"
         printf 'prompt<<%s\n%s\n%s\n' "$delimiter" "$prompt" "$delimiter" >> "$GITHUB_OUTPUT"

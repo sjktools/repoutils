@@ -609,12 +609,11 @@ def _claude_preflight(ctx: AgentRunContext) -> AgentRunContext:
     if ctx.model:
         return ctx
     model = claude_agent.configured_model(ctx.repo_dir) if ctx.trusted_config else claude_agent.DEFAULT_MODEL
+    print(f"Asking Claude Code for model {model}.", file=sys.stderr)
     return ctx._replace(model=model)
 
 
-_IMPLEMENT_NOTE = (
-    " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
-)
+_IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
 DEFAULT_HARNESS = "agy"
 HARNESSES: dict[str, Harness] = {
     "agy": Harness(

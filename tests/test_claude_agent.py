@@ -101,7 +101,7 @@ def test_run_streams_progress(repo: Path, monkeypatch: pytest.MonkeyPatch, capsy
         {"type": "text", "text": "Looking"},
         {"type": "tool_use", "name": "Bash", "input": {"command": "just\n  test\u001b[2J"}},
         {"type": "tool_use", "name": "Read", "input": {"file_path": "src/a.py"}},
-        {"type": "tool_use", "name": "Grep", "input": {"pattern": "x" * 300}},
+        {"type": "tool_use", "name": "Grep", "input": {"path": "src", "pattern": "x" * 300}},
         {"type": "tool_use", "name": "TodoWrite", "input": {"todos": []}},
         {"type": "tool_use", "input": "bad"},
         "bad",
@@ -239,6 +239,7 @@ NOW = datetime(2026, 12, 21, tzinfo=UTC)
         ((NOW.timestamp() + 86400 + 60) * 1000, "expires in a day"),
         ((NOW + timedelta(hours=2)).isoformat(), "expires within a day"),
         ("2026-12-20T00:00:00", "has expired"),
+        ("2026-12-21T10:00:00+10:00", "has expired (2026-12-21 00:00 UTC)"),
         (NOW.timestamp() + 30 * 86400, None),
         ("not a date", None),
         ("", None),
@@ -287,6 +288,7 @@ def test_configured_model(tmp_path: Path) -> None:
 def test_harness_run_chooses_model(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     given: str | None,
     pyproject: str | None,
     trusted: bool,
@@ -305,6 +307,8 @@ def test_harness_run_chooses_model(
         tmp_path, "p", harness="claude", model=given, effort=None, agy_cmd=["agy"], trusted_config=trusted
     )
     assert seen == [{"repo_dir": tmp_path, "prompt": "p", "model": expected, "effort": None, "read_only": True}]
+    asked = f"Asking Claude Code for model {expected}." in capsys.readouterr().err
+    assert asked == (given is None)
     assert result == issue_agent.AgentRun("Answer", issue_agent.AgentModel("claude-x", model_requested=True))
 
 

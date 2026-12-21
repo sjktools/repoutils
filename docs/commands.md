@@ -114,7 +114,7 @@ Repoutils starts `claude -p` with the prompt on stdin, and with these settings:
 - For implementation, it allows edits only in the copy without `.git`, which is also the only directory the sandbox lets shell commands write to.
 
 It doesn't use `--bare`, which ignores a subscription sign-in and skips `CLAUDE.md`.
-Repoutils stops Claude Code if its first event says the sandbox is off.
+Repoutils stops Claude Code unless its `system/init` event reports the Bash sandbox as on, and fails if that event never arrives.
 On Linux, the sandbox needs `bubblewrap` and `socat` (for example, `sudo apt install bubblewrap socat`).
 Claude Code's sandbox covers only shell commands, and Anthropic doesn't call it a security boundary.
 The prompt tells Claude Code what the sandbox blocks, as for Codex.

@@ -18,7 +18,7 @@ READ_ONLY_TOOLS_DENIED = "Edit,Write,NotebookEdit"
 CREDENTIAL_WARNING = timedelta(days=7)
 _MAX_DETAIL = 200
 # Keys of a tool_use block's input to show in progress logs, in priority order.
-_DETAIL_KEYS = ("command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description")
+_DETAIL_KEYS = ("command", "file_path", "notebook_path", "pattern", "path", "url", "query", "description")
 
 
 def configured_model(repo_dir: Path) -> str:
@@ -275,7 +275,7 @@ def _warn_expiry(value: object, now: datetime | None = None) -> None:
         else:
             when = "expires within a day"
         print(
-            f"Warning: Claude Code's sign-in {when} ({expires:%Y-%m-%d %H:%M} UTC). "
+            f"Warning: Claude Code's sign-in {when} ({expires.astimezone(UTC):%Y-%m-%d %H:%M} UTC). "
             "Sign in again with `claude auth login`.",
             file=sys.stderr,
         )

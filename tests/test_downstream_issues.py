@@ -195,5 +195,47 @@ def test_unreadable_error_goes_on(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     assert captured.out == "https://github.com/d/two/issues/9 (created)\n"
 
 
+def test_list(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(
+        monkeypatch,
+        labels={"d/one": {LABEL}, "d/two": {LABEL}},
+        issues={"d/one": [{"number": 4, "labels": [LABEL]}, {"number": 2, "labels": [LABEL]}]},
+        variable="d/one d/two d/three",
+    )
+    assert downstream.run(["upgrade-issues", "--list"]) == 0
+    assert fake.changes == []
+    assert capsys.readouterr().out == (
+        "https://github.com/d/one/issues/2\n"
+        "https://github.com/d/one/issues/4\n"
+        "d/two has no open upgrade issue\n"
+        "d/three has no open upgrade issue, and lacks the label upgrade:up\n"
+    )
+
+
+def test_list_failed_repository_goes_on(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, failing=frozenset({"d/one"}), issues={"d/two": [{"number": 1, "labels": [LABEL]}]})
+    assert downstream.run(["upgrade-issues", "--list"]) == 1
+    assert fake.changes == []
+    captured = capsys.readouterr()
+    assert captured.out == "https://github.com/d/two/issues/1\n"
+    assert "d/one failed: HTTP 403 from" in captured.err
+
+
+def test_list_label_check_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, variable="d/one")
+    request = fake.request
+
+    def label_forbidden(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if "/labels/" in url:
+            raise http_error(url, 403)
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", label_forbidden)
+    assert downstream.run(["upgrade-issues", "--list"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "d/one failed: HTTP 403 from" in captured.err
+
+
 def test_title() -> None:
     assert downstream_issues.title("owner/name") == "Tracking issue for next upgrade of name"

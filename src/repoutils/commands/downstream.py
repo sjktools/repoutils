@@ -666,10 +666,17 @@ def main(argv: list[str]) -> int:
         "Actions variable names, create the label upgrade:<name>, where name is the upstream repository's, if "
         "the repository lacks it, and an issue with that label, titled 'Tracking issue for next upgrade of "
         "<name>', if none is open. Then print the URL of each open upgrade issue, and whether it was found or "
-        "created. It goes on to the next repository if one fails, and then exits 1.",
+        "created. With --list, it creates nothing, and prints the URL of each open upgrade issue, or that the "
+        "repository has none and whether it lacks the label. It goes on to the next repository if one fails, "
+        "and then exits 1.",
         epilog="It uses $GITHUB_TOKEN, defaulting to `gh auth token`, which needs the Variables read permission "
         "on the upstream to read DOWNSTREAM_REPOS, unless --repositories is given, and the Issues write "
-        "permission on each downstream.",
+        "permission on each downstream (with --list, the Issues read permission).",
+    )
+    issues_parser.add_argument(
+        "--list",
+        action="store_true",
+        help="create nothing, and only list each downstream repository's open upgrade issues",
     )
     issues_parser.add_argument(
         "--repositories",
@@ -700,7 +707,7 @@ def main(argv: list[str]) -> int:
             text = args.repositories
             if text is None:
                 text = downstream_issues.variable(upstream, token)
-            return downstream_issues.upgrade_issues(repositories(text), token, upstream)
+            return downstream_issues.upgrade_issues(repositories(text), token, upstream, list_only=args.list)
         if args.mode == "finish":
             package = args.package or package_name(Path())
             marker = config.marker(downstream_prs.marker_name(package, args.version))

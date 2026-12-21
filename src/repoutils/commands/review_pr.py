@@ -126,7 +126,7 @@ def format_review_comment(
     *,
     context: ReviewContext,
     model: issue_agent.AgentModel | None = None,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
 ) -> str:
     """Format a review comment body with its marker, recorded commit SHA and ``context``,
     and a footer naming ``model``."""
@@ -426,10 +426,10 @@ def build_prompt(
     base_ref: str,
     merge_base: str,
     dev_env_installed: bool = False,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
     isolate: bool = False,
 ) -> str:
-    """Build the headless agent code review prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent code review prompt, with ``harness``'s sandbox note, if it has one."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
         "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -439,10 +439,8 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    if harness == "codex" and not isolate:
-        env_note += issue_agent.codex_sandbox_note(read_only=True) + (
-            " Don't take such a failure as a problem with the pull request."
-        )
+    if note := issue_agent.sandbox_note(harness, read_only=True, isolate=isolate):
+        env_note += f"{note} Don't take such a failure as a problem with the pull request."
     return (
         "You are tasked with reviewing the GitHub pull request below in the repository in the "
         "current working directory.\n"
@@ -604,8 +602,8 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"Not posting: {repo}#{number} has no earlier comment to update.")
                 return 0
 
-    if args.isolate and args.harness == "agy":
-        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+    if args.isolate:
+        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
         repo_dir = Path(tmp) / "repo"

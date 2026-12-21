@@ -1,5 +1,6 @@
 """Tests for repoutils.issue_agent."""
 
+import argparse
 import errno
 import itertools
 import json
@@ -727,3 +728,43 @@ def test_query_model_failure_only_warns(
     monkeypatch.setattr(subprocess, "run", fail)
     assert issue_agent.query_model(model=None, effort="low", agy_cmd=["agy"], cwd=None) is None
     assert "Warning: couldn't ask agy for its model" in capsys.readouterr().err
+
+
+def test_harness_table_and_cli_choices() -> None:
+    parser = argparse.ArgumentParser()
+    issue_agent.add_harness_argument(parser)
+    harness_action = next(action for action in parser._actions if action.dest == "harness")
+    assert harness_action.choices == tuple(issue_agent.HARNESSES)
+    assert harness_action.default == issue_agent.DEFAULT_HARNESS
+    for name, spec in issue_agent.HARNESSES.items():
+        assert issue_agent.harness_spec(name) is spec
+    with pytest.raises(ValueError, match="Unknown harness: 'unknown'"):
+        issue_agent.harness_spec("unknown")
+
+
+def test_validate_harness_rejects_empty_agy_cmd_for_codex() -> None:
+    args = argparse.Namespace(
+        harness="codex", sandbox=False, dangerously_skip_permissions=False, agy_cmd="", effort=None
+    )
+    with pytest.raises(ValueError, match="--harness codex cannot be combined with --agy-cmd."):
+        issue_agent.validate_harness(args)
+
+
+_IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+
+
+@pytest.mark.parametrize(
+    ("harness", "read_only", "isolate", "expected"),
+    [
+        ("agy", True, False, ""),
+        ("agy", False, False, ""),
+        ("agy", True, True, ""),
+        ("agy", False, True, ""),
+        ("codex", True, False, issue_agent.codex_sandbox_note(read_only=True)),
+        ("codex", False, False, issue_agent.codex_sandbox_note(read_only=False) + _IMPLEMENT_NOTE),
+        ("codex", True, True, ""),
+        ("codex", False, True, _IMPLEMENT_NOTE),
+    ],
+)
+def test_sandbox_note(harness: str, read_only: bool, isolate: bool, expected: str) -> None:
+    assert issue_agent.sandbox_note(harness, read_only=read_only, isolate=isolate) == expected

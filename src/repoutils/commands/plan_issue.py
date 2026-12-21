@@ -54,7 +54,7 @@ def format_plan_comment(
     plan_md: str,
     *,
     model: issue_agent.AgentModel | None = None,
-    harness: str = "agy",
+    harness: str = issue_agent.DEFAULT_HARNESS,
     command: str = "plan-issue",
 ) -> str:
     """Format a plan comment body with its marker, recorded commit SHA, and a
@@ -274,9 +274,13 @@ def ensure_plan(
 
 
 def build_prompt(
-    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+    issue_context: str,
+    *,
+    dev_env_installed: bool = False,
+    harness: str = issue_agent.DEFAULT_HARNESS,
+    isolate: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
@@ -284,8 +288,7 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    if harness == "codex" and not isolate:
-        env_note += issue_agent.codex_sandbox_note(read_only=True)
+    env_note += issue_agent.sandbox_note(harness, read_only=True, isolate=isolate)
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
         "current working directory, then producing a concrete implementation plan.\n"
@@ -367,8 +370,8 @@ def _run(args: argparse.Namespace) -> int:
 
     issue_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
 
-    if args.isolate and args.harness == "agy":
-        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+    if args.isolate:
+        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     plan_md, commit, model = generate_plan(
         repo,

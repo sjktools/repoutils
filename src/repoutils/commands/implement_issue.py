@@ -110,9 +110,13 @@ def linked_pulls(repo: str, number: int, token: str) -> tuple[list[str], list[st
 
 
 def build_prompt(
-    issue_context: str, *, dev_env_installed: bool = False, harness: str = "agy", isolate: bool = False
+    issue_context: str,
+    *,
+    dev_env_installed: bool = False,
+    harness: str = issue_agent.DEFAULT_HARNESS,
+    isolate: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with a note on Codex's sandbox for ``harness`` ``codex``."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
         "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -120,10 +124,7 @@ def build_prompt(
         if dev_env_installed
         else "Run the tests and checks if you can."
     )
-    if harness == "codex":
-        if not isolate:
-            check_step += issue_agent.codex_sandbox_note(read_only=False)
-        check_step += " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
+    check_step += issue_agent.sandbox_note(harness, read_only=False, isolate=isolate)
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -230,8 +231,8 @@ def _run(args: argparse.Namespace) -> int:
     )
     _check_linked(repo, number, branch, token, force=args.force)
 
-    if args.isolate and args.harness == "agy":
-        issue_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+    if args.isolate:
+        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     if args.plan:
         issue, issue_context = plan_issue.ensure_plan(

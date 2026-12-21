@@ -292,8 +292,8 @@ The list is for information, so it never changes the exit code.
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
-| `claude.yml` | `Claude Code` | `claude-route`, `post-comment` |
-| `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `post-comment` |
+| `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `post-comment` |
+| `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `post-comment` |
 | `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
 | `dependabot-merge.yml` | `Dependabot merge` | `dependabot-merge` |
 | `inspect-secrets.yml` | `Inspect Secrets` | `secrets-environments`, `inspect-secrets` |
@@ -308,6 +308,7 @@ The list is for information, so it never changes the exit code.
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).
 They use the actions as `$/.github/actions/<action>`, which names their own repository.
 In a copy, replace each of them with `sjktools/repoutils/.github/actions/<action>@<tag>`.
+In a copy of `claude.yml` or `claude-code-review.yml`, the `pull_request` `paths` list only the workflow's own file, as the other paths name files of `repoutils`.
 `repoutils` pins no GitHub releases, so it has no `bump-github-releases.yml`: copy that workflow from [Bumping pinned GitHub releases](github-releases.md#bumping-pinned-github-releases) instead.
 A copy of `bump-downstream.yml` needs a few more changes, which [Adopting the workflow](downstream.md#adopting-the-workflow) lists.
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.

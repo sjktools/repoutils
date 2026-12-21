@@ -115,12 +115,15 @@ WORKFLOWS: tuple[Workflow, ...] = (
         jobs=("dispatch", "relock", "retry"),
     ),
     Workflow(
-        "claude.yml", "Claude Code", ("claude-route", "post-comment"), jobs=("route", "claude", "self-test-report")
+        "claude.yml",
+        "Claude Code",
+        ("claude-route", "claude-self-test-prompt", "post-comment"),
+        jobs=("route", "claude", "self-test-report"),
     ),
     Workflow(
         "claude-code-review.yml",
         "Claude Code Review",
-        ("claude-route", "post-comment"),
+        ("claude-route", "claude-self-test-prompt", "post-comment"),
         jobs=("route", "claude-review"),
     ),
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),

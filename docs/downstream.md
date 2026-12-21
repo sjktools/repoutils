@@ -157,6 +157,7 @@ An upgrade issue tracks the changes that a downstream project needs for the next
 1. Before you release a change that breaks the downstream projects, open an issue with the label `upgrade:<name>` in each of them.
    Describe the changes that each one needs.
    Create the label first, because `downstream bump` finds the issues by it.
+   `repoutils downstream upgrade-issues` does both for every downstream project (see [Creating upgrade issues](#creating-upgrade-issues)).
 2. The release opens a bump pull request in each downstream project, which links each of its upgrade issues with `Closes #N`.
    The checks of the pull request probably fail, until someone makes the changes.
 3. A person or a coding agent that fixes the pull request reads the linked issues to find the changes that it needs.
@@ -164,6 +165,21 @@ An upgrade issue tracks the changes that a downstream project needs for the next
 
 If you open an upgrade issue after the pull request opens, and no pull request for a newer release is open, run the workflow again for the same version.
 `downstream bump` then adds a `Closes #N` paragraph to the body of the pull request for each upgrade issue that the body does not link yet.
+
+### Creating upgrade issues
+
+Run `repoutils downstream upgrade-issues` in the checkout of the upstream project.
+For each repository that the `DOWNSTREAM_REPOS` Actions variable of the upstream repository names, the command does the following:
+
+- It creates the label `upgrade:<name>` if the repository does not have it.
+- It creates an issue with the label, titled `Tracking issue for next upgrade of <name>`, if no issue with the label is open.
+  If GitHub creates the issue without the label, because the token cannot set labels there, the command fails for that repository, so add the label by hand.
+- It prints the URL of each open issue with the label, followed by `(found)` or `(created)`.
+
+Then add the changes that each downstream project needs to its issue.
+Merging the pull request of a release into the default branch closes the issues, so run the command again after that pull request merges.
+Pass `--repositories` to name the repositories instead of reading the variable.
+If the command fails for one repository, it continues with the next one, and exits `1` at the end.
 
 ## Adopting the workflow
 

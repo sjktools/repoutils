@@ -91,6 +91,12 @@ def test_command(tmp_path: Path, read_only: bool) -> None:
     assert "--bare" not in cmd
 
 
+@pytest.mark.parametrize("name", ["repo*", "re?po", "[repo]", "repo{1,2}", "re(po)", "!repo"])
+def test_command_refuses_glob_characters(tmp_path: Path, name: str) -> None:
+    with pytest.raises(RuntimeError, match="a permission rule can't name a path with"):
+        claude_agent.command(tmp_path / name, model=None, effort=None, read_only=False)
+
+
 def test_command_without_model_or_effort(tmp_path: Path) -> None:
     cmd = claude_agent.command(tmp_path, model=None, effort=None, read_only=False)
     assert "--model" not in cmd and "--effort" not in cmd

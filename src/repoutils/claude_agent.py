@@ -44,7 +44,16 @@ def sandbox_note(*, read_only: bool) -> str:
     )
 
 
+_GLOB_CHARACTERS = frozenset("*?[]{}()\\!")
+
+
 def _path_rule(path: Path) -> str:
+    # Permission rules are gitignore-style globs, so a pattern character in the path could match
+    # other directories, such as a sibling of the checkout under an allow rule.
+    if found := sorted(_GLOB_CHARACTERS.intersection(path.as_posix())):
+        raise RuntimeError(
+            f"Can't run Claude Code in {path}, as a permission rule can't name a path with {' '.join(found)} in it."
+        )
     # `//` starts an absolute path in a permission rule, where `/` is relative to the settings.
     return f"Edit(/{path.as_posix()}/**)"
 

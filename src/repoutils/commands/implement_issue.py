@@ -1,7 +1,7 @@
-"""Clone a GitHub issue's repository, implement the issue with Antigravity or Codex,
+"""Clone a GitHub issue's repository, implement the issue with Antigravity, Codex or Claude Code,
 and open a draft pull request that closes it.
 
-Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
+Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate`` (not yet for Claude Code), it runs the
 selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with a copy of the repository's files mounted writable; with ``--on-host``, it
 runs an authenticated agent CLI from ``PATH`` on this machine. One of the two is
@@ -360,11 +360,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "repository's files mounted writable",
     )
     where.add_argument("--on-host", action="store_true", help="Run the selected CLI on this machine")
-    parser.add_argument("--model", default=None, help="Model to request (default: selected CLI default)")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model to request (default: selected CLI default; for Claude Code, "
+        "[tool.repoutils.claude] model, else opus)",
+    )
     parser.add_argument(
         "--effort",
         choices=issue_agent.EFFORT_CHOICES,
-        help="Reasoning effort (agy defaults to medium and alone supports max, Codex uses its own default)",
+        help="Reasoning effort (agy defaults to medium, Codex and Claude Code use their own defaults, Codex lacks max)",
     )
     parser.add_argument(
         "--agy-cmd",

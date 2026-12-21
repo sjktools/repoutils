@@ -799,7 +799,8 @@ def test_main_plan_replan_and_reuse_plan_overrides(
 
 @pytest.mark.usefixtures("no_links")
 @pytest.mark.parametrize(
-    ("harness", "location"), [("agy", "--on-host"), ("codex", "--on-host"), ("codex", "--isolate")]
+    ("harness", "location"),
+    [("agy", "--on-host"), ("codex", "--on-host"), ("codex", "--isolate"), ("claude", "--on-host")],
 )
 def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     harness: str,

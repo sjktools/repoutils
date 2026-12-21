@@ -91,6 +91,43 @@ With `--isolate`, `implement-issue` (including its `--plan` step) and `review-pr
 Standalone `plan-issue --isolate` passes that flag only when you request it.
 Both agents require `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
 
+### Claude Code on the host
+
+To use Claude Code, sign in with `claude auth login` and put `claude` and `gh` on `PATH`.
+Claude Code runs only on the host for now, so `--harness claude` refuses `--isolate`.
+That also rules out `review-pr --include-untrusted`, which needs `--isolate`.
+
+```sh
+repoutils plan-issue https://github.com/owner/repo/issues/7 --harness claude --dry-run
+repoutils implement-issue https://github.com/owner/repo/issues/7 --on-host --harness claude --plan --dry-run
+repoutils review-pr https://github.com/owner/repo/pull/9 --on-host --harness claude --dry-run
+```
+
+Claude Code runs with the host environment, which can include credentials.
+Use it only with trusted code.
+Repoutils starts `claude -p` with the prompt on stdin, and with these settings:
+
+- It loads only your user settings (`--setting-sources user`), so the hooks, `env` and `apiKeyHelper` in the repository's `.claude/settings*.json` don't load.
+- It connects no `.mcp.json` servers (`--strict-mcp-config`) and runs no slash commands.
+- It denies any permission that a rule doesn't grant, and asks nobody (`--permission-mode dontAsk --permission-prompts none`).
+- It turns on the Bash sandbox with no network access, and fails if the sandbox is unavailable, rather than run commands outside it.
+- For planning and review, it removes the Edit, Write and NotebookEdit tools and denies edits in the checkout, which the sandbox also applies to shell commands.
+- For implementation, it allows edits only in the copy without `.git`, which is also the only directory the sandbox lets shell commands write to.
+
+It doesn't use `--bare`, which ignores a subscription sign-in and skips `CLAUDE.md`.
+Repoutils stops Claude Code unless its `system/init` event reports the Bash sandbox as on, and fails if that event never arrives.
+On Linux, the sandbox needs `bubblewrap` and `socat` (for example, `sudo apt install bubblewrap socat`).
+Claude Code's sandbox covers only shell commands, and Anthropic doesn't call it a security boundary.
+The prompt tells Claude Code what the sandbox blocks, as for Codex.
+
+Repoutils always passes `--model`, as Claude Code's default for a fresh configuration can be a small model.
+Without `--model`, it asks for the `model` in the checkout's `[tool.repoutils.claude]` table, or `opus` if that isn't set.
+`review-pr --include-untrusted` would ignore the setting, as it then comes from the pull request.
+`--effort` accepts all five values, and repoutils passes it only when given.
+The footer names the model that Claude Code reports when it starts, and the effort only when requested, as Claude Code doesn't report it.
+Repoutils publishes nothing unless Claude Code exits with code `0`, its result isn't an error, and its answer isn't empty.
+It warns when the sign-in expires within 7 days.
+
 ### Codex in microsandbox
 
 Use `--harness codex --isolate` on Apple Silicon macOS or Linux with KVM.

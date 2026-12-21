@@ -72,6 +72,12 @@ setup = ["uv tool install rust-just"]
 memory = "8G"
 trusted-bots = ["github-actions[bot]", "coderabbitai[bot]"]
 
+# The model that `--harness claude` asks for unless given --model (default
+# "opus", Claude Code's alias for its latest Opus model), read like
+# [tool.repoutils.agy] from the issue's or pull request's repository.
+[tool.repoutils.claude]
+model = "opus"
+
 # The standard recipes and dependencies the justfile leaves out on purpose; see docs/checks.md.
 [tool.repoutils.justfile]
 omit = ["prose-check"]

@@ -1,7 +1,7 @@
 """The code that commands running an agent on a GitHub issue or pull request share.
 
 It parses issue and pull request URLs, reads the issue and its comments, runs
-Codex or ``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
+Claude Code, Codex or ``agy`` headless (directly, or in a microsandbox VM), and logs the progress in
 its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` use it.
 ``agent_trust`` decides whose text goes into the prompt."""
 
@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import codex_agent, codex_sandbox, github
+from repoutils import claude_agent, codex_agent, codex_sandbox, github
 from repoutils.commands import agy_sandbox, check_agents_md
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
@@ -440,9 +440,11 @@ class Harness(NamedTuple):
     commit_name: str
     footer_label: str
     format_footer_model: Callable[[AgentModel | None], str]
-    run: Callable[[AgentRunContext], str]
-    resolve_model: Callable[[AgentRunContext], AgentModel | None]
-    create_vm: CreateVm
+    run: Callable[[AgentRunContext], str | AgentRun]
+    """Returns the answer, or an ``AgentRun`` when the run itself reports the model, without ``resolve_model``."""
+    resolve_model: Callable[[AgentRunContext], AgentModel | None] | None = None
+    create_vm: CreateVm | None = None
+    """None for a harness that can't run with ``--isolate``, which it must then refuse."""
     default_effort: str | None = None
     refused_options: tuple[str, ...] = ()
     unsupported_efforts: frozenset[str] = frozenset()
@@ -582,9 +584,36 @@ def _codex_preflight(ctx: AgentRunContext) -> AgentRunContext:
     return ctx._replace(project_doc_max_bytes=check_agents_md.codex_limit(ctx.repo_dir))
 
 
-_CODEX_IMPLEMENT_NOTE = (
-    " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
-)
+def _format_claude_footer_model(model: AgentModel | None) -> str:
+    details = []
+    if model and model.id:
+        details.append(f"model `{model.id}`")
+    # system/init reports no effort, so name it only when requested.
+    if model and model.effort:
+        details.append(f"requested effort `{model.effort}`")
+    return f" ({', '.join(details)})" if details else ""
+
+
+def _run_claude(ctx: AgentRunContext) -> AgentRun:
+    result = claude_agent.run(ctx.repo_dir, ctx.prompt, model=ctx.model, effort=ctx.effort, read_only=ctx.read_only)
+    if result.model is None and ctx.effort is None:
+        return AgentRun(result.answer, None)
+    return AgentRun(
+        result.answer,
+        AgentModel(result.model or "", effort=ctx.effort, model_requested=True, effort_requested=bool(ctx.effort)),
+    )
+
+
+def _claude_preflight(ctx: AgentRunContext) -> AgentRunContext:
+    # Claude Code's default for a fresh configuration can be a small model, so always name one.
+    if ctx.model:
+        return ctx
+    model = claude_agent.configured_model(ctx.repo_dir) if ctx.trusted_config else claude_agent.DEFAULT_MODEL
+    print(f"Asking Claude Code for model {model}.", file=sys.stderr)
+    return ctx._replace(model=model)
+
+
+_IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
 DEFAULT_HARNESS = "agy"
 HARNESSES: dict[str, Harness] = {
     "agy": Harness(
@@ -610,11 +639,25 @@ HARNESSES: dict[str, Harness] = {
         unsupported_efforts=frozenset({"max"}),
         sandbox_notes=SandboxNotes(
             host_read_only=codex_sandbox_note(read_only=True),
-            host_writable=codex_sandbox_note(read_only=False) + _CODEX_IMPLEMENT_NOTE,
-            isolated_writable=_CODEX_IMPLEMENT_NOTE,
+            host_writable=codex_sandbox_note(read_only=False) + _IMPLEMENT_NOTE,
+            isolated_writable=_IMPLEMENT_NOTE,
         ),
         prepare_vm=_prepare_codex_vm,
         preflight=_codex_preflight,
+    ),
+    "claude": Harness(
+        display_name="Claude Code",
+        commit_name="Claude Code",
+        footer_label="Claude Code (`claude`)",
+        format_footer_model=_format_claude_footer_model,
+        run=_run_claude,
+        # Isolation comes in a later change.
+        refused_options=("sandbox", "dangerously_skip_permissions", "agy_cmd", "isolate"),
+        sandbox_notes=SandboxNotes(
+            host_read_only=claude_agent.sandbox_note(read_only=True),
+            host_writable=claude_agent.sandbox_note(read_only=False) + _IMPLEMENT_NOTE,
+        ),
+        preflight=_claude_preflight,
     ),
 }
 
@@ -733,6 +776,7 @@ def run_agent_result(
             return prompt_file
 
         if isolate:
+            assert spec.create_vm is not None, f"{harness} refuses --isolate"
             sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,
@@ -747,9 +791,11 @@ def run_agent_result(
                 )
             )
             ctx = ctx._replace(sandbox_name=sandbox_name, executable=executable)
-        response = spec.run(ctx)
-        used = spec.resolve_model(ctx) if ask_model else None
-    return AgentRun(response, used)
+        outcome = spec.run(ctx)
+        if isinstance(outcome, AgentRun):
+            return outcome if ask_model else outcome._replace(model=None)
+        used = spec.resolve_model(ctx) if ask_model and spec.resolve_model is not None else None
+    return AgentRun(outcome, used)
 
 
 def format_duration(seconds: float) -> str:

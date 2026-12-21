@@ -77,30 +77,31 @@ def validate(args: argparse.Namespace) -> None:
         raise ValueError(f"With --review, {e}") from None
 
 
-def _head(repo: str, token: str, number: int) -> str:
-    """The head commit of pull request number, raising RuntimeError if it's no longer open."""
+def _pull(repo: str, token: str, number: int) -> tuple[str, str]:
+    """The head commit and base branch of pull request number, raising RuntimeError if it's no longer open."""
     pull = github.request("GET", f"{github.API_URL}/repos/{repo}/pulls/{number}", token)
     if pull["state"] != "open":
         raise RuntimeError(f"{pull['html_url']} is no longer open, so there's nothing to review.")
-    return str(pull["head"]["sha"])
+    return str(pull["head"]["sha"]), str(pull["base"]["ref"])
 
 
 def wait(
-    repo: str,
-    token: str,
-    number: int,
-    *,
-    required: list[pr_checks.Required],
-    deadline: float,
-    quiet: float,
-    interval: float = POLL,
+    repo: str, token: str, number: int, *, deadline: float, quiet: float, interval: float = POLL
 ) -> pr_checks.Outcome:
     """The checks on pull request number once they've all finished, whether
     they passed, failed or were skipped, or what it was still waiting for at
-    deadline (from monotonic()). It waits for the checks in required, and
-    allows a pull request that gets no checks. If the head moves, it waits for
-    the new head instead, unless the deadline has passed."""
-    sha = _head(repo, token, number)
+    deadline (from monotonic()). It waits for the checks that the base
+    branch's rulesets require, and allows a pull request that gets no checks.
+    If the head or the base branch changes, it waits for the new head, or the
+    new base branch's checks, instead, unless the deadline has passed."""
+    sha, base = _pull(repo, token, number)
+
+    def head() -> str:
+        now, now_base = _pull(repo, token, number)
+        if now_base != base:
+            raise pr_checks.HeadChanged(f"the base branch changed from {base} to {now_base}")
+        return now
+
     while True:
         print(f"Waiting for the checks on {repo}#{number} at {sha}...", file=sys.stderr)
         try:
@@ -108,8 +109,8 @@ def wait(
                 repo,
                 token,
                 sha,
-                lambda: _head(repo, token, number),
-                required=required,
+                head,
+                required=pr_checks.required_checks(repo, token, base),
                 expected=set(),
                 interval=interval,
                 quiet=quiet,
@@ -119,21 +120,20 @@ def wait(
             )
         except pr_checks.HeadChanged as e:
             print(f"{repo}#{number} moved: {e}", file=sys.stderr)
-            sha = _head(repo, token, number)
+            sha, base = _pull(repo, token, number)
             # settle() raises before it checks the deadline, so a head that keeps moving would never time out.
             if monotonic() >= deadline:
                 return pr_checks.Outcome(sha, [], [], ["the head to stop moving"])
 
 
-def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url: str, base: str) -> int:
+def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url: str) -> int:
     """Wait for the checks on the pull request at url, then run `review-pr`
     on it, and return its exit code, or 1 if the checks don't finish in time."""
     timeout = args.review_timeout or DEFAULT_TIMEOUT
     quiet = args.review_quiet_period or DEFAULT_QUIET_PERIOD
     deadline = monotonic() + timeout
-    required = pr_checks.required_checks(repo, token, base)
     while True:
-        outcome = wait(repo, token, number, required=required, deadline=deadline, quiet=quiet)
+        outcome = wait(repo, token, number, deadline=deadline, quiet=quiet)
         if outcome.timed_out:
             print(
                 f"Gave up after {timeout:g} seconds waiting for {', '.join(outcome.waiting)} on {url} at "
@@ -154,7 +154,7 @@ def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url:
         if not code:
             return 0
         # If the head moved before review-pr read it, wait for the new head's checks, while time is left.
-        if monotonic() < deadline and (now := _head(repo, token, number)) != outcome.sha:
+        if monotonic() < deadline and (now := _pull(repo, token, number)[0]) != outcome.sha:
             print(f"{url} moved from {outcome.sha} to {now} before the review, so waiting again.", file=sys.stderr)
             continue
         print(f"Reviewing {url} failed. The pull request is still open.", file=sys.stderr)

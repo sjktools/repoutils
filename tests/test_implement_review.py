@@ -40,29 +40,38 @@ class GitHub:
         polls: list[list[dict[str, Any]]],
         heads: list[str] | None = None,
         state: str = "open",
+        bases: list[str] | None = None,
     ) -> None:
         self.now = 0.0
         self.polls = polls
         self.heads = heads or ["c"]
         self.state = state
+        self.bases = bases or ["main"]
+        # The branches whose required checks were read.
+        self.required: list[str] = []
         self.reads = 0
         self.head_reads = 0
         self.shas: list[str] = []
         monkeypatch.setattr(pr_checks, "sleep", self.sleep)
         monkeypatch.setattr(pr_checks, "monotonic", lambda: self.now)
         monkeypatch.setattr(implement_review, "monotonic", lambda: self.now)
-        monkeypatch.setattr(pr_checks, "required_checks", lambda repo, token, branch: [])
+        monkeypatch.setattr(pr_checks, "required_checks", self.required_checks)
         monkeypatch.setattr(github, "request", self.request)
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
 
+    def required_checks(self, repo: str, token: str, branch: str) -> list[pr_checks.Required]:
+        self.required.append(branch)
+        return []
+
     def request(self, method: str, url: str, token: str) -> Any:
         assert token == "tok"
         if url == PULLS:
             sha = self.heads[min(self.head_reads, len(self.heads) - 1)]
+            base = self.bases[min(self.head_reads, len(self.bases) - 1)]
             self.head_reads += 1
-            return {"state": self.state, "html_url": PR_URL, "head": {"sha": sha}}
+            return {"state": self.state, "html_url": PR_URL, "head": {"sha": sha}, "base": {"ref": base}}
         if "/check-runs?" in url:
             self.shas.append(url.split("/commits/")[1].split("/")[0])
             self.reads += 1
@@ -85,9 +94,7 @@ def reviews(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 
 def _review(*argv: str) -> int:
-    return implement_review.review(
-        _args("--on-host", "--review", *argv), "o/r", "tok", number=8, url=PR_URL, base="main"
-    )
+    return implement_review.review(_args("--on-host", "--review", *argv), "o/r", "tok", number=8, url=PR_URL)
 
 
 def test_review_argv_forwards_the_agent_settings() -> None:
@@ -330,3 +337,13 @@ def test_stops_retrying_at_the_timeout_if_the_head_keeps_moving_before_the_revie
     # It gave up once the timeout passed, rather than retrying for ever.
     assert 1 < len(heads) < 5
     assert fake.now >= 200
+
+
+def test_waits_for_the_new_base_branchs_required_checks_if_it_changes(
+    monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = GitHub(monkeypatch, [[run("a")]], bases=["main", "release"])
+    assert _review() == 0
+    assert "o/r#8 moved: the base branch changed from main to release" in capsys.readouterr().err
+    assert fake.required == ["main", "release"]
+    assert len(reviews) == 1

@@ -934,7 +934,6 @@ def test_main_review_waits_and_reviews_the_new_pull_request(
             "timeout": 90,
             "number": 8,
             "url": "https://github.com/o/r/pull/8",
-            "base": "main",
         }
     ]
 

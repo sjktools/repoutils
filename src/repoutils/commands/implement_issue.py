@@ -340,7 +340,7 @@ def _run(args: argparse.Namespace) -> int:
     if not args.review:
         return 0
     _, pr_number = issue_agent.parse_pr_url(url)
-    return implement_review.review(args, repo, token, number=pr_number, url=url, base=base)
+    return implement_review.review(args, repo, token, number=pr_number, url=url)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

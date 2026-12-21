@@ -1,7 +1,7 @@
 """Clone a GitHub issue's repository, implement the issue with Antigravity, Codex or Claude Code,
 and open a draft pull request that closes it.
 
-Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate`` (not yet for Claude Code), it runs the
+Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
 selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with a copy of the repository's files mounted writable; with ``--on-host``, it
 runs an authenticated agent CLI from ``PATH`` on this machine. One of the two is

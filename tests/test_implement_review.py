@@ -126,8 +126,11 @@ def test_review_argv_forwards_the_agent_settings() -> None:
         "a",
         "--setup",
         "b c",
+        "--include-untrusted",
     ]
-    review_pr.parse_args(implement_review.review_argv(args, PR_URL))
+    review_args = review_pr.parse_args(implement_review.review_argv(args, PR_URL))
+    review_pr.validate_untrusted(review_args)
+    implement_review.validate(args)
 
 
 def test_review_argv_on_host() -> None:
@@ -146,6 +149,20 @@ def test_review_argv_on_host() -> None:
     ]
     codex = _args("--harness", "codex", "--isolate", "--no-setup")
     assert implement_review.review_argv(codex, PR_URL) == ["--harness", "codex", PR_URL, "--isolate", "--no-setup"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["--on-host"], "With --review, --include-untrusted needs --isolate"),
+        (["--isolate"], "With --review, --include-untrusted needs --no-setup or --setup"),
+    ],
+)
+def test_review_with_include_untrusted_needs_what_review_pr_does(
+    argv: list[str], error: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert implement_issue.main([ISSUE_URL, *argv, "--include-untrusted", "--review"]) == 1
+    assert error in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("option", ["--review-timeout", "--review-quiet-period"])

@@ -18,9 +18,8 @@ DEFAULT_QUIET_PERIOD = 60
 
 
 def review_argv(args: argparse.Namespace, pr_url: str) -> list[str]:
-    """The `review-pr` arguments that review pr_url with the agent settings
-    that implement-issue's args give. They leave out `--include-untrusted`, so
-    `review-pr` applies its own trust rules to the pull request and the issue."""
+    """The `review-pr` arguments that review pr_url with the agent settings,
+    and the `--include-untrusted`, that implement-issue's args give."""
     argv = ["--harness", args.harness, pr_url, "--isolate" if args.isolate else "--on-host"]
     for option, value in (
         ("--model", args.model),
@@ -33,7 +32,7 @@ def review_argv(args: argparse.Namespace, pr_url: str) -> list[str]:
             argv += [option, value]
     for command in args.setup or []:
         argv += ["--setup", command]
-    for flag in ("no_setup", "sandbox", "dangerously_skip_permissions"):
+    for flag in ("no_setup", "sandbox", "dangerously_skip_permissions", "include_untrusted"):
         if getattr(args, flag):
             argv.append(f"--{flag.replace('_', '-')}")
     return argv
@@ -71,7 +70,11 @@ def validate(args: argparse.Namespace) -> None:
                 raise ValueError(f"--{option.replace('_', '-')} needs --review.")
         return
     # Any pull request URL will do, as only the arguments are checked.
-    review_pr.parse_args(review_argv(args, "https://github.com/o/r/pull/1"))
+    review_args = review_pr.parse_args(review_argv(args, "https://github.com/o/r/pull/1"))
+    try:
+        review_pr.validate_untrusted(review_args)
+    except ValueError as e:
+        raise ValueError(f"With --review, {e}") from None
 
 
 def _head(repo: str, token: str, number: int) -> str:

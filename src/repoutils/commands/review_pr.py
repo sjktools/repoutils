@@ -511,9 +511,8 @@ def _checkout_pr(
     return head_sha, merge_base
 
 
-def _run(args: argparse.Namespace) -> int:
-    issue_agent.validate_harness(args)
-    repo, number = issue_agent.parse_pr_url(args.pr_url)
+def validate_untrusted(args: argparse.Namespace) -> None:
+    """Reject --include-untrusted without --isolate, or without --no-setup or --setup."""
     if args.include_untrusted and not args.isolate:
         # The agent may run pull request code with host credentials.
         raise ValueError("--include-untrusted needs --isolate, as the agent may run the pull request's code.")
@@ -522,6 +521,12 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError(
             "--include-untrusted needs --no-setup or --setup, as the default setup comes from the pull request."
         )
+
+
+def _run(args: argparse.Namespace) -> int:
+    issue_agent.validate_harness(args)
+    repo, number = issue_agent.parse_pr_url(args.pr_url)
+    validate_untrusted(args)
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
     agy_cmd = shlex.split(args.agy_cmd if args.agy_cmd is not None else "agy")

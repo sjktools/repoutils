@@ -34,9 +34,13 @@ class FakeGitHub:
     """Answers github.request like the labels API of o/r would, with the given labels.
     It applies each write, except to the fields in ignore, which GitHub ignores."""
 
-    def __init__(self, existing: list[dict[str, Any]], ignore: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self, existing: list[dict[str, Any]], ignore: frozenset[str] = frozenset(), created_color: str = "ededed"
+    ) -> None:
         self.existing = [dict(label) for label in existing]
         self.ignore = ignore
+        # The color GitHub gives a label created without one, as far as this fake goes.
+        self.created_color = created_color
         self.calls: list[tuple[str, str, Any]] = []
 
     def __call__(self, method: str, url: str, token: str, *, json_body: Any = None, **kwargs: object) -> Any:
@@ -50,7 +54,7 @@ class FakeGitHub:
         applied = {key: value for key, value in json_body.items() if key not in self.ignore}
         if method == "POST":
             if "name" in applied:
-                self.existing.append({"color": labels.DEFAULT_COLOR, "description": None, **applied})
+                self.existing.append({"color": self.created_color, "description": None, **applied})
         else:
             assert method == "PATCH"
             name = urllib.parse.unquote(url.removeprefix(f"{github.API_URL}/repos/o/r/labels/"))
@@ -258,6 +262,17 @@ def test_ensure_fails_if_github_ignores_a_new_labels_color(
     assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 1
     assert (
         capsys.readouterr().err == "docs: GitHub didn't apply the change: color is 'ededed' on GitHub, not '0075ca'\n"
+    )
+
+
+def test_ensure_checks_the_default_color_it_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # "good first issue" gives no color, so ensure sends grey, and must check GitHub kept it.
+    gh = FakeGitHub([MATCHING[0], MATCHING[2]], ignore=frozenset({"color"}), created_color="123456")
+    assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 1
+    assert capsys.readouterr().err == (
+        "good first issue: GitHub didn't apply the change: color is '123456' on GitHub, not 'ededed'\n"
     )
 
 

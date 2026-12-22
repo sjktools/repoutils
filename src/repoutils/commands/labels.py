@@ -234,7 +234,12 @@ def unapplied(results: Iterable[Plan], existing: Iterable[dict[str, Any]]) -> li
     after the writes) doesn't have. Compares strictly, so a color GitHub ignored
     on a label created without --strict still counts."""
     sent = [p for p in results if p.needs_ensure]
-    after = plans([p.label for p in sent], existing, strict=True)
+    # A create sends a color even when pyproject.toml gives none, so check the color it sent.
+    expected = [
+        Label(p.label.name, p.fields["color"], p.label.description) if p.existing_name is None else p.label
+        for p in sent
+    ]
+    after = plans(expected, existing, strict=True)
     problems = []
     for before, now in zip(sent, after, strict=True):
         if now.existing_name is None:

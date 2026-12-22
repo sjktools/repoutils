@@ -123,7 +123,7 @@ GROUPS: dict[str, list[Command]] = {
         Command(
             "deploy-keys", "deploy_keys", "Check or create the deploy keys pyproject.toml declares, and their secrets"
         ),
-        Command("rulesets", "rulesets", "Check, create or update the branch rulesets pyproject.toml defines"),
+        Command("rulesets", "rulesets", "Check, create or update the rulesets pyproject.toml defines"),
         Command("actions-settings", "actions_settings", "Check or change the Actions settings pyproject.toml gives"),
         Command("security-settings", "security_settings", "Check or change the security settings pyproject.toml gives"),
     ],

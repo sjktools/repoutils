@@ -21,16 +21,24 @@ env:
   PYTHONUNBUFFERED: "1"
 
 jobs:
-  # Unit tests on every supported Python version and OS. uv installs the
-  # matrix's Python, which overrides .python-version.
+  # Unit tests on every supported Python version on Linux, and on the latest
+  # one on macOS. uv installs the matrix's Python, which overrides
+  # .python-version.
   test:
     strategy:
       fail-fast: false
       # main's ruleset (in pyproject.toml) requires each of these jobs by name.
       matrix:
         # Not Windows: [tool.uv] environments leaves it out of uv.lock.
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14", "3.15"]
+        # An account runs at most 5 macOS jobs at once, and they often wait
+        # for a runner, so macOS tests only the latest Python version.
+        # Bugs that only one Python version has show up on Linux. Move this
+        # entry to a newer version when the list above gains one.
+        include:
+          - os: macos-latest
+            python-version: "3.15"
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read

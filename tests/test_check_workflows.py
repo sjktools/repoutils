@@ -1,9 +1,10 @@
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from repoutils import config
+from repoutils import block_yaml, config
 from repoutils.commands.check_workflows import (
     Settings,
     concurrency_group,
@@ -79,6 +80,19 @@ def test_repoutils_own_workflows_have_the_standard_jobs() -> None:
         found.setdefault(job.file, []).append(job.id)
     assert found == {workflow.file: list(workflow.standard_jobs(settings.features)) for workflow in settings.standard()}
     assert extras(ROOT, settings) == []
+
+
+def test_repoutils_own_ruleset_requires_each_test_job() -> None:
+    """main's ruleset names every job of ci.yml's test matrix, and macOS tests the latest Python only."""
+    workflow: Any = block_yaml.parse((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
+    versions = matrix["python-version"]
+    assert matrix["include"] == [{"os": "macos-latest", "python-version": versions[-1]}]
+    jobs = [f"test ({os}, {version})" for os in matrix["os"] for version in versions]
+    jobs.append(f"test (macos-latest, {versions[-1]})")
+    rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]
+    required = [check["context"] for check in rules["required-status-checks"]["required-status-checks"]]
+    assert [context for context in required if context.startswith("test (")] == jobs
 
 
 def test_extras(tmp_path: Path) -> None:

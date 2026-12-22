@@ -278,6 +278,16 @@ The commands of `repoutils` read workflows without a YAML parser, so they cannot
 
 The command does not compare anything else in a workflow, because projects differ in their branches, steps and other jobs.
 
+The command also fails unless `.github/jactionlint.yaml` has the same contents as the [standard copy](https://github.com/sjktools/repoutils/blob/main/.github/jactionlint.yaml) in `repoutils`.
+`just lint-workflows` runs jactionlint with this file, so a project without the standard file lints its workflows with a different profile or different rules, and misses what the standard checks.
+The command parses both files and compares the results, so comments and whitespace can differ, but any other difference in keys or values fails:
+
+- When the file is missing, the command reports it and names the standard file to copy.
+- When the command cannot read or parse the file, it exits `1`, even with `--exit-zero`.
+
+No setting accepts a different file.
+To skip a finding, add an inline `# jactionlint ignore=<rule>` comment to the workflow, and give the reason in the comment.
+
 Pass `--extras` to also list what the workflows have beyond the standard:
 
 - each workflow that is not standard for the project, with the IDs of its jobs.

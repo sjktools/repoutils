@@ -11,6 +11,7 @@ from repoutils.commands.check_workflows import (
     concurrency_problems,
     env_problems,
     extras,
+    jactionlint_problems,
     main,
     permissions_problems,
     problems,
@@ -23,6 +24,9 @@ from repoutils.workflows_standard import (
     BY_FILE,
     DOWNSTREAMS_SOURCE,
     GITHUB_RELEASES_SOURCE,
+    JACTIONLINT,
+    JACTIONLINT_FILE,
+    JACTIONLINT_SOURCE,
     PYPI_PUBLICATION,
     REPOSITORY,
     WORKFLOWS,
@@ -67,6 +71,7 @@ def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
     for workflow in WORKFLOWS:
         if workflow.feature is None or workflow.feature in features:
             write_workflow(root, workflow, features)
+    (root / JACTIONLINT_FILE).write_text(JACTIONLINT)
 
 
 def test_repoutils_own_workflows_meet_the_standard() -> None:
@@ -93,6 +98,65 @@ def test_repoutils_own_ruleset_requires_each_test_job() -> None:
     rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]
     required = [check["context"] for check in rules["required-status-checks"]["required-status-checks"]]
     assert [context for context in required if context.startswith("test (")] == jobs
+
+
+def test_repoutils_own_jactionlint_config_is_the_standard() -> None:
+    assert (ROOT / JACTIONLINT_FILE).read_text(encoding="utf-8") == JACTIONLINT
+
+
+def test_jactionlint_config_may_differ_in_comments_and_whitespace(tmp_path: Path) -> None:
+    (tmp_path / ".github").mkdir()
+    (tmp_path / JACTIONLINT_FILE).write_text(
+        "# Our own words.\n\nprofile:   default  # the default\nrules:\n    unpinned-uses: 'off'\n"
+    )
+    assert jactionlint_problems(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "profile: correctness\nrules:\n  unpinned-uses: off\n",
+        "profile: default\n",
+        "profile: default\nrules:\n  unpinned-uses: off\n  artipacked: off\n",
+        "",
+    ],
+)
+def test_jactionlint_config_must_have_the_standard_contents(tmp_path: Path, text: str) -> None:
+    (tmp_path / ".github").mkdir()
+    (tmp_path / JACTIONLINT_FILE).write_text(text)
+    assert jactionlint_problems(tmp_path) == [
+        "`.github/jactionlint.yaml` differs from the standard, other than in comments and whitespace."
+        f" Copy it from {JACTIONLINT_SOURCE}."
+    ]
+
+
+def test_missing_jactionlint_config(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    (tmp_path / JACTIONLINT_FILE).unlink()
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "There's no `.github/jactionlint.yaml`, which `just lint-workflows` runs jactionlint with."
+        f" Copy it from {JACTIONLINT_SOURCE}."
+    ]
+
+
+def test_unparsable_jactionlint_config_fails_even_with_exit_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_standard(tmp_path, frozenset())
+    (tmp_path / JACTIONLINT_FILE).write_text("profile: default\n\trules: {}\n")
+    assert main(exit_zero=True, root=tmp_path) == 1
+    assert (
+        capsys.readouterr().err == "repoutils check-workflows: .github/jactionlint.yaml: line 2: a tab in the indent\n"
+    )
+
+
+def test_unreadable_jactionlint_config_fails_even_with_exit_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_standard(tmp_path, frozenset())
+    (tmp_path / JACTIONLINT_FILE).write_bytes(b"profile: \xff\n")
+    assert main(exit_zero=True, root=tmp_path) == 1
+    assert capsys.readouterr().err.startswith("repoutils check-workflows: ")
 
 
 def test_extras(tmp_path: Path) -> None:
@@ -545,7 +609,10 @@ def test_feature_job_can_be_omitted(tmp_path: Path) -> None:
 def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_standard(tmp_path, frozenset())
     assert main(root=tmp_path) == 0
-    assert "has the standard workflows, with their names, actions and jobs." in capsys.readouterr().out
+    assert (
+        "has the standard workflows, with their names, actions and jobs, and the standard jactionlint config."
+        in capsys.readouterr().out
+    )
     (tmp_path / ".github" / "workflows" / "bump-uv.yml").unlink()
     assert main(root=tmp_path) == 1
     out = capsys.readouterr().out

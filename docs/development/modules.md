@@ -114,6 +114,7 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/workflows_standard.py` is the standard workflows that `check-workflows` checks for: each one's file name, `name` and the composite actions it uses.
+  It also holds the standard `.github/jactionlint.yaml`, which `check-workflows` requires too.
   It also gives each one's job IDs, which `check-workflows` requires, and which `--extras` reads to list the jobs beyond them.
   It also marks `ci.yml` as a workflow that must cancel a PR's superseded runs, which `check-workflows` checks in its top-level `concurrency`.
   It also requires every standard workflow to set `PYTHONUNBUFFERED: "1"` in its top-level `env`, and `permissions: {}` at the top level.

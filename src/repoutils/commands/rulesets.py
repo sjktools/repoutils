@@ -31,17 +31,14 @@ command."""
 
 import argparse
 import json
-import os
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from repoutils import github
+from repoutils import github, settings_modes
 from repoutils.docstrings import summary
 from repoutils.ruleset_format import (
     TABLE,
@@ -64,43 +61,19 @@ KNOWN_APPS = ("github-actions", "dependabot", "codecov")
 # GitHub's API.
 
 
-def _get_or_none(url: str, token: str) -> Any:
-    """The response to GET url, or None if GitHub answers 404."""
-    try:
-        return github.request("GET", url, token)
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        e.close()
-        return None
-
-
 def _pages(url: str, token: str, key: str | None = None) -> list[dict[str, Any]]:
     """Every item of a paginated list (in the response's key, if given), or none if GitHub answers 404."""
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        found = _get_or_none(f"{url}?per_page={PER_PAGE}&page={page}", token)
-        batch = (found or {}).get(key, []) if key else found or []
-        items += batch
-        if len(batch) < PER_PAGE:
-            return items
-        page += 1
+    return list(github.paginate(url, token, key, per_page=PER_PAGE, missing_ok=True))
 
 
 def repo_rulesets(repo: str, token: str) -> list[dict[str, Any]]:
     """A summary of each of the repository's own branch and tag rulesets."""
-    rulesets: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        url = f"{github.API_URL}/repos/{repo}/rulesets?includes_parents=false&per_page={PER_PAGE}&page={page}"
-        batch = github.request("GET", url, token)
-        rulesets += [
-            r for r in batch if managed(r.get("target")) and r.get("source_type", "Repository") == "Repository"
-        ]
-        if len(batch) < PER_PAGE:
-            return rulesets
-        page += 1
+    url = f"{github.API_URL}/repos/{repo}/rulesets?includes_parents=false"
+    return [
+        r
+        for r in github.paginate(url, token, per_page=PER_PAGE)
+        if managed(r.get("target")) and r.get("source_type", "Repository") == "Repository"
+    ]
 
 
 def get_ruleset(repo: str, token: str, ruleset_id: int) -> dict[str, Any]:
@@ -117,14 +90,14 @@ def resolve(repo: str, token: str, rulesets: Iterable[dict[str, Any]]) -> Names:
         apps = [actor["app"] for actor in ruleset.get("bypass", []) if "app" in actor]
         for slug in apps + [check["app"] for check in checks if "app" in check]:
             if slug not in names.apps:
-                app = _get_or_none(f"{github.API_URL}/apps/{urllib.parse.quote(slug, safe='')}", token)
+                app = github.get_or_none(f"{github.API_URL}/apps/{urllib.parse.quote(slug, safe='')}", token)
                 if app is None:
                     raise RuntimeError(f"There's no GitHub App with the slug {slug!r}")
                 names.apps[slug] = app["id"]
         for slug in (actor["team"] for actor in ruleset.get("bypass", []) if "team" in actor):
             if slug not in names.teams:
                 url = f"{github.API_URL}/orgs/{owner}/teams/{urllib.parse.quote(slug, safe='')}"
-                team = _get_or_none(url, token)
+                team = github.get_or_none(url, token)
                 if team is None:
                     raise RuntimeError(f"{owner} has no team with the slug {slug!r}")
                 names.teams[slug] = team["id"]
@@ -162,7 +135,7 @@ def discover(repo: str, token: str, rulesets: list[dict[str, Any]]) -> Names:
                         names.apps[item["app"]["slug"]] = item["app"]["id"]
         for slug in KNOWN_APPS:
             if app_ids - set(names.apps.values()) and slug not in names.apps:
-                app = _get_or_none(f"{github.API_URL}/apps/{slug}", token)
+                app = github.get_or_none(f"{github.API_URL}/apps/{slug}", token)
                 if app is not None:
                     names.apps[slug] = app["id"]
     if team_ids:
@@ -285,37 +258,17 @@ def main(argv: list[str]) -> int:
         "repository (Actions' GITHUB_TOKEN can't be given that): GitHub shows a ruleset's bypass list only "
         "to a token that can edit it.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check", help="fail if ensure would change anything", description="Fail if ensure would change anything."
+    modes = settings_modes.add_modes(
+        parser,
+        ensure="create and update rulesets to match",
+        dump="print the repository's branch and tag rulesets as pyproject.toml tables",
+        dump_description=f"Print every branch and tag ruleset the repository has as {TABLE} sub-tables, to paste "
+        "into pyproject.toml.",
+        exit_zero_when="rulesets need ensure",
+        fail_on_unexpected="also fail on branch and tag rulesets the repository has that pyproject.toml doesn't "
+        "define (ensure leaves them alone)",
     )
-    ensure_parser = subparsers.add_parser(
-        "ensure", help="create and update rulesets to match", description="Create and update rulesets to match."
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's branch and tag rulesets as pyproject.toml tables",
-        description=f"Print every branch and tag ruleset the repository has as {TABLE} sub-tables, to paste into "
-        "pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if rulesets need ensure (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on branch and tag rulesets the repository has that pyproject.toml doesn't define "
-        "(ensure leaves them alone)",
-    )
-    dump_parser.add_argument(
+    modes.dump.add_argument(
         "--from-file",
         action="append",
         default=[],
@@ -325,30 +278,21 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before there are any rulesets there.
         rulesets = {} if args.mode == "dump" else load_rulesets()
         if not rulesets and args.mode != "dump":
             print(f"No rulesets are defined: add {TABLE[:-1]}.<name>] to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token, args.from_file)
         if args.mode == "check":
             return check(repo, token, rulesets, exit_zero=args.exit_zero, fail_on_unexpected=args.fail_on_unexpected)
         return ensure(repo, token, rulesets)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

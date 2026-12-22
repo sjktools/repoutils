@@ -452,7 +452,7 @@ def test_api_message(detail: str, message: str) -> None:
 
 
 def test_find_push_run_reads_every_page_since_the_fix_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    since = f"{REPO}/actions/workflows/fix-push.yml/runs?per_page=100&created=%3E%3D2026-11-20T22%3A00%3A00Z"
+    since = f"{REPO}/actions/workflows/fix-push.yml/runs?created=%3E%3D2026-11-20T22%3A00%3A00Z&per_page=100"
     pages = {
         f"{since}&page=1": [{"id": n, "display_title": "other"} for n in range(autofix_runs.PER_PAGE)],
         f"{since}&page=2": [_push_run()],

@@ -17,7 +17,6 @@ from repoutils import github
 
 # The check run conclusions that GitHub counts as passing a required check.
 _PASSING = {"success", "neutral", "skipped"}
-_PER_PAGE = 100
 # The ID of the GitHub Actions app, whose check run for a job has the job's ID.
 ACTIONS_APP = 15368
 
@@ -50,14 +49,7 @@ class Check:
 def branch_rules(repo: str, token: str, branch: str) -> list[dict[str, Any]]:
     """Every rule that repo's rulesets apply to branch, from the rules API."""
     url = f"{github.API_URL}/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}"
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        rules: list[dict[str, Any]] = github.request("GET", f"{url}?per_page={_PER_PAGE}&page={page}", token)
-        found += rules
-        if len(rules) < _PER_PAGE:
-            return found
-        page += 1
+    return list(github.paginate(url, token))
 
 
 def required(rules: list[dict[str, Any]]) -> list[Required]:
@@ -76,19 +68,6 @@ def required_checks(repo: str, token: str, branch: str) -> list[Required]:
     return required(branch_rules(repo, token, branch))
 
 
-def _pages(url: str, token: str, key: str) -> list[dict[str, Any]]:
-    """The items under key in each page of url's response."""
-    sep = "&" if "?" in url else "?"
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch: list[dict[str, Any]] = github.request("GET", f"{url}{sep}per_page={_PER_PAGE}&page={page}", token)[key]
-        items += batch
-        if len(batch) < _PER_PAGE:
-            return items
-        page += 1
-
-
 def event_suites(repo: str, token: str, sha: str, events: Collection[str], paths: Collection[str] = ()) -> set[int]:
     """The check suite IDs of GitHub Actions workflow runs on commit sha in
     repo whose event is in events, or whose workflow path starts with one of
@@ -96,7 +75,7 @@ def event_suites(repo: str, token: str, sha: str, events: Collection[str], paths
     url = f"{github.API_URL}/repos/{repo}/actions/runs?head_sha={urllib.parse.quote(sha, safe='')}"
     return {
         suite
-        for run in _pages(url, token, "workflow_runs")
+        for run in github.paginate(url, token, "workflow_runs")
         if (run.get("event") in events or str(run.get("path") or "").startswith(tuple(paths)))
         and (suite := run.get("check_suite_id")) is not None
     }
@@ -222,7 +201,7 @@ def checks(
             )
         )
     # The combined status holds only the latest status of each context.
-    for status in _pages(f"{github.API_URL}/repos/{repo}/commits/{sha}/status", token, "statuses"):
+    for status in github.paginate(f"{github.API_URL}/repos/{repo}/commits/{sha}/status", token, "statuses"):
         state = {"success": "passed", "pending": "pending"}.get(status["state"], "failed")
         found.append(
             Check(

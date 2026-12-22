@@ -14,6 +14,12 @@ def _no_microsandbox_version(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_cached_gh_token() -> None:
+    """Make each test ask gh for its token afresh, as tests fake gh differently."""
+    github._gh_token.cache_clear()  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.fixture(autouse=True)
 def _locks_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """Keep the microsandbox volume locks out of the user's own cache."""
     locks = tmp_path_factory.mktemp("locks")

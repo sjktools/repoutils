@@ -280,8 +280,8 @@ def _run_command(command: str, args: argparse.Namespace, progress: Progress) -> 
         )
         autofix_merge.merge(args.base_ref, allow_conflict_paths=allow)
         return 0
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-    repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    token = github.token()
+    repo = github.repo(args.repo)
     if command == "resolve":
         autofix_runs.resolve(
             repo,

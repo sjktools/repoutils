@@ -219,19 +219,12 @@ def post_status(repo: str, sha: str, name: str, description: str, token: str, ta
 
 def latest_status(repo: str, sha: str, name: str, token: str) -> dict[str, Any] | None:
     """The latest status called name on commit sha, or None if it has none."""
-    page = 1
-    while True:
-        combined = github.request(
-            "GET", f"{github.API_URL}/repos/{repo}/commits/{sha}/status?per_page=100&page={page}", token
-        )
-        statuses: list[dict[str, Any]] = combined["statuses"]
-        # The combined status holds only the latest status for each name, which GitHub matches ignoring case.
-        for status in statuses:
-            if status["context"].casefold() == name.casefold():
-                return status
-        if len(statuses) < 100:
-            return None
-        page += 1
+    # The combined status holds only the latest status for each name, which GitHub matches ignoring case.
+    for status in github.paginate(f"{github.API_URL}/repos/{repo}/commits/{sha}/status", token, "statuses"):
+        if status["context"].casefold() == name.casefold():
+            found: dict[str, Any] = status
+            return found
+    return None
 
 
 def read_status(repo: str, sha: str, name: str, token: str) -> Totals | None:

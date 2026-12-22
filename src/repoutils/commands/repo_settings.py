@@ -21,16 +21,13 @@ pyproject.toml (``check`` then passes) and edit. Stdlib-only, like every
 repoutils command."""
 
 import argparse
-import os
-import subprocess
 import sys
-import urllib.error
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.docstrings import summary
 
 TABLE = "[tool.repoutils.repo-settings]"
@@ -278,55 +275,30 @@ def main(argv: list[str]) -> int:
         epilog="Uses $GITHUB_TOKEN, defaulting to `gh auth token`; ensure needs a token that can administer "
         "the repository, which Actions' GITHUB_TOKEN can't be given.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check", help="fail if ensure would change anything", description="Fail if ensure would change anything."
-    )
-    ensure_parser = subparsers.add_parser(
-        "ensure", help="change settings to match", description="Change settings to match."
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's settings as a pyproject.toml table",
-        description=f"Print every setting the repository has as {TABLE}, to paste into pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if settings need ensure (still exit 1 on an error, unlike `|| true`)",
+    settings_modes.add_modes(
+        parser,
+        ensure="change settings to match",
+        dump="print the repository's settings as a pyproject.toml table",
+        dump_description=f"Print every setting the repository has as {TABLE}, to paste into pyproject.toml.",
+        exit_zero_when="settings need ensure",
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before the table is there.
         settings = {} if args.mode == "dump" else load_settings()
         if not settings and args.mode != "dump":
             print(f"No repository settings are defined: add {TABLE} to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         if args.mode == "check":
             return check(repo, token, settings, exit_zero=args.exit_zero)
         return ensure(repo, token, settings)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

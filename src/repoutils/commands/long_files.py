@@ -12,8 +12,6 @@ import argparse
 import fnmatch
 import os
 import subprocess
-import sys
-import urllib.error
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -235,7 +233,7 @@ def render(report: Report, *, base: str | None, commit: str | None, repo: str | 
 
 
 def _post(args: argparse.Namespace, repo: str, report: Report, body: str, marker: str) -> None:
-    token = os.environ.get("GITHUB_TOKEN") or github_comments.gh_output("auth", "token")
+    token = github_comments.token()
     author = args.author or github_comments.request("GET", f"{github_comments.API_URL}/user", token)["login"]
     if args.commit:
         # An older commit's run can finish after a newer one's, and mustn't
@@ -288,7 +286,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     cwd = args.directory or Path.cwd()
 
-    try:
+    def go() -> int:
         config = load_config(cwd / "pyproject.toml")
         if args.base is None:
             args.base = f"origin/{os.environ.get('GITHUB_BASE_REF') or repoutils_config.default_branch(cwd)}"
@@ -296,28 +294,16 @@ def main(argv: list[str]) -> int:
         commit = args.commit or _git(cwd, "rev-parse", "HEAD").strip()
         repo = args.repo
         if args.post is not None and not repo:
-            repo = github_comments.gh_output(
-                "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner", cwd=cwd, env=git_env()
-            )
+            repo = github_comments.repo(None, cwd=cwd, env=git_env())
         body = render(report, base=args.base or None, commit=commit, repo=repo, policy=config.policy)
         if args.post is None:
             print(body, end="")
         else:
             assert repo
             _post(args, repo, report, body, repoutils_config.marker(MARKER_NAME, cwd))
-    except subprocess.CalledProcessError as e:
-        stderr = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
-        print(f"{' '.join(e.cmd)} failed:\n{stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
-    return 0
+        return 0
+
+    return github_comments.guarded("", go)
 
 
 run = main

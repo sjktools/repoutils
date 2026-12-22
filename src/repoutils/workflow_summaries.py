@@ -115,15 +115,8 @@ def wait(
 def artifacts(repo: str, run_id: int, token: str, prefix: str) -> list[dict[str, Any]]:
     """The run's artifacts whose names start with prefix, by name. Raises
     RuntimeError if one has expired."""
-    url = f"{github.API_URL}/repos/{repo}/actions/runs/{run_id}/artifacts?per_page={PER_PAGE}"
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}&page={page}", token)["artifacts"]
-        found += batch
-        if len(batch) < PER_PAGE:
-            break
-        page += 1
+    url = f"{github.API_URL}/repos/{repo}/actions/runs/{run_id}/artifacts"
+    found: list[dict[str, Any]] = list(github.paginate(url, token, "artifacts", per_page=PER_PAGE))
     wanted = sorted((a for a in found if str(a["name"]).startswith(prefix)), key=lambda a: str(a["name"]))
     for artifact in wanted:
         if artifact.get("expired"):

@@ -18,9 +18,6 @@ uses only the standard library."""
 
 import argparse
 import os
-import subprocess
-import sys
-import urllib.error
 from pathlib import Path
 
 from repoutils import config
@@ -31,8 +28,8 @@ from repoutils.docstrings import summary
 def _post(args: argparse.Namespace, marker: str) -> str:
     """Posts the comment, returning what it did."""
     body = f"{marker}\n{args.body.read_text()}"
-    token = os.environ.get("GITHUB_TOKEN") or github_comments.gh_output("auth", "token")
-    repo = args.repo or github_comments.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    token = github_comments.token()
+    repo = github_comments.repo(args.repo)
     if args.commit:
         # An older commit's run can finish after a newer one's, and mustn't
         # post over its report.
@@ -98,20 +95,12 @@ def main(argv: list[str]) -> int:
         "or with --keep-previous, which finds none)",
     )
     args = parser.parse_args(argv)
-    try:
+
+    def go() -> int:
         print(_post(args, config.marker(args.name)))
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
-    return 0
+        return 0
+
+    return github_comments.guarded("", go)
 
 
 run = main

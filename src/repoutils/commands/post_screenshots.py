@@ -5,9 +5,7 @@ posted before.
 import argparse
 import os
 import re
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -120,12 +118,10 @@ def main(argv: list[str]) -> int:
         print(e, file=sys.stderr)
         return 1
 
-    try:
-        upload_token = os.environ.get("SCREENSHOTS_TOKEN") or github_comments.gh_output("auth", "token")
-        comment_token = os.environ.get("GITHUB_TOKEN") or github_comments.gh_output("auth", "token")
-        repo = args.repo or github_comments.gh_output(
-            "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
-        )
+    def go() -> int:
+        upload_token = github_comments.token("SCREENSHOTS_TOKEN")
+        comment_token = github_comments.token()
+        repo = github_comments.repo(args.repo)
         author = args.author or github_comments.request("GET", f"{API_URL}/user", comment_token)["login"]
         if args.commit:
             # A run for an older commit can finish after the run for a newer
@@ -141,19 +137,10 @@ def main(argv: list[str]) -> int:
         body = _build_body(urls, args.commit, args.run_url, marker)
 
         github_comments.upsert_comment(repo, args.pr, author, marker, body, comment_token)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
-    print(f"Posted {len(paths)} screenshot(s) to PR #{args.pr}.")
-    return 0
+        print(f"Posted {len(paths)} screenshot(s) to PR #{args.pr}.")
+        return 0
+
+    return github_comments.guarded("", go)
 
 
 run = main

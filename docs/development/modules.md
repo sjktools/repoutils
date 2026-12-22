@@ -15,12 +15,18 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/ruleset_format.py` is the `rulesets` command's pyproject.toml format, and its conversion to and from GitHub's ruleset JSON.
   It's kept apart from the command for length.
   `src/repoutils/ruleset_labels.py` gives the labels GitHub's ruleset page uses, which `dump` writes as comments.
-- `src/repoutils/github.py` holds the GitHub API helpers the posting commands share.
+- `src/repoutils/github.py` holds the GitHub API helpers that every GitHub command shares.
   They are a request function that never follows a redirect with the token to another host, paginated comment listing, `upsert_comment` and `hide_comments`.
+  `token` gives `$GITHUB_TOKEN` or else `gh auth token`, which it asks `gh` for once per process.
+  `repo` gives the repository a command was given or else the one `gh` defaults to.
+  `paginate` reads each page of a list only when it's reached.
+  `get_or_none` and `exists` read a URL that GitHub may answer with 404.
   The request function retries a GET or HEAD, or a GraphQL query, a few times after a network error or a 502, 503 or 504, but not a write, as a write whose connection drops may already have happened.
   It also holds `react`, which only warns if reacting to a comment fails.
   Its `finished` tells whether a check run, job or workflow run has finished, by its status or its conclusion, as GitHub can leave a finished one's status as `in_progress`.
   `guarded` prints a command's error from the API, the network or `gh`, or its `ValueError` or `RuntimeError`, and returns 1 for it.
+- `src/repoutils/settings_modes.py` adds the `check`, `ensure` and `dump` subcommands that the GitHub settings commands share.
+  It gives each the same `--repo` and `--exit-zero` options, so that their help reads the same in each.
 - `src/repoutils/secret_inspect.py` is `secrets inspect`, which reports what each secret a workflow passes it is, kept apart from the command for length.
   `src/repoutils/workflow_summaries.py` is `secrets inspect-remote`, which starts the workflow that runs `secrets inspect` and prints the step summaries it keeps as artifacts.
   `src/repoutils/secret_export.py` is `secrets export`, which encrypts those secrets' values with age for a backup.

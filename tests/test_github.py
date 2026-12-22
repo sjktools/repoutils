@@ -1,5 +1,6 @@
 import http.client
 import http.server
+import subprocess
 import threading
 import urllib.error
 from email.message import Message
@@ -314,3 +315,136 @@ def test_a_body_cut_short_is_raised_as_a_network_error(sleeps: list[float]) -> N
     ):
         github_request("GET", "https://api.github.com/x", "tok")
     assert sleeps == list(github.RETRY_DELAYS)
+
+
+def test_token_prefers_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOME_TOKEN", "from-env")
+    monkeypatch.setattr(github, "gh_output", lambda *args: pytest.fail("gh should not be asked"))
+    assert github.token("SOME_TOKEN") == "from-env"
+
+
+def test_token_asks_gh_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("OTHER_TOKEN", raising=False)
+    asked: list[tuple[str, ...]] = []
+
+    def gh_output(*args: str) -> str:
+        asked.append(args)
+        return "gh-token"
+
+    monkeypatch.setattr(github, "gh_output", gh_output)
+    assert github.token() == "gh-token"
+    assert github.token("OTHER_TOKEN") == "gh-token"
+    assert asked == [("auth", "token")]
+
+
+def test_repo_asks_gh_only_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[tuple[str, ...], dict[str, Any]]] = []
+
+    def gh_output(*args: str, **kwargs: Any) -> str:
+        asked.append((args, kwargs))
+        return "gh/repo"
+
+    monkeypatch.setattr(github, "gh_output", gh_output)
+    assert github.repo("o/r") == "o/r"
+    assert asked == []
+    assert github.repo(None, env={"A": "b"}) == "gh/repo"
+    assert asked == [
+        (("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"), {"cwd": None, "env": {"A": "b"}})
+    ]
+
+
+def _pages(monkeypatch: pytest.MonkeyPatch, pages: dict[str, Any]) -> list[str]:
+    """Serve pages by URL as github.request, raising a 404 for any other, and return the URLs asked for."""
+    seen: list[str] = []
+
+    def request(method: str, url: str, token: str, **kwargs: Any) -> Any:
+        assert (method, token) == ("GET", "tok")
+        seen.append(url)
+        if url not in pages:
+            raise _http_error(404)
+        return pages[url]
+
+    monkeypatch.setattr(github, "request", request)
+    return seen
+
+
+def test_paginate_reads_until_a_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"{github.API_URL}/x"
+    seen = _pages(monkeypatch, {f"{url}?per_page=2&page=1": [1, 2], f"{url}?per_page=2&page=2": [3]})
+    assert list(github.paginate(url, "tok", per_page=2)) == [1, 2, 3]
+    assert len(seen) == 2
+
+
+def test_paginate_reads_a_page_only_when_its_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"{github.API_URL}/x"
+    seen = _pages(monkeypatch, {f"{url}?per_page=2&page=1": [1, 2], f"{url}?per_page=2&page=2": [3]})
+    items = github.paginate(url, "tok", per_page=2)
+    assert next(items) == 1
+    assert len(seen) == 1
+
+
+def test_paginate_adds_to_a_query_and_reads_under_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"{github.API_URL}/x?state=open"
+    pages = {f"{url}&per_page=100&page=1": {"items": list(range(100))}, f"{url}&per_page=100&page=2": {"items": []}}
+    _pages(monkeypatch, pages)
+    assert list(github.paginate(url, "tok", "items")) == list(range(100))
+
+
+def test_paginate_fails_on_a_404_unless_missing_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"{github.API_URL}/x"
+    _pages(monkeypatch, {f"{url}?per_page=1&page=1": [1]})
+    assert list(github.paginate(url, "tok", per_page=1, missing_ok=True)) == [1]
+    with pytest.raises(urllib.error.HTTPError):
+        list(github.paginate(url, "tok", per_page=1))
+
+
+def test_get_or_none_and_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = f"{github.API_URL}/found"
+    empty = f"{github.API_URL}/empty"
+    _pages(monkeypatch, {found: {"a": 1}, empty: None})
+    assert github.get_or_none(found, "tok") == {"a": 1}
+    assert github.get_or_none(f"{github.API_URL}/missing", "tok") is None
+    # Such as GitHub's 204 for a setting that's on.
+    assert github.exists(empty, "tok")
+    assert not github.exists(f"{github.API_URL}/missing", "tok")
+
+
+def test_get_or_none_raises_other_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def request(method: str, url: str, token: str, **kwargs: Any) -> Any:
+        raise _http_error(403)
+
+    monkeypatch.setattr(github, "request", request)
+    with pytest.raises(urllib.error.HTTPError):
+        github.get_or_none(f"{github.API_URL}/x", "tok")
+    with pytest.raises(urllib.error.HTTPError):
+        github.exists(f"{github.API_URL}/x", "tok")
+
+
+@pytest.mark.parametrize(
+    ("stderr", "shown"),
+    [("not logged in", "gh auth token failed:\nnot logged in\n"), (b"bytes", "failed:\nbytes\n"), ("", "failed\n")],
+)
+def test_guarded_shows_a_failed_command(stderr: str | bytes, shown: str, capsys: pytest.CaptureFixture[str]) -> None:
+    def action() -> int:
+        raise subprocess.CalledProcessError(1, ["gh", "auth", "token"], stderr=stderr)
+
+    assert github.guarded("prefix: ", action) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("prefix: gh auth token failed")
+    assert err.endswith(shown)
+
+
+def test_guarded_adds_a_hint_for_an_http_status(capsys: pytest.CaptureFixture[str]) -> None:
+    def action() -> int:
+        raise _http_error(409)
+
+    assert github.guarded("", action, hints={409: "a policy forbids it"}) == 1
+    assert capsys.readouterr().err.endswith("\n(a policy forbids it)\n")
+    assert github.guarded("", action, hints={404: "not found"}) == 1
+    assert "(not found)" not in capsys.readouterr().err
+
+
+def test_guarded_returns_the_actions_code() -> None:
+    assert github.guarded("", lambda: None) == 0
+    assert github.guarded("", lambda: 3) == 3

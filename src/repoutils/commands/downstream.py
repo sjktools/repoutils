@@ -29,7 +29,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.error
 from pathlib import Path
@@ -690,7 +689,7 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         if args.mode == "list":
             return list_repositories(args.repositories)
         if args.mode == "plan":
@@ -700,10 +699,8 @@ def main(argv: list[str]) -> int:
                 print_output(name, value)
             return 0
         if args.mode == "upgrade-issues":
-            upstream = args.upstream or github.gh_output(
-                "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
-            )
-            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+            upstream = github.repo(args.upstream)
+            token = github.token()
             text = args.repositories
             if text is None:
                 text = downstream_issues.variable(upstream, token)
@@ -711,7 +708,7 @@ def main(argv: list[str]) -> int:
         if args.mode == "finish":
             package = args.package or package_name(Path())
             marker = config.marker(downstream_prs.marker_name(package, args.version))
-            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+            token = github.token()
             found = downstream_finish.find(args.repo, token, package, args.version, marker)
             if found is None:
                 print(
@@ -727,10 +724,8 @@ def main(argv: list[str]) -> int:
         # Read pyproject.toml first, so a bad setting fails before anything asks GitHub.
         package = args.package or package_name(Path())
         marker = config.marker(downstream_prs.marker_name(package, args.version)) if args.pr else ""
-        upstream = args.upstream or github.gh_output(
-            "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
-        )
-        token = (os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")) if args.pr else ""
+        upstream = github.repo(args.upstream)
+        token = github.token() if args.pr else ""
         return bump(
             args.directory,
             package,
@@ -745,18 +740,8 @@ def main(argv: list[str]) -> int:
             commit=args.commit,
             just=args.just,
         )
-    except subprocess.CalledProcessError as e:
-        # A command run without capturing its output (uv lock) has already shown its stderr.
-        print(f"{' '.join(e.cmd)} failed" + (f":\n{e.stderr}" if e.stderr else ""), file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

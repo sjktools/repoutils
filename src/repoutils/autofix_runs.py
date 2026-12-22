@@ -60,18 +60,13 @@ def push_runs(
     """The runs of push_workflow for fix run fix_run_id, newest first, looking
     only at runs created at or after created (a timestamp) if given. There's
     no status filter, as GitHub caps a filtered listing at 1,000 runs."""
-    url = f"{github.API_URL}/repos/{repo}/actions/workflows/{push_workflow}/runs?per_page={PER_PAGE}"
+    url = f"{github.API_URL}/repos/{repo}/actions/workflows/{push_workflow}/runs"
     if created:
         # A push run starts after its fix run, so older runs needn't be read.
-        url += f"&created=%3E%3D{urllib.parse.quote(created)}"
+        url += f"?created=%3E%3D{urllib.parse.quote(created)}"
     name = push_run_name(fix_run_id)
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}&page={page}", token)["workflow_runs"]
-        yield from (run for run in batch if run.get("display_title") == name)
-        if len(batch) < PER_PAGE:
-            return
-        page += 1
+    runs = github.paginate(url, token, "workflow_runs", per_page=PER_PAGE)
+    return (run for run in runs if run.get("display_title") == name)
 
 
 def run_jobs(repo: str, run_id: int, token: str) -> list[dict[str, Any]]:
@@ -121,15 +116,12 @@ def find_pr(repo: str, branch: str, pr: int | None, token: str, *, which: str) -
         check_pr_data(data, pr, branch)
         return data
     head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
-    url = f"{github.API_URL}/repos/{repo}/pulls?state=open&head={head}&per_page={PER_PAGE}"
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}&page={page}", token)
-        found += [p for p in batch if (p["head"].get("repo") or {}).get("id") == p["base"]["repo"]["id"]]
-        if len(batch) < PER_PAGE:
-            break
-        page += 1
+    url = f"{github.API_URL}/repos/{repo}/pulls?state=open&head={head}"
+    found: list[dict[str, Any]] = [
+        p
+        for p in github.paginate(url, token, per_page=PER_PAGE)
+        if (p["head"].get("repo") or {}).get("id") == p["base"]["repo"]["id"]
+    ]
     if not found:
         raise ValueError(f"Branch {branch} has no open pull request in this repository.")
     if len(found) > 1:

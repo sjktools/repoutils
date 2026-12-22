@@ -253,15 +253,8 @@ def open_pulls(repo: str, token: str, branch: str, author: str) -> list[dict[str
     """The open, non-draft pull requests by author into branch, oldest first."""
     base = urllib.parse.quote(branch, safe="")
     url = f"{github.API_URL}/repos/{repo}/pulls?state=open&base={base}&sort=created&direction=asc"
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch: list[dict[str, Any]] = github.request("GET", f"{url}&per_page=100&page={page}", token)
-        # A deleted account's pull request has a null user.
-        found += [p for p in batch if (p["user"] or {}).get("login") == author and not p["draft"]]
-        if len(batch) < 100:
-            return found
-        page += 1
+    # A deleted account's pull request has a null user.
+    return [p for p in github.paginate(url, token) if (p["user"] or {}).get("login") == author and not p["draft"]]
 
 
 def find_own_suite(repo: str, token: str) -> int | None:

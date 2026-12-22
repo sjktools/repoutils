@@ -13,9 +13,7 @@ import argparse
 import fnmatch
 import os
 import re
-import subprocess
 import sys
-import urllib.error
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -86,14 +84,7 @@ def upstreams(root: Path = Path()) -> list[Upstream]:
 
 def _releases(repo: str, token: str) -> Iterator[dict[str, Any]]:
     """Every release of repo the token can see, fetching each page only when it's reached."""
-    page = 1
-    while True:
-        url = f"{github.API_URL}/repos/{repo}/releases?per_page={PER_PAGE}&page={page}"
-        batch: list[dict[str, Any]] = github.request("GET", url, token)
-        yield from batch
-        if len(batch) < PER_PAGE:
-            return
-        page += 1
+    return github.paginate(f"{github.API_URL}/repos/{repo}/releases", token, per_page=PER_PAGE)
 
 
 def _release(data: dict[str, Any]) -> Release:
@@ -249,12 +240,12 @@ def main(
         return 1
     chosen = [upstream for upstream in configured if not names or upstream.name in names]
     now = now or datetime.now(UTC)
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+    token = github.token()
     if mode == "check":
         up_to_date = [check(upstream, token, now) for upstream in chosen]
         return 0 if all(up_to_date) or exit_zero else 1
-    if pr and repo is None:
-        repo = github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    if pr:
+        repo = github.repo(repo)
     for upstream in chosen:
         bump(upstream, token, now, root=root, repo=repo or "", pr=pr)
     return 0
@@ -307,18 +298,10 @@ def run(argv: list[str]) -> int:
         help="exit 0 even if there's a newer release (still exit 1 on an error, unlike `|| true`)",
     )
     args = parser.parse_args(argv)
-    try:
+
+    def go() -> int:
         if args.mode == "bump":
             return main("bump", args.names, repo=args.repo, pr=args.pr)
         return main("check", args.names, exit_zero=args.exit_zero)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed" + (f":\n{e.stderr}" if e.stderr else ""), file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)

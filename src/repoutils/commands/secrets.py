@@ -52,9 +52,7 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -68,6 +66,7 @@ from repoutils import (
     secret_export_remote,
     secret_inspect,
     secret_levels,
+    settings_modes,
     workflow_summaries,
     workflows,
 )
@@ -254,14 +253,7 @@ def check_workflows(root: Path = Path()) -> int:
 
 def _secrets(url: str, token: str) -> list[dict[str, Any]]:
     """Every secret the list at url gives, as the API describes it (never its value)."""
-    secrets: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}?per_page={PER_PAGE}&page={page}", token)["secrets"]
-        secrets += batch
-        if len(batch) < PER_PAGE:
-            return secrets
-        page += 1
+    return list(github.paginate(url, token, "secrets", per_page=PER_PAGE))
 
 
 def _secret_names(url: str, token: str) -> list[str]:
@@ -452,21 +444,18 @@ def main(argv: list[str]) -> int:
         "and Actions and Environments read for environment secrets. "
         "Organization secrets don't count.",
     )
-    subparsers = parser.add_subparsers(
-        dest="mode",
-        required=True,
-        metavar="{check,dump,check-workflows,environments,inspect,inspect-remote,export,export-remote}",
+    modes = settings_modes.add_modes(
+        parser,
+        check="fail if a secret pyproject.toml lists is missing",
+        check_description="Fail if the repository lacks a secret, or an environment, pyproject.toml lists.",
+        ensure=None,
+        dump="print the repository's secret names as pyproject.toml settings",
+        dump_description=f"Print the name of every secret the repository has as {TABLE}, to paste into pyproject.toml.",
+        exit_zero_when="secrets are missing",
+        fail_on_unexpected="also fail on secrets of a kind pyproject.toml lists that it doesn't name",
+        others=["check-workflows", "environments", "inspect", "inspect-remote", "export", "export-remote"],
     )
-    check_parser = subparsers.add_parser(
-        "check",
-        help="fail if a secret pyproject.toml lists is missing",
-        description="Fail if the repository lacks a secret, or an environment, pyproject.toml lists.",
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's secret names as pyproject.toml settings",
-        description=f"Print the name of every secret the repository has as {TABLE}, to paste into pyproject.toml.",
-    )
+    subparsers = modes.subparsers
     subparsers.add_parser(
         "check-workflows",
         help="fail if the workflows' secrets and pyproject.toml's differ (needs no token)",
@@ -489,25 +478,9 @@ def main(argv: list[str]) -> int:
     workflow_summaries.add_parser(subparsers)
     secret_export.add_parser(subparsers)
     secret_export_remote.add_parser(subparsers)
-    for sub in (check_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if secrets are missing (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on secrets of a kind pyproject.toml lists that it doesn't name",
-    )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         if args.mode == "check-workflows":
             return check_workflows()
         if args.mode == "environments":
@@ -522,8 +495,8 @@ def main(argv: list[str]) -> int:
                 summary=args.summary,
             )
         if args.mode == "inspect-remote":
-            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-            repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+            token = github.token()
+            repo = github.repo(args.repo)
             return workflow_summaries.inspect_remote(
                 repo,
                 token,
@@ -535,8 +508,8 @@ def main(argv: list[str]) -> int:
                 timeout=args.timeout * 60,
             )
         if args.mode == "export-remote":
-            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-            repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+            token = github.token()
+            repo = github.repo(args.repo)
             return secret_export_remote.export_remote(
                 repo,
                 token,
@@ -586,8 +559,8 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         return check(
@@ -598,17 +571,8 @@ def main(argv: list[str]) -> int:
             fail_on_unexpected=args.fail_on_unexpected,
             environments=listed.environments,
         )
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

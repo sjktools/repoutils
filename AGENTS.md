@@ -70,6 +70,9 @@ If the command can't tell whether the rule holds, it still exits non-zero, as it
 That covers a file it can't read, a bad setting in `pyproject.toml`, and a failed request to GitHub.
 Give a new `--exit-zero` a test that an error still fails with it.
 
+A command that calls GitHub gets its token and repository with `github.token()` and `github.repo()`, reads a list with `github.paginate()`, and reports its errors with `github.guarded()`.
+Don't write out these helpers' loops or `except` blocks again.
+
 A command that posts a PR comment finds its earlier comment by a hidden marker, `<!-- <comment-prefix>-<name> -->`.
 `comment-prefix` comes from `[tool.repoutils]` (default `repoutils`), so projects that switch from their own scripts keep finding the comments those posted.
 

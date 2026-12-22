@@ -42,8 +42,8 @@ def find(repo: str, number: int, marker: str, author: str | None, token: str) ->
 
 def _run(args: argparse.Namespace) -> None:
     marker = config.marker(args.name)
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-    repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    token = github.token()
+    repo = github.repo(args.repo)
     print(json.dumps(find(repo, args.number, marker, args.author, token), indent=2))
 
 

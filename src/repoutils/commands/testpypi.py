@@ -106,8 +106,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace) -> int:
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-    repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    token = github.token()
+    repo = github.repo(args.repo)
     return testpypi(
         repo, args.pr, token, workflow=args.workflow, comment_id=args.comment_id, step_summary=args.step_summary
     )

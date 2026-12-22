@@ -13,7 +13,6 @@ Stdlib-only, like every repoutils module."""
 import argparse
 import os
 import re
-import subprocess
 import sys
 import urllib.error
 from collections.abc import Iterator
@@ -51,13 +50,7 @@ class Found:
 def _pages(url: str, key: str, token: str) -> Iterator[Any]:
     """Each item of the list under key in a paginated listing, newest first
     for workflow runs, fetching each page only when it's reached."""
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}{'&' if '?' in url else '?'}per_page={PER_PAGE}&page={page}", token)[key]
-        yield from batch
-        if len(batch) < PER_PAGE:
-            return
-        page += 1
+    return github.paginate(url, token, key, per_page=PER_PAGE)
 
 
 def workflow_id(repo: str, token: str) -> int:
@@ -270,31 +263,21 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # Read pyproject.toml first, so a bad setting fails before anything asks GitHub.
         minimum = uv_minimum(Path()) if args.mode in ("check", "bump") else ""
         token = repo = ""
         # bump --version without --pr has nothing to ask GitHub.
         if args.mode != "bump" or args.version is None or args.pr:
-            token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-            repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+            token = github.token()
+            repo = github.repo(args.repo)
         if args.mode == "show":
             return show(repo, token)
         if args.mode == "bump":
             return bump(Path(), repo, token, minimum, args.version, pr=args.pr, lock_file=args.lock_file)
         return check(repo, token, minimum, exit_zero=args.exit_zero)
-    except subprocess.CalledProcessError as e:
-        # A command run without capturing its output (uv lock) has already shown its stderr.
-        print(f"{' '.join(e.cmd)} failed" + (f":\n{e.stderr}" if e.stderr else ""), file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

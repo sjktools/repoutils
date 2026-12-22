@@ -251,8 +251,8 @@ def _run(args: argparse.Namespace) -> int:
         old, new, paths = bump(Path(), args.level, args.dev)
         print(f"Bumped the version from {old} to {new} in {', '.join(paths)}")
         return 0
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-    repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    token = github.token()
+    repo = github.repo(args.repo)
     return bump_pr(Path(), repo, token, args.level, args.auto_merge)
 
 

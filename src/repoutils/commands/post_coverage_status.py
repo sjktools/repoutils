@@ -13,9 +13,7 @@ has one, so the default branch's statuses keep a history a PR can compare with.
 import argparse
 import os
 import re
-import subprocess
 import sys
-import urllib.error
 from pathlib import Path
 
 from repoutils import coverage_status, github
@@ -72,9 +70,9 @@ def main(argv: list[str]) -> int:
             print(f"{name}: {description}")
         return 0
 
-    try:
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+    def go() -> int:
+        token = github.token()
+        repo = github.repo(args.repo)
         base = None
         if args.base:
             base = coverage_status.read_status(repo, args.base, project_name, token)
@@ -87,19 +85,9 @@ def main(argv: list[str]) -> int:
             else:
                 coverage_status.post_status(repo, args.commit, name, description, token, args.run_url)
                 print(f"Posted {name}: {description} on {args.commit}.")
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (urllib.error.URLError, TimeoutError, RuntimeError, ValueError) as e:
-        # ValueError: the base's status isn't in the format this posts.
-        print(e, file=sys.stderr)
-        return 1
-    return 0
+        return 0
+
+    return github.guarded("", go)
 
 
 run = main

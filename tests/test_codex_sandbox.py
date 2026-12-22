@@ -222,7 +222,7 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
         _run(tmp_path)
     assert "private account details" not in str(exc.value)
     if failure == "missing":
-        assert "\n} >/dev/null\nexec codex login --device-auth'`." in str(exc.value)
+        assert "\n} >/dev/null\nexec codex login --device-auth'` while no other run uses the volume." in str(exc.value)
         assert "--mount-named codex-auth:/mnt/codex-auth:uid=1000,gid=1000 --env CODEX_HOME=/mnt/codex-auth" in str(
             exc.value
         )

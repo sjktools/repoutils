@@ -116,7 +116,10 @@ def check_login(name: str, msb_cmd: Sequence[str], executable: str) -> None:
     if _authenticated(name, msb_cmd, executable):
         return
     if not sys.stderr.isatty():
-        raise RuntimeError(f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)}.")
+        raise RuntimeError(
+            f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)} "
+            "while no other run uses the volume."
+        )
     print("Sign in to Codex for microsandbox using the device instructions below.", file=sys.stderr)
     result = subprocess.run(
         [*msb_cmd, "exec", "--stream", "--no-stdin", name, "--", *ENV, executable, "login", "--device-auth"],

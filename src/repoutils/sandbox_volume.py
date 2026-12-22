@@ -1,7 +1,6 @@
 """The guest-only login volumes that the Codex and Claude Code microsandbox VMs share code for."""
 
 import contextlib
-import os
 import shlex
 import subprocess
 import sys
@@ -68,9 +67,9 @@ def reset(name: str, msb_cmd: Sequence[str], *, volume: str, mount: str, keep: s
 
 
 def lock_path(volume: str) -> Path:
-    """The host file that ``locked`` locks for ``volume``, under ``$XDG_CACHE_HOME`` or ``~/.cache``."""
-    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(cache) / "repoutils" / f"{volume}.lock"
+    """The host file that ``locked`` locks for ``volume``. Like the volume, it depends on the user alone,
+    not on ``$XDG_CACHE_HOME``, so runs with different environments still take turns."""
+    return Path.home() / ".cache" / "repoutils" / f"{volume}.lock"
 
 
 @contextlib.contextmanager

@@ -156,7 +156,7 @@ Claude Code reads these from `CLAUDE_CONFIG_DIR`, and code in an earlier VM coul
 - `.claude.json`, which can name MCP servers
 
 So each run starts with Claude Code's default settings.
-Runs that use the volume take turns, so one run's reset can't delete another's state: a run waits for the lock file `~/.cache/repoutils/claude-auth.lock` (under `$XDG_CACHE_HOME` if set) from before its reset until its VM is removed.
+Runs that use the volume take turns, so one run's reset can't delete another's state: a run waits for the lock file `~/.cache/repoutils/claude-auth.lock` from before its reset until its VM is removed.
 Then repoutils runs `claude auth status` in the VM, which checks the sign-in without using a model turn.
 A missing sign-in starts `claude auth login` once per VM.
 If the check fails for another reason, the run stops and leaves the sign-in in place.

@@ -49,6 +49,10 @@ def login_command(msb_cmd: Sequence[str]) -> str:
     return f"`{shlex.join(cmd)}`"
 
 
+# The sign-in command resets the volume without the lock that runs take.
+_ALONE = " while no other run uses the volume"
+
+
 def reset_state(name: str, msb_cmd: Sequence[str]) -> None:
     """Keep only the login, before any setup or repository code runs in the new VM. Claude Code reads settings
     with hooks, ``CLAUDE.md``, skills, agents, plugins and MCP servers in ``.claude.json`` from
@@ -84,7 +88,7 @@ def check_login(name: str, msb_cmd: Sequence[str]) -> str:
         return EXECUTABLE
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
         raise RuntimeError(
-            f"Claude Code sign-in required. Retry in a terminal or sign in with {login_command(msb_cmd)}."
+            f"Claude Code sign-in required. Retry in a terminal or sign in with {login_command(msb_cmd)}{_ALONE}."
         )
     print("Sign in to Claude Code for microsandbox using the instructions below.", file=sys.stderr)
     # The sign-in asks for a code, so it needs the terminal's input.
@@ -144,4 +148,6 @@ def run(
 ) -> claude_agent.Run:
     """Run Claude Code in VM ``name``, streaming progress to stderr, and return its final answer."""
     cmd = command(name, msb_cmd, executable=executable, model=model, effort=effort)
-    return claude_agent.stream(cmd, cwd=None, source=subprocess.DEVNULL, sandboxed=False, login=login_command(msb_cmd))
+    return claude_agent.stream(
+        cmd, cwd=None, source=subprocess.DEVNULL, sandboxed=False, login=login_command(msb_cmd) + _ALONE
+    )

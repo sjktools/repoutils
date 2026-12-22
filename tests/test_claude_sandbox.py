@@ -226,7 +226,7 @@ def test_failure(
         assert "--entrypoint /bin/sh sbx/claude:latest -- -c '{\ncd /mnt/claude-auth || exit 1\n" in login
         assert "\n} >/dev/null\nexec " in login
         assert "exec /usr/bin/env CLAUDE_CONFIG_DIR=/mnt/claude-auth DISABLE_AUTOUPDATER=1" in login
-        assert login.endswith("/home/agent/.local/bin/claude auth login'`.")
+        assert login.endswith("/home/agent/.local/bin/claude auth login'` while no other run uses the volume.")
 
 
 def test_sign_in_needs_terminal_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -299,7 +299,7 @@ def test_expiry_warning_names_the_vm_sign_in(
     _run(tmp_path)
     err = capsys.readouterr().err
     assert "Warning: Claude Code's sign-in expires in 2 days" in err
-    assert "claude auth login'`." in err
+    assert "claude auth login'` while no other run uses the volume." in err
 
 
 def test_status_without_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

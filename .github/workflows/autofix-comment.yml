@@ -22,12 +22,21 @@ name: PR Fixes on comment
 # fix.yml does. The retry job then has fix-push.yml push it, and starts PR
 # Fixes again on the new head.
 on:
+  # Only an owner's or member's comment does anything, and nothing here runs
+  # the pull request's code with a token that can write.
+  # jactionlint ignore=dangerous-triggers
   issue_comment:
     types: [created]
 
 # fix-push.yml reads the pull request's number from this name, so keep the two
 # in step. Every comment, on an issue too, starts a run, whose jobs skip it.
 run-name: "Comment on #${{ github.event.issue.number }}"
+
+# An /autofix waits for the PR's running one rather than racing it to push.
+# Other comments get a unique group, so they never replace a waiting /autofix.
+concurrency:
+  group: ${{ contains(github.event.comment.body, '/autofix') && format('autofix-comment.yml-{0}', github.event.issue.number) || github.run_id }}
+  cancel-in-progress: false
 
 permissions: {}
 

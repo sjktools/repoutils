@@ -35,6 +35,12 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Runs for the same tag or branch wait for each other. None is cancelled, as a
+# cancelled publish can leave a release half done.
+concurrency:
+  group: publish-pypi.yml-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions: {}
 
 env:
@@ -47,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.build.outputs.version }}
 
@@ -74,6 +81,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -99,6 +107,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -129,6 +138,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -151,6 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7.0.1

@@ -40,7 +40,7 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
 def _login(msb_cmd: Sequence[str]) -> str:
     # Name the shell rather than rely on the image's entrypoint. Bash loads BASH_ENV, which puts Codex on PATH.
     # Clear what an earlier guest left in the volume first, as a run does.
-    script = f"{sandbox_volume.reset_script(HOME, 'auth.json')}\nexec codex login --device-auth"
+    script = sandbox_volume.login_script(HOME, "auth.json", "codex login --device-auth")
     cmd = [*msb_cmd, "run", "--memory=4G", *AUTH_OPTIONS, "--entrypoint", "/bin/bash", IMAGE, "--", "-c", script]
     return f"`{shlex.join(cmd)}`"
 

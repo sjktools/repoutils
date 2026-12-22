@@ -203,7 +203,7 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         ("reset", "Could not clear Codex state in microsandbox: disk full"),
         ("path", "no unique absolute path"),
         ("lookup", "exit 1.*VM unavailable"),
-        ("missing", "--entrypoint /bin/bash sbx/codex:latest -- -c 'cd /mnt/codex-auth || exit 1"),
+        ("missing", r"--entrypoint /bin/bash sbx/codex:latest -- -c '\{\ncd /mnt/codex-auth \|\| exit 1\n"),
         ("unavailable", "Could not check Codex rate limits"),
         ("quota", "Could not check Codex rate limits"),
         ("malformed", "Unexpected Codex rate limits"),
@@ -222,7 +222,7 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
         _run(tmp_path)
     assert "private account details" not in str(exc.value)
     if failure == "missing":
-        assert "\nexec codex login --device-auth'`." in str(exc.value)
+        assert "\n} >/dev/null\nexec codex login --device-auth'`." in str(exc.value)
         assert "--mount-named codex-auth:/mnt/codex-auth:uid=1000,gid=1000 --env CODEX_HOME=/mnt/codex-auth" in str(
             exc.value
         )

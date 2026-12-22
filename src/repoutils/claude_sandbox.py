@@ -44,7 +44,7 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
 def login_command(msb_cmd: Sequence[str]) -> str:
     """The command that signs in to Claude Code in a VM of its own, with the login volume, as Markdown code.
     It first clears what an earlier guest left in the volume, as a run does."""
-    script = f"{sandbox_volume.reset_script(HOME, CREDENTIALS)}\nexec {shlex.join([*ENV, EXECUTABLE, 'auth', 'login'])}"
+    script = sandbox_volume.login_script(HOME, CREDENTIALS, shlex.join([*ENV, EXECUTABLE, "auth", "login"]))
     cmd = [*msb_cmd, "run", "--memory=4G", *AUTH_OPTIONS, "--entrypoint", "/bin/sh", IMAGE, "--", "-c", script]
     return f"`{shlex.join(cmd)}`"
 

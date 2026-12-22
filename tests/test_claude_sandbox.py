@@ -223,7 +223,8 @@ def test_failure(
     if not signed_in:
         login = str(exc.value)
         assert "run --memory=4G --mount-named claude-auth:/mnt/claude-auth:uid=1000,gid=1000" in login
-        assert "--entrypoint /bin/sh sbx/claude:latest -- -c 'cd /mnt/claude-auth || exit 1" in login
+        assert "--entrypoint /bin/sh sbx/claude:latest -- -c '{\ncd /mnt/claude-auth || exit 1\n" in login
+        assert "\n} >/dev/null\nexec " in login
         assert "exec /usr/bin/env CLAUDE_CONFIG_DIR=/mnt/claude-auth DISABLE_AUTOUPDATER=1" in login
         assert login.endswith("/home/agent/.local/bin/claude auth login'`.")
 
@@ -355,3 +356,12 @@ def test_lock_waits_for_another_run(capsys: pytest.CaptureFixture[str]) -> None:
     with sandbox_volume.locked("claude-auth"), path.open("a") as again:
         with pytest.raises(BlockingIOError):
             fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_login_script_resets_quietly(tmp_path: Path) -> None:
+    (tmp_path / "planted\x1b[2J").write_text("planted")
+    (tmp_path / ".credentials.json").write_text("{}")
+    script = sandbox_volume.login_script(str(tmp_path), ".credentials.json", "echo signed in")
+    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True)
+    assert result.stdout == "signed in\n"
+    assert [path.name for path in tmp_path.iterdir()] == [".credentials.json"]

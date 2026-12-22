@@ -1,13 +1,15 @@
 """The guest-only login volumes that the Codex and Claude Code microsandbox VMs share code for."""
 
 import contextlib
-import fcntl
 import os
 import shlex
 import subprocess
 import sys
 from collections.abc import Generator, Sequence
 from pathlib import Path
+
+if sys.platform != "win32":  # pragma: no branch - Windows has no fcntl, nor microsandbox.
+    import fcntl
 
 from repoutils.codex_agent import printable
 from repoutils.commands import agy_sandbox
@@ -38,6 +40,12 @@ for entry in * .[!.]* ..?*; do
   printf '%s\\n' "$entry"
   rm -rf -- "$entry" || exit 1
 done"""
+
+
+def login_script(mount: str, keep: str, login: str) -> str:
+    """A shell script that runs ``reset_script`` quietly, so an earlier guest's file names can't send escape
+    sequences to the terminal, then execs the ``login`` command."""
+    return f"{{\n{reset_script(mount, keep)}\n}} >/dev/null\nexec {login}"
 
 
 def reset(name: str, msb_cmd: Sequence[str], *, volume: str, mount: str, keep: str, agent: str) -> None:

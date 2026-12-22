@@ -43,6 +43,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -69,6 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -123,6 +125,8 @@ jobs:
       # statuses, and post-patch-coverage its coverage/project status.
       checks: read
       statuses: read
+    # The tests, then up to 10 minutes waiting for the base's coverage status.
+    timeout-minutes: 45
     outputs:
       # So post-patch-coverage posts the report even if a later step fails.
       patch-report: ${{ steps.patch-report.outcome }}
@@ -233,6 +237,7 @@ jobs:
     concurrency:
       group: post-patch-coverage-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    timeout-minutes: 10
 
     steps:
       # The PR's base, not the PR: the job only reads the coverage job's
@@ -263,6 +268,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
+    timeout-minutes: 10
 
     steps:
       # On a PR, its base, not the PR, as the job only reads the coverage job's
@@ -292,6 +298,7 @@ jobs:
     concurrency:
       group: long-files-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
+    timeout-minutes: 10
 
     steps:
       # $/ names the workflow's own commit, which on a PR is the PR's, like
@@ -324,6 +331,7 @@ jobs:
     concurrency:
       group: added-strings-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    timeout-minutes: 10
 
     steps:
       - name: List added strings
@@ -349,6 +357,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 10
 
     steps:
       # Runs this commit's repoutils with the same pinned age the Export
@@ -372,10 +381,18 @@ jobs:
   # Dependabot runs whatever this job asks for, so ask for read. The run the
   # push triggers checks the fixed commit.
   dependabot-fix:
-    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    # Only on Dependabot's PR (its author), and only on a run Dependabot started
+    # (its actor), which gets Dependabot's secrets and a read-only GITHUB_TOKEN.
+    # The run that dependabot-push's push starts has another actor, so it skips
+    # this job.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 20
     outputs:
       head: ${{ steps.fix.outputs.head }}
 
@@ -457,6 +474,7 @@ jobs:
     permissions:
       # For the GitHub release, as the deploy key pushes the tag.
       contents: write
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7.0.1

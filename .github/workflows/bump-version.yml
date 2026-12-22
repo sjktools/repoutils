@@ -27,6 +27,7 @@ jobs:
     # GH_ACTIONS_TOKEN does the writing.
     permissions:
       contents: read
+    timeout-minutes: 10
 
     steps:
       # Runs repoutils from this commit with the runner's python3, installing

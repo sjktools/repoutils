@@ -1,6 +1,9 @@
 name: Claude Code Review
 
 on:
+  # claude-code-action runs only for a commenter with write access, and
+  # Claude's commands run with secrets stripped from their environment.
+  # jactionlint ignore=dangerous-triggers
   issue_comment:
     types: [created]
   # "@claude review" in a review comment or a submitted review also comes here,
@@ -61,6 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 5
     outputs:
       kind: ${{ steps.route.outputs.kind }}
     steps:
@@ -77,6 +81,7 @@ jobs:
       (github.event_name == 'pull_request' || needs.route.outputs.kind == 'review')
 
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       # Strip secrets (including the OAuth token) from the environment of
       # commands Claude runs, as the PR it reviews may contain a prompt injection.

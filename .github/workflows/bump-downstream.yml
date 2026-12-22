@@ -60,6 +60,10 @@ name: Bump downstream
 # It's a token rather than the GITHUB_TOKEN, which can't write to another
 # repository.
 on:
+  # The plan job runs only for a successful Publish run of a v* tag or of main,
+  # which only someone with write access can start, and no job uses that run's
+  # artifacts.
+  # jactionlint ignore=dangerous-triggers
   workflow_run:
     workflows: [Publish]
     types: [completed]
@@ -95,7 +99,6 @@ jobs:
       repositories: ${{ steps.plan.outputs.repositories }}
       version: ${{ steps.plan.outputs.version }}
       commit: ${{ steps.plan.outputs.commit }}
-      test: ${{ steps.plan.outputs.test }}
 
     steps:
       - name: Checkout repoutils' source

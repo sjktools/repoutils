@@ -83,7 +83,10 @@ def locked(volume: str) -> Generator[None]:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print(f"Waiting for another run that uses microsandbox volume {volume}...", file=sys.stderr)
+            print(
+                f"Waiting for another run that uses microsandbox volume {volume} (press Ctrl-C to stop)...",
+                file=sys.stderr,
+            )
             fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield

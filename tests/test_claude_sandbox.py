@@ -355,7 +355,10 @@ def test_lock_waits_for_another_run(capsys: pytest.CaptureFixture[str]) -> None:
         fcntl.flock(other, fcntl.LOCK_UN)
         thread.join(5)
     assert entered.is_set()
-    assert "Waiting for another run that uses microsandbox volume claude-auth..." in capsys.readouterr().err
+    assert (
+        "Waiting for another run that uses microsandbox volume claude-auth (press Ctrl-C to stop)"
+        in capsys.readouterr().err
+    )
     with sandbox_volume.locked("claude-auth"), path.open("a") as again:
         with pytest.raises(BlockingIOError):
             fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)

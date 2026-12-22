@@ -53,7 +53,7 @@ max-words-per-sentence = 18
 max-bytes = 32768
 
 # `repoutils check-duplicate-code` reports a block of more than
-# min-similarity-lines lines that's in two places of the paths; see docs/checks.md.
+# `min-similarity-lines` lines that's in two places under `paths`; see docs/checks.md.
 [tool.repoutils.duplicate-code]
 min-similarity-lines = 20
 paths = ["src"]

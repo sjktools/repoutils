@@ -14,6 +14,9 @@ import pytest
 
 from repoutils import claude_sandbox, issue_agent, sandbox_volume
 
+# Imported before conftest's fixture replaces it for every test.
+from repoutils.sandbox_volume import lock_path as real_lock_path
+
 # Stand in for microsandbox, recording each invocation and mapping the guest's
 # prompt and login volume onto temporary files. Run the actual guest shell redirection and reset.
 MSB = r"""
@@ -365,3 +368,9 @@ def test_login_script_resets_quietly(tmp_path: Path) -> None:
     result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True)
     assert result.stdout == "signed in\n"
     assert [path.name for path in tmp_path.iterdir()] == [".credentials.json"]
+
+
+def test_lock_path_depends_on_the_user_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "elsewhere"))
+    assert real_lock_path("claude-auth") == tmp_path / ".cache" / "repoutils" / "claude-auth.lock"

@@ -395,8 +395,9 @@ def test_paginate_fails_on_a_404_unless_missing_ok(monkeypatch: pytest.MonkeyPat
     url = f"{github.API_URL}/x"
     _pages(monkeypatch, {f"{url}?per_page=1&page=1": [1]})
     assert list(github.paginate(url, "tok", per_page=1, missing_ok=True)) == [1]
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(urllib.error.HTTPError) as raised:
         list(github.paginate(url, "tok", per_page=1))
+    raised.value.close()
 
 
 def test_get_or_none_and_exists(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -415,10 +416,12 @@ def test_get_or_none_raises_other_errors(monkeypatch: pytest.MonkeyPatch) -> Non
         raise _http_error(403)
 
     monkeypatch.setattr(github, "request", request)
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(urllib.error.HTTPError) as raised:
         github.get_or_none(f"{github.API_URL}/x", "tok")
-    with pytest.raises(urllib.error.HTTPError):
+    raised.value.close()
+    with pytest.raises(urllib.error.HTTPError) as raised:
         github.exists(f"{github.API_URL}/x", "tok")
+    raised.value.close()
 
 
 @pytest.mark.parametrize(

@@ -152,7 +152,7 @@ def test_other_pylint_failures_fail_even_with_exit_zero(
     assert capfd.readouterr().err == f"repoutils check-duplicate-code: pylint failed (exit code {code})\n"
 
 
-@pytest.mark.parametrize(("stdout", "code", "expected"), [("not json", 0, 1), ('{"a": 1}', 0, 1), ("[1]", 8, 8)])
+@pytest.mark.parametrize(("stdout", "code", "expected"), [("not json", 0, 1), ("", 0, 1), ('{"a": 1}', 0, 1), ("[1]", 8, 8)])
 def test_output_that_isnt_a_report_fails(
     fake_pylint: Path,
     tmp_path: Path,

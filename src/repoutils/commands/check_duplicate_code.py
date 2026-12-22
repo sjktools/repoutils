@@ -75,9 +75,10 @@ def command(min_lines: int, paths: list[str]) -> list[str]:
 
 
 def _report(output: str) -> list[dict[str, Any]] | None:
-    """The messages in pylint's JSON report, or None if it isn't one."""
+    """The messages in pylint's JSON report, or None if it isn't one. Pylint prints ``[]`` when it finds nothing,
+    so empty output, such as from a ``[tool.pylint]`` ``output`` setting that sends the report to a file, isn't one."""
     try:
-        messages = json.loads(output or "[]")
+        messages = json.loads(output)
     except json.JSONDecodeError:
         return None
     if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):

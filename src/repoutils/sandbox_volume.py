@@ -1,9 +1,13 @@
 """The guest-only login volumes that the Codex and Claude Code microsandbox VMs share code for."""
 
+import contextlib
+import fcntl
+import os
 import shlex
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from pathlib import Path
 
 from repoutils.codex_agent import printable
 from repoutils.commands import agy_sandbox
@@ -53,3 +57,28 @@ def reset(name: str, msb_cmd: Sequence[str], *, volume: str, mount: str, keep: s
     removed = [printable(line) for line in result.stdout.splitlines() if line]
     if removed:
         print(f"Removed from {volume}, keeping only {keep}: {', '.join(removed)}", file=sys.stderr)
+
+
+def lock_path(volume: str) -> Path:
+    """The host file that ``locked`` locks for ``volume``, under ``$XDG_CACHE_HOME`` or ``~/.cache``."""
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "repoutils" / f"{volume}.lock"
+
+
+@contextlib.contextmanager
+def locked(volume: str) -> Generator[None]:
+    """Hold a host lock on ``volume`` for a whole run, from before its reset until its VM is removed,
+    waiting for any other run that holds it. Otherwise one run's reset deletes another's state,
+    and a guest could write settings, such as hooks, that a VM running alongside it loads."""
+    path = lock_path(volume)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"Waiting for another run that uses microsandbox volume {volume}...", file=sys.stderr)
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)

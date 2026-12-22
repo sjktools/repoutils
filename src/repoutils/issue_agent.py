@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import claude_agent, claude_sandbox, codex_agent, codex_sandbox, github
+from repoutils import claude_agent, claude_sandbox, codex_agent, codex_sandbox, github, sandbox_volume
 from repoutils.commands import agy_sandbox, check_agents_md
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
@@ -450,6 +450,8 @@ class Harness(NamedTuple):
     unsupported_efforts: frozenset[str] = frozenset()
     sandbox_notes: SandboxNotes = SandboxNotes()
     seeds_sandbox_volume: bool = False
+    login_volume: str | None = None
+    """The guest-only login volume that an isolated run resets, which runs take turns to use."""
     prepare_vm: PrepareVm | None = None
     preflight: Callable[[AgentRunContext], AgentRunContext] | None = None
 
@@ -655,6 +657,7 @@ HARNESSES: dict[str, Harness] = {
             isolated_writable=_IMPLEMENT_NOTE,
         ),
         prepare_vm=_prepare_codex_vm,
+        login_volume=codex_sandbox.VOLUME,
         preflight=_codex_preflight,
     ),
     "claude": Harness(
@@ -671,6 +674,7 @@ HARNESSES: dict[str, Harness] = {
             isolated_writable=_IMPLEMENT_NOTE,
         ),
         prepare_vm=claude_sandbox.check_login,
+        login_volume=claude_sandbox.VOLUME,
         preflight=_claude_preflight,
     ),
 }
@@ -791,6 +795,8 @@ def run_agent_result(
 
         if isolate:
             assert spec.create_vm is not None, f"{harness} refuses --isolate"
+            if spec.login_volume is not None:
+                stack.enter_context(sandbox_volume.locked(spec.login_volume))
             sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,

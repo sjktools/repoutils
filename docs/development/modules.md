@@ -74,7 +74,7 @@ This page describes what each module of repoutils does, for contributors and cod
   If login is needed, it starts device login when stderr is a terminal.
   Otherwise it stops and prints the login command.
   `src/repoutils/claude_sandbox.py` does the same for Claude Code, with the `claude-auth` volume, a regular file `.credentials.json` and `claude auth status`.
-  `src/repoutils/sandbox_volume.py` creates and resets the login volumes for both.
+  `src/repoutils/sandbox_volume.py` creates and resets the login volumes for both, and holds a host lock on each volume for a whole run.
   `src/repoutils/agent_trust.py` tells trusted authors from the rest, including the bots that `[tool.repoutils.agy] trusted-bots` names on the repository's default branch.
   `src/repoutils/agent_comments.py` is the format of the marked comments that `plan-issue` and `review-pr` post, with the commit each records and its AI footer.
   In the VM, it sets `UV_PROJECT_ENVIRONMENT` to `/home/agent/.venv` with its `bin` on `PATH`, and first runs the setup commands that `agy_sandbox.setup_steps` gives.

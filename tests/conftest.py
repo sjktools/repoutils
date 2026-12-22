@@ -13,6 +13,12 @@ def _no_microsandbox_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(agy_sandbox.MSB_VERSION_ENV_VAR, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _cache_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep files such as the microsandbox volume locks out of the user's own cache."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
+
+
 PLAN_MODEL = issue_agent.AgentModel("gemini-test", "Gemini Test")
 
 

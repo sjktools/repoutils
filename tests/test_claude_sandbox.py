@@ -1,14 +1,18 @@
 """Exercise the Claude Code VM protocol without a hypervisor, sign-in or model call."""
 
+import contextlib
+import fcntl
 import json
 import subprocess
 import sys
+import threading
+from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from repoutils import claude_sandbox, issue_agent
+from repoutils import claude_sandbox, issue_agent, sandbox_volume
 
 # Stand in for microsandbox, recording each invocation and mapping the guest's
 # prompt and login volume onto temporary files. Run the actual guest shell redirection and reset.
@@ -308,3 +312,44 @@ def test_command_without_model_or_effort() -> None:
     cmd = claude_sandbox.command("vm", ["msb"], executable="/bin/claude", model=None, effort=None)
     assert cmd[-1] == "--dangerously-skip-permissions"
     assert "--model" not in cmd and "--effort" not in cmd
+
+
+def test_run_holds_the_volume_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    held: list[bool] = []
+    real = sandbox_volume.locked
+
+    @contextlib.contextmanager
+    def spy(volume: str) -> Generator[None]:
+        with real(volume):
+            held.append(volume == "claude-auth")
+            yield
+            # The VM is gone before the lock is released.
+            held.append(json.loads((tmp_path / "calls").read_text().splitlines()[-1])[0] == "remove")
+
+    monkeypatch.setattr(sandbox_volume, "locked", spy)
+    _sign_in(tmp_path)
+    _run(tmp_path)
+    assert held == [True, True]
+
+
+def test_lock_waits_for_another_run(capsys: pytest.CaptureFixture[str]) -> None:
+    path = sandbox_volume.lock_path("claude-auth")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entered = threading.Event()
+    with path.open("a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+
+        def run() -> None:
+            with sandbox_volume.locked("claude-auth"):
+                entered.set()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        assert not entered.wait(0.5)
+        fcntl.flock(other, fcntl.LOCK_UN)
+        thread.join(5)
+    assert entered.is_set()
+    assert "Waiting for another run that uses microsandbox volume claude-auth..." in capsys.readouterr().err
+    with sandbox_volume.locked("claude-auth"), path.open("a") as again:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -117,6 +117,8 @@ def test_jactionlint_config_may_differ_in_comments_and_whitespace(tmp_path: Path
     [
         "profile: correctness\nrules:\n  unpinned-uses: off\n",
         "profile: default\n",
+        # The indented # line is part of the block scalar, which block_yaml doesn't keep exactly.
+        "profile: |-\n  default\n  # literal content\nrules:\n  unpinned-uses: off\n",
         "profile: default\nrules:\n  unpinned-uses: off\n  artipacked: off\n",
         "",
     ],

@@ -344,7 +344,10 @@ def jactionlint_problems(root: Path) -> list[str]:
         found = parse(text)
     except YamlError as error:
         raise YamlError(f"{shown}: {error}") from error
-    if found != parse(JACTIONLINT):
+    # block_yaml keeps a block scalar's text only roughly (it drops a line that looks
+    # like a comment), and the standard has none, so any block scalar is a difference.
+    block_scalar = any(_BLOCK_SCALAR_RE.fullmatch(without_comment(line).rstrip()) for line in text.splitlines())
+    if block_scalar or found != parse(JACTIONLINT):
         return [
             f"`{shown}` differs from the standard, other than in comments, whitespace and quoting."
             f" Copy it from {JACTIONLINT_SOURCE}."

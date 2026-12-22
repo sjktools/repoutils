@@ -53,6 +53,13 @@ inputs:
       in and resolve (requires clean-merge-of).
     required: false
     default: ""
+  allow-autofix-conflicts:
+    description: >-
+      Set to true to also allow conflicts in the paths that `repoutils autofix
+      merge` resolves (requires clean-merge-of), so a PR Fixes Push workflow
+      needn't list them.
+    required: false
+    default: "false"
   allow-paths:
     description: Paths the change may touch, one per line.
     required: false
@@ -99,6 +106,7 @@ runs:
         SINGLE_COMMIT: ${{ inputs.single-commit }}
         CLEAN_MERGE_OF: ${{ inputs.clean-merge-of }}
         ALLOW_CONFLICT_PATHS: ${{ inputs.allow-conflict-paths }}
+        ALLOW_AUTOFIX_CONFLICTS: ${{ inputs.allow-autofix-conflicts }}
         ALLOW_PATHS: ${{ inputs.allow-paths }}
         DENY_PATHS: ${{ inputs.deny-paths }}
         PYTHONPATH: ${{ github.action_path }}/../../../src
@@ -112,6 +120,11 @@ runs:
           *) echo "::error::single-commit must be true or false, not $SINGLE_COMMIT."; exit 1 ;;
         esac
         [ -n "$CLEAN_MERGE_OF" ] && args+=(--clean-merge-of "$CLEAN_MERGE_OF")
+        case "$ALLOW_AUTOFIX_CONFLICTS" in
+          true) args+=(--allow-autofix-conflicts) ;;
+          false) ;;
+          *) echo "::error::allow-autofix-conflicts must be true or false, not $ALLOW_AUTOFIX_CONFLICTS."; exit 1 ;;
+        esac
         while IFS= read -r path; do
           [ -n "$path" ] && args+=(--allow-conflict-path "$path")
         done <<< "$ALLOW_CONFLICT_PATHS"

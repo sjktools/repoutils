@@ -82,7 +82,7 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
 - `repoutils autofix merge <base ref>` merges the base branch in `fix.yml` (after `uv` is installed) and needs no GitHub token.
   When every conflicted path is an allowed path (`pyproject.toml`, `uv.lock` and `.github/workflows/actions.lock`, or only those of the three that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
   It resolves `pyproject.toml` first, so that `uv lock` uses the merged `pyproject.toml`.
-  The `push-bundle` step of the `fix-push.yml` of a project must list the same paths in `allow-conflict-paths`, or the push of the merge fails.
+  The `push-bundle` step of `fix-push.yml` sets `allow-autofix-conflicts`, which allows conflicts in the same paths, so the workflow does not list them.
   For `pyproject.toml`, it applies the line edits of both branches, and allows edits on adjacent lines, which Git reports as a conflict.
   Different edits that change the same line conflict.
   When both branches insert lines at the same point, it tries both orders.
@@ -166,7 +166,8 @@ The command fails, and pushes nothing, unless all of these are true:
 - With `--single-commit`, the head is one commit on `--start`.
 - With `--clean-merge-of <base>`, the head is at most one merge of a commit on the base (or a fast-forward to one), and then at most one other commit.
   The merge must be exactly the merge that Git makes, unless you pass `--allow-conflict-path <path>` (or `allow-conflict-paths` on the `push-bundle` action).
-  With `--allow-conflict-path`, a conflicted merge is accepted only when every conflicted path is an exact match for an allowed path and the merge commit differs from Git's merge result only in the paths that conflicted.
+  `--allow-autofix-conflicts` (or `allow-autofix-conflicts: true` on the action) allows each path that `repoutils autofix merge` resolves by default.
+  With either option, a conflicted merge is accepted only when every conflicted path is an exact match for an allowed path and the merge commit differs from Git's merge result only in the paths that conflicted.
 - No changed path is under a `--deny-path` unless it is also under an `--allow-path`.
   With `--allow-path` and no `--deny-path`, every path outside the `--allow-path` paths is denied.
   With `--clean-merge-of`, these rules apply only to the commit after the merge.

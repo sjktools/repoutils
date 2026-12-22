@@ -298,7 +298,7 @@ The list is for information, so it never changes the exit code.
 
 | File | `name` | Actions |
 | --- | --- | --- |
-| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `setup-uv-just`, `release-tag` with `pypi-publication`, and `post-screenshots` with `screenshots` |
+| `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `setup-uv-just`, `release-tag` with `pypi-publication`, and `take-screenshots` and `post-screenshots` with `screenshots` |
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
@@ -342,7 +342,7 @@ It reads the version from these steps:
 
 - A step that uses `astral-sh/setup-uv` gives the version of uv as its `version` input.
 - A step that uses `extractions/setup-just` gives the version of just as its `just-version` input.
-- A step that uses the `prepare-publish` or `setup-uv-just` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
+- A step that uses the `prepare-publish`, `setup-uv-just` or `take-screenshots` action of this repository gives the version of uv as its `uv-version` input, and the version of just as its `just-version` input.
 - A step that uses the `build-dist` action of this repository gives the version of uv as its `uv-version` input.
   If the step does not set an input, the action installs the version that repoutils pins, and `check-pins` fails.
 

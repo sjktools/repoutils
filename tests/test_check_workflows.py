@@ -289,6 +289,7 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
     assert problems(tmp_path, Settings()) == []
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/ci.yml` doesn't use the `release-tag` action.",
+        "`.github/workflows/ci.yml` doesn't use the `take-screenshots` action.",
         "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
         "`.github/workflows/ci.yml` has no `release` job.",
         "`.github/workflows/ci.yml` has no `screenshots` job.",
@@ -308,6 +309,7 @@ def test_screenshots_feature_needs_its_action_and_jobs_in_ci(tmp_path: Path) -> 
     screenshots = frozenset({"screenshots"})
     write_standard(tmp_path, frozenset())
     assert problems(tmp_path, Settings(screenshots)) == [
+        "`.github/workflows/ci.yml` doesn't use the `take-screenshots` action.",
         "`.github/workflows/ci.yml` doesn't use the `post-screenshots` action.",
         "`.github/workflows/ci.yml` has no `screenshots` job.",
         "`.github/workflows/ci.yml` has no `post-screenshots` job.",

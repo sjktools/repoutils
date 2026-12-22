@@ -239,9 +239,22 @@ An older commit's slow run then cannot overwrite newer screenshots.
 A project that posts screenshots lists `screenshots` in the `features` setting of `[tool.repoutils]`.
 With that feature, `repoutils check-justfile` requires the `screenshots`, `screenshots-dir-check` and `screenshots-post` recipes, and `check` must depend on `screenshots-dir-check`.
 The standard text of the `screenshots` recipe is a placeholder that fails, so replace its body with the commands that take the project's screenshots into the screenshots directory, before the job below runs it.
-`repoutils check-workflows` requires `ci.yml` to have the `screenshots` and `post-screenshots` jobs, and to use the `post-screenshots` action.
+`repoutils check-workflows` requires `ci.yml` to have the `screenshots` and `post-screenshots` jobs, and to use the `take-screenshots` and `post-screenshots` actions.
 
-Take the screenshots in a job without write permission, and upload them as an artifact.
+Take the screenshots in a job without write permission, with the `take-screenshots` action.
+After the job checks out the commit, the action does the rest:
+
+1. It installs uv and just, at the versions of its `uv-version` and `just-version` inputs.
+2. It installs Chromium with `uv run --group screenshots playwright install chromium`, so the `screenshots` dependency group must hold Playwright.
+3. It runs `just screenshots`.
+4. It uploads the PNG files in the screenshots directory as the `screenshots` artifact, even if a screenshot test failed.
+
+The action gives `just screenshots` the commit that the screenshots are of in `SCREENSHOTS_COMMIT_ID`.
+On a `pull_request` event, `github.sha` is a merge commit, so the action gives the head of the pull request instead.
+On other events, it gives `github.sha`.
+The project's `screenshots` recipe passes `SCREENSHOTS_COMMIT_ID` on to whatever the app reads.
+The action's `dir` input must match the screenshots directory if `[tool.repoutils.screenshots]` sets `dir`.
+
 A second job posts that artifact with the `post-screenshots` action, which runs `repoutils` from the action's own commit and installs nothing.
 The action fails when its `screenshots-token` input is empty.
 By default, it reads the pull request number and head commit from the `pull_request` event.
@@ -259,18 +272,10 @@ For example:
       - uses: actions/checkout@...
         with:
           persist-credentials: false
-      ...
-      - name: Take screenshots
-        run: just screenshots
-      # Even if a screenshot test failed, the screenshots it took may show why.
-      - name: Upload screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@...
+      - uses: sjktools/repoutils/.github/actions/take-screenshots@v...
         with:
-          name: screenshots
-          path: screenshots/*.png
-          if-no-files-found: error
-          retention-days: 14
+          uv-version: "..."
+          just-version: "..."
 
   post-screenshots:
     needs: screenshots

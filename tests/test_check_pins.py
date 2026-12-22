@@ -10,6 +10,7 @@ from repoutils.commands.check_pins import (
     BUILD_DIST,
     PREPARE_PUBLISH,
     SETUP_UV_JUST,
+    TAKE_SCREENSHOTS,
     UV,
     just_minimum,
     main,
@@ -387,7 +388,7 @@ jobs:
 """
 
 
-@pytest.mark.parametrize("action", [PREPARE_PUBLISH, SETUP_UV_JUST])
+@pytest.mark.parametrize("action", [PREPARE_PUBLISH, SETUP_UV_JUST, TAKE_SCREENSHOTS])
 def test_main_checks_repoutils_action_inputs(repo: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
     workflow = PUBLISH_WORKFLOW.format(action=action, name=action.rsplit("/", 1)[1])
     # Its inputs count as steps pinning uv and just, so a project with no

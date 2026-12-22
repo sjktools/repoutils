@@ -200,6 +200,8 @@ check-release version index="https://pypi.org/simple/":
     _recipe(
         "screenshots",
         """
+# CI's take-screenshots action runs this with the commit the screenshots are
+# of in SCREENSHOTS_COMMIT_ID, so pass that on to whatever the app reads.
 # Take the screenshots that `screenshots-post` posts, into the screenshots directory
 screenshots:
     @echo "Replace the body of the screenshots recipe with the commands that take this project's screenshots" >&2; exit 1

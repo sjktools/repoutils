@@ -98,7 +98,11 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "dependabot-fix",
             "setup-uv-just",
         ),
-        feature_actions=(("release-tag", PYPI_PUBLICATION), ("post-screenshots", SCREENSHOTS)),
+        feature_actions=(
+            ("release-tag", PYPI_PUBLICATION),
+            ("take-screenshots", SCREENSHOTS),
+            ("post-screenshots", SCREENSHOTS),
+        ),
         jobs=(
             "test",
             "build",

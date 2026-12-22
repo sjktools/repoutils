@@ -1,0 +1,81 @@
+name: Take screenshots
+description: >-
+  Installs uv, just and Playwright's Chromium, runs `just screenshots`, and
+  uploads the PNG files it takes as a workflow artifact, for the
+  post-screenshots action to post.
+
+# The screenshots job of a project with the screenshots feature runs this
+# after its own actions/checkout. The job keeps its own needs, if,
+# permissions (contents: read is enough) and timeout-minutes.
+#
+# `just screenshots` gets the commit in SCREENSHOTS_COMMIT_ID: the pull
+# request's head on a pull_request event, as the checkout is a merge commit,
+# and github.sha otherwise. The project's screenshots recipe passes it on to
+# whatever the app reads.
+#
+# The project's screenshots dependency group must hold Playwright. This
+# installs Chromium without --with-deps, as GitHub's runner images already
+# have the system libraries it needs.
+#
+# Another project that uses this action passes its own pins as uv-version and
+# just-version, which its `repoutils check-pins` checks as it checks its
+# setup-uv and setup-just steps.
+inputs:
+  uv-version:
+    description: The uv to install, the minimum in the project's [tool.uv] required-version.
+    required: false
+    # Keep in step with pyproject.toml's [tool.uv] required-version, which
+    # check-pins checks.
+    default: "0.13.7"
+  just-version:
+    description: The just to install, the project's justfile's minimum-version.
+    required: false
+    # Keep in step with the justfile's minimum-version, which check-pins checks.
+    default: "1.58.0"
+  commit:
+    description: The commit the screenshots are of, which `just screenshots` gets in SCREENSHOTS_COMMIT_ID.
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  dir:
+    description: >-
+      The directory `just screenshots` takes the screenshots into, the dir
+      setting of the project's [tool.repoutils.screenshots].
+    required: false
+    default: screenshots
+  artifact:
+    description: The name of the artifact to upload the screenshots as, which the post-screenshots action downloads.
+    required: false
+    default: screenshots
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: ${{ inputs.uv-version }}
+
+    - name: Install just
+      uses: extractions/setup-just@v4.0.0
+      with:
+        just-version: ${{ inputs.just-version }}
+
+    - name: Install Chromium
+      shell: bash
+      run: uv run --group screenshots playwright install chromium
+
+    - name: Take the screenshots
+      shell: bash
+      env:
+        SCREENSHOTS_COMMIT_ID: ${{ inputs.commit }}
+      run: just screenshots
+
+    # Even if a screenshot test failed, the screenshots it took may show why.
+    - name: Upload the screenshots
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ inputs.dir }}/*.png
+        if-no-files-found: error
+        retention-days: 14

@@ -1,9 +1,8 @@
 name: Claude Code
 
 on:
-  # claude-code-action runs only for a commenter with write access, its job's
-  # token can't write, and Claude's commands run with secrets stripped from
-  # their environment.
+  # claude-code-action runs only for a commenter with write access, and
+  # Claude's commands run with secrets stripped from their environment.
   # jactionlint ignore=dangerous-triggers
   issue_comment:
     types: [created]

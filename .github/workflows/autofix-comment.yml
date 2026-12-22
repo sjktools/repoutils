@@ -32,11 +32,17 @@ on:
 # in step. Every comment, on an issue too, starts a run, whose jobs skip it.
 run-name: "Comment on #${{ github.event.issue.number }}"
 
-# An /autofix waits for the PR's running one rather than racing it to push.
-# Other comments get a unique group, so they never replace a waiting /autofix.
+# An /autofix waits for the PR's running one rather than racing it to push,
+# and queue: max keeps every waiting one. The group uses the dispatch job's
+# pre-filter, so other comments get a unique group and never wait.
 concurrency:
-  group: ${{ contains(github.event.comment.body, '/autofix') && format('autofix-comment.yml-{0}', github.event.issue.number) || github.run_id }}
+  group: >-
+    ${{ github.event.issue.pull_request &&
+    contains(fromJSON('["OWNER", "MEMBER"]'), github.event.comment.author_association) &&
+    contains(github.event.comment.body, '/autofix') &&
+    format('autofix-comment.yml-{0}', github.event.issue.number) || github.run_id }}
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

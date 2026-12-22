@@ -36,10 +36,12 @@ on:
   workflow_dispatch:
 
 # Runs for the same tag or branch wait for each other. None is cancelled, as a
-# cancelled publish can leave a release half done.
+# cancelled publish can leave a release half done, and queue: max keeps every
+# waiting run, as each publishes its own version.
 concurrency:
   group: publish-pypi.yml-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

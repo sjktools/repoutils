@@ -32,8 +32,9 @@ jobs:
         # Not Windows: [tool.uv] environments leaves it out of uv.lock.
         os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14", "3.15"]
-        # An account runs at most 5 macOS jobs at once, and they often wait
-        # for a runner, so macOS tests only the latest Python version.
+        # An account below Enterprise runs at most 5 macOS jobs at once, and
+        # they often wait for a runner, so macOS tests only the latest Python
+        # version.
         # Bugs that only one Python version has show up on Linux. Move this
         # entry to a newer version when the list above gains one.
         include:

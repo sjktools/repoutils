@@ -80,10 +80,23 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
   It fails unless the run is on a branch other than the default branch, at `--head-sha` if given.
   It then finds the pull request, with `--pr-number` if given, and prints its base branch as `base_branch`.
 - `repoutils autofix merge <base ref>` merges the base branch in `fix.yml` (after `uv` is installed) and needs no GitHub token.
-  When every conflicted path is an allowed lock file (`uv.lock` and `.github/workflows/actions.lock`, or only those of the two that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
+  When every conflicted path is an allowed path (`pyproject.toml`, `uv.lock` and `.github/workflows/actions.lock`, or only those of the three that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
+  It resolves `pyproject.toml` first, so that `uv lock` uses the merged `pyproject.toml`.
+  For `pyproject.toml`, it applies the line edits of both branches, and allows edits on adjacent lines, which Git reports as a conflict.
+  Edits that change the same line conflict.
+  When both branches insert lines at the same point, it tries both orders.
+  It accepts the result only if the result parses to the same value as a merge of the three parsed files, key by key.
+  That merge takes a change that only one branch made, and fails on a key that both branches changed to different values, or that one branch deleted and the other changed.
+  It merges an array of dependency strings (PEP 508) with distinct package names by package name, so the order of the array doesn't matter, and two branches can add or change different packages.
+  The result keeps the comments and formatting of the file, because repoutils doesn't write TOML.
   For `.github/workflows/actions.lock`, it takes the copy from the base branch so `just fix` can regenerate it for the merged workflows.
   For `uv.lock`, it starts from the copy of the base branch and runs `uv lock` with `--upgrade-package` only for packages that the pull request branch changed relative to the merge base.
-  It aborts the merge and fails on any other conflicted path, on modify/delete or mode conflicts, on packages that both branches changed to different versions, if `uv lock` fails, or if `uv lock` does not keep a package at the versions that a branch changed it to.
+  It aborts the merge and fails in these cases:
+  - Any other path conflicts.
+  - It can't merge a `pyproject.toml` conflict.
+  - A conflict is a modify/delete or mode conflict.
+  - Both branches changed a package to different versions in `uv.lock`.
+  - `uv lock` fails, or does not keep a package at the versions that a branch changed it to.
 - `repoutils autofix resolve --run-id <run ID>` is the `resolve` job of `fix-push.yml`.
   It fails unless the run is a finished `workflow_dispatch` run of `fix.yml` on a branch of the repository other than the default branch, or a relock run.
   It finds the pull request, even if the run failed, so that the `report` job can comment on it.

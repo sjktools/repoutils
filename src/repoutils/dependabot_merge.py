@@ -224,7 +224,7 @@ def ask_rebase(repo: str, token: str, number: int) -> None:
 
 
 def run_autofix(repo: str, token: str, pull: Pull, *, interval: float, timeout: float) -> str:
-    """Run PR Fixes on pull to resolve a lock-file-only conflict and return
+    """Run PR Fixes on pull to resolve a lock-file or pyproject.toml conflict and return
     the new head commit. Raises AutofixFailed if autofix fails, can't start,
     times out, pushes no changes, or a request to GitHub fails, so that only
     this pull request is skipped, and Closed if the pull request closes."""

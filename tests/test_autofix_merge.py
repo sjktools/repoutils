@@ -227,6 +227,110 @@ def test_resolves_add_add_uv_lock_conflict(repo: Repo, monkeypatch: pytest.Monke
     assert repo.status() == ""
 
 
+PYPROJECT = """\
+[project]
+name = "demo"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pyright>=1.1.414",
+]
+"""
+
+
+def _branches(repo: Repo, ancestor: dict[str, str], topic: dict[str, str], base: dict[str, str]) -> str:
+    """Commit ancestor on main, topic on a topic branch and base on main; return topic's head."""
+    for rel, content in ancestor.items():
+        repo.write(rel, content)
+    repo.commit("init")
+    repo.git("checkout", "-qb", "topic")
+    for rel, content in topic.items():
+        repo.write(rel, content)
+    topic_head = repo.commit("topic")
+    repo.git("checkout", "-q", "main")
+    for rel, content in base.items():
+        repo.write(rel, content)
+    repo.commit("base")
+    repo.git("checkout", "-q", "topic")
+    return topic_head
+
+
+def test_resolves_adjacent_pyproject_bumps_before_relocking(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    topic_pyproject = PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.5.0")
+    base_pyproject = PYPROJECT.replace("pyright>=1.1.414", "pyright>=1.1.420")
+    merged = topic_pyproject.replace("pyright>=1.1.414", "pyright>=1.1.420")
+    ancestor_lock = "revision = 1\n" + _lock(("mypy", "2.4.1"), ("pyright", "1.1.414"))
+    topic_lock = "revision = 2\n" + _lock(("mypy", "2.5.0"), ("pyright", "1.1.414"))
+    base_lock = "revision = 3\n" + _lock(("mypy", "2.4.1"), ("pyright", "1.1.420"))
+    relocked = "revision = 3\n" + _lock(("mypy", "2.5.0"), ("pyright", "1.1.420"))
+    _branches(
+        repo,
+        {"pyproject.toml": PYPROJECT, "uv.lock": ancestor_lock},
+        {"pyproject.toml": topic_pyproject, "uv.lock": topic_lock},
+        {"pyproject.toml": base_pyproject, "uv.lock": base_lock},
+    )
+
+    real_run = subprocess.run
+    seen: list[str] = []
+
+    def fake_run(args: list[str], *pos: Any, **kwargs: Any) -> Any:
+        if args and args[0] == "uv":
+            seen.append(Path("pyproject.toml").read_text(encoding="utf-8"))
+            Path("uv.lock").write_text(relocked, encoding="utf-8")
+            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+        return real_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr("repoutils.autofix_merge.subprocess.run", fake_run)
+    autofix_merge.merge("main")
+    assert seen == [merged]
+    assert (repo.root / "pyproject.toml").read_text() == merged
+    assert (repo.root / "uv.lock").read_text() == relocked
+    assert not repo.merge_in_progress()
+    assert repo.status() == ""
+
+
+def test_aborts_on_unmergeable_pyproject_conflict(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    topic_head = _branches(
+        repo,
+        {"pyproject.toml": PYPROJECT},
+        {"pyproject.toml": PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.5.0")},
+        {"pyproject.toml": PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.6.0")},
+    )
+    uv_calls = _mock_uv_lock(monkeypatch)
+    with pytest.raises(RuntimeError, match=r"cannot resolve pyproject.toml conflict: both sides changed .*mypy"):
+        autofix_merge.merge("main")
+    assert uv_calls == []
+    assert not repo.merge_in_progress()
+    assert repo.status() == ""
+    assert repo.git("rev-parse", "HEAD") == topic_head
+
+
+def test_aborts_on_add_add_pyproject_conflict(repo: Repo) -> None:
+    topic_head = _branches(
+        repo,
+        {"a.txt": "1\n"},
+        {"pyproject.toml": PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.5.0")},
+        {"pyproject.toml": PYPROJECT},
+    )
+    with pytest.raises(RuntimeError, match="both branches added it"):
+        autofix_merge.merge("main")
+    assert not repo.merge_in_progress()
+    assert repo.git("rev-parse", "HEAD") == topic_head
+
+
+def test_pyproject_conflict_refused_unless_allowed(repo: Repo) -> None:
+    _branches(
+        repo,
+        {"pyproject.toml": PYPROJECT},
+        {"pyproject.toml": PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.5.0")},
+        {"pyproject.toml": PYPROJECT.replace("pyright>=1.1.414", "pyright>=1.1.420")},
+    )
+    with pytest.raises(RuntimeError, match="outside the allowed paths: pyproject.toml"):
+        autofix_merge.merge("main", allow_conflict_paths=["uv.lock"])
+    assert not repo.merge_in_progress()
+
+
 def test_aborts_on_disallowed_conflict(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.write("a.txt", "ancestor\n")
     repo.write("uv.lock", _lock(("certifi", "1.0")))

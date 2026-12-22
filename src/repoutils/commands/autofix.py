@@ -31,8 +31,8 @@ fails again, the report says so, and nothing relocks a second time.
 The flow itself is in ``repoutils.autofix_start``, which ``dependabot-merge``
 also runs. ``autofix resolve`` and ``autofix check-branch`` are the checks the
 two workflows make of the fix run and its PR (see ``repoutils.autofix_runs``),
-and ``autofix merge`` merges the base branch while resolving lockfile-only
-conflicts (see ``repoutils.autofix_merge``).
+and ``autofix merge`` merges the base branch while resolving conflicts in
+lock files and pyproject.toml (see ``repoutils.autofix_merge``).
 Stdlib-only, like every repoutils module."""
 
 import argparse
@@ -180,8 +180,8 @@ def _check_branch_parser() -> argparse.ArgumentParser:
 def _merge_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="repoutils autofix merge",
-        description="Merge a base ref into the current branch, resolving conflicts only in allowed lock files.",
-        epilog="By default, resolves conflicts only in uv.lock and .github/workflows/actions.lock. "
+        description="Merge a base ref into the current branch, resolving conflicts only in allowed paths.",
+        epilog="By default, resolves conflicts only in pyproject.toml, uv.lock and .github/workflows/actions.lock. "
         "Pass --allow-conflict-path (repeatable) to override that list. "
         "Aborts the merge and fails if any other path conflicts.",
     )
@@ -190,7 +190,7 @@ def _merge_parser() -> argparse.ArgumentParser:
         "--allow-conflict-path",
         action="append",
         default=None,
-        help="a lock file path whose conflicts may be resolved (repeatable; overrides the default allowlist)",
+        help="a path whose conflicts may be resolved (repeatable; overrides the default allowlist)",
     )
     return parser
 

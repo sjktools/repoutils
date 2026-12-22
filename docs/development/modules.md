@@ -38,7 +38,9 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/autofix_start.py` starts `fix.yml` on a PR and follows it until `fix-push.yml` has pushed its fixes, for `repoutils autofix` and `dependabot-merge`.
 - `src/repoutils/autofix_runs.py` is `autofix resolve` and `autofix check-branch`, the checks that `fix-push.yml` and `fix.yml` make of a fix run (or relock run) and its PR, kept apart from the command for length.
   The `autofix-resolve` and `autofix-check` actions run them.
-- `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed lock files (`uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
+- `src/repoutils/autofix_merge.py` is `autofix merge`, which merges a PR's base branch and resolves conflicts that are only in allowed paths (`pyproject.toml`, `uv.lock` and `.github/workflows/actions.lock`), kept apart from the command for length.
+  `src/repoutils/toml_merge.py` merges the three versions of a conflicted `pyproject.toml` line by line and allows edits on adjacent lines.
+  It accepts the result only if it parses to the same value as a merge of the three parsed files.
   The `autofix-merge` action runs it in `fix.yml`.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.

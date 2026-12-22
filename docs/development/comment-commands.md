@@ -18,7 +18,7 @@ It dispatches `fix.yml` on the PR's branch, which runs `just fix` with no secret
 Then `fix-push.yml` checks that the bundle only adds commits to the branch, and pushes them.
 `fix-push.yml` always runs from `main`.
 The bundle may hold only a merge of the PR's base and one commit that changes nothing in `.github/workflows` but `actions.lock`.
-That merge must be clean, or conflict only in `uv.lock` and `.github/workflows/actions.lock` and differ from Git's merge only in the conflicted paths.
+That merge must be clean, or conflict only in `pyproject.toml`, `uv.lock` and `.github/workflows/actions.lock` and differ from Git's merge only in the conflicted paths.
 `autofix-comment.yml` runs the `autofix-start` action, which runs `repoutils autofix`.
 That waits for the fix run and dispatches `fix-push.yml` itself, as a run dispatched with a `GITHUB_TOKEN` starts no `workflow_run` workflow.
 A `workflow_run` trigger covers a fix run that a person starts by hand.

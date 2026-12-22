@@ -149,6 +149,7 @@ jobs:
           single-commit: ${{ needs.resolve.outputs.kind == 'relock' }}
           clean-merge-of: ${{ needs.resolve.outputs.kind == 'fix' && format('origin/{0}', needs.resolve.outputs.base) || '' }}
           allow-conflict-paths: |
+            ${{ needs.resolve.outputs.kind == 'fix' && 'pyproject.toml' || '' }}
             ${{ needs.resolve.outputs.kind == 'fix' && 'uv.lock' || '' }}
             ${{ needs.resolve.outputs.kind == 'fix' && '.github/workflows/actions.lock' || '' }}
           deny-paths: ${{ needs.resolve.outputs.kind == 'fix' && '.github/workflows' || '' }}

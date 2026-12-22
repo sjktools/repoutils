@@ -125,7 +125,7 @@ def test_jactionlint_config_must_have_the_standard_contents(tmp_path: Path, text
     (tmp_path / ".github").mkdir()
     (tmp_path / JACTIONLINT_FILE).write_text(text)
     assert jactionlint_problems(tmp_path) == [
-        "`.github/jactionlint.yaml` differs from the standard, other than in comments and whitespace."
+        "`.github/jactionlint.yaml` differs from the standard, other than in comments, whitespace and quoting."
         f" Copy it from {JACTIONLINT_SOURCE}."
     ]
 
@@ -156,7 +156,7 @@ def test_unreadable_jactionlint_config_fails_even_with_exit_zero(
     write_standard(tmp_path, frozenset())
     (tmp_path / JACTIONLINT_FILE).write_bytes(b"profile: \xff\n")
     assert main(exit_zero=True, root=tmp_path) == 1
-    assert capsys.readouterr().err.startswith("repoutils check-workflows: ")
+    assert ".github/jactionlint.yaml: invalid start byte" in capsys.readouterr().err
 
 
 def test_extras(tmp_path: Path) -> None:

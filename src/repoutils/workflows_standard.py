@@ -12,8 +12,8 @@ The command checks that each standard job is there, by id, and with
 each standard workflow sets ``PYTHONUNBUFFERED: "1"`` in its top-level
 ``env`` and ``permissions: {}`` at the top level, and that ``ci.yml`` cancels a pull request's superseded runs.
 It also checks that ``.github/jactionlint.yaml``, which ``just lint-workflows``
-runs jactionlint with, has the contents of ``JACTIONLINT``, up to comments and
-whitespace.
+runs jactionlint with, has the contents of ``JACTIONLINT``, up to comments,
+whitespace and quoting.
 
 A test checks that repoutils' own workflows meet the standard, and have
 exactly its jobs, and that its own ``.github/jactionlint.yaml`` is ``JACTIONLINT``,

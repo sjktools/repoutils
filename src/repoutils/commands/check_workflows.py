@@ -38,7 +38,7 @@ branches, steps and other jobs.
 
 It also checks that ``.github/jactionlint.yaml``, the config that ``just
 lint-workflows`` runs jactionlint with, has the standard contents, up to
-comments and whitespace, so a project lints its workflows with the standard
+comments, whitespace and quoting, so a project lints its workflows with the standard
 profile and rules. A project that needs to skip a finding gives the reason in
 an inline ``# jactionlint ignore=<rule>`` comment instead.
 
@@ -326,11 +326,15 @@ def permissions_problems(lines: list[str]) -> list[str]:
 
 def jactionlint_problems(root: Path) -> list[str]:
     """What keeps root's jactionlint config from having the standard contents, up to
-    comments and whitespace. Raises OSError or UnicodeDecodeError if it can't be read
+    comments, whitespace and quoting. Raises OSError or UnicodeDecodeError if it can't be read
     (but for a missing file), and YamlError, naming the file, if it can't be parsed."""
     shown = JACTIONLINT_FILE.as_posix()
     try:
         text = (root / JACTIONLINT_FILE).read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise UnicodeDecodeError(
+            error.encoding, error.object, error.start, error.end, f"{shown}: {error.reason}"
+        ) from error
     except FileNotFoundError:
         return [
             f"There's no `{shown}`, which `just lint-workflows` runs jactionlint with."
@@ -342,7 +346,7 @@ def jactionlint_problems(root: Path) -> list[str]:
         raise YamlError(f"{shown}: {error}") from error
     if found != parse(JACTIONLINT):
         return [
-            f"`{shown}` differs from the standard, other than in comments and whitespace."
+            f"`{shown}` differs from the standard, other than in comments, whitespace and quoting."
             f" Copy it from {JACTIONLINT_SOURCE}."
         ]
     return []

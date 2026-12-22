@@ -3,6 +3,7 @@ import re
 import subprocess
 import tomllib
 import urllib.error
+import urllib.parse
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -30,10 +31,12 @@ description = "Documentation"
 
 
 class FakeGitHub:
-    """Answers github.request like the labels API of o/r would, with the given labels."""
+    """Answers github.request like the labels API of o/r would, with the given labels.
+    It applies each write, except to the fields in ignore, which GitHub ignores."""
 
-    def __init__(self, existing: list[dict[str, Any]]) -> None:
-        self.existing = existing
+    def __init__(self, existing: list[dict[str, Any]], ignore: frozenset[str] = frozenset()) -> None:
+        self.existing = [dict(label) for label in existing]
+        self.ignore = ignore
         self.calls: list[tuple[str, str, Any]] = []
 
     def __call__(self, method: str, url: str, token: str, *, json_body: Any = None, **kwargs: object) -> Any:
@@ -44,6 +47,16 @@ class FakeGitHub:
             assert url.startswith(prefix)
             page = int(url.removeprefix(prefix))
             return self.existing[(page - 1) * labels.PER_PAGE : page * labels.PER_PAGE]
+        applied = {key: value for key, value in json_body.items() if key not in self.ignore}
+        if method == "POST":
+            self.existing.append({"color": labels.DEFAULT_COLOR, "description": None, **applied})
+        else:
+            assert method == "PATCH"
+            name = urllib.parse.unquote(url.removeprefix(f"{github.API_URL}/repos/o/r/labels/"))
+            label = next(label for label in self.existing if label["name"] == name)
+            if "new_name" in applied:
+                applied["name"] = applied.pop("new_name")
+            label.update(applied)
         return json_body
 
     def writes(self) -> list[tuple[str, str, Any]]:
@@ -223,6 +236,26 @@ def test_ensure_strict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
         ("PATCH", f"{github.API_URL}/repos/o/r/labels/docs", {"description": "Documentation"}),
     ]
     assert "bug: updated: name is 'Bug'" in capsys.readouterr().out
+
+
+def test_ensure_fails_if_github_ignores_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGitHub(DIFFERENT, ignore=frozenset({"color"}))
+    assert _run(tmp_path, monkeypatch, gh, ["ensure", "--strict"]) == 1
+    out, err = capsys.readouterr()
+    assert "bug: updated: name is 'Bug'" in out
+    assert "Created or updated" not in out
+    assert err == "bug: GitHub didn't apply the change: color is 'ff0000' on GitHub, not 'd73a4a'\n"
+
+
+def test_ensure_rereads_only_after_a_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gh = FakeGitHub(MATCHING)
+    assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 0
+    assert [method for method, _, _ in gh.calls] == ["GET"]
+    gh = FakeGitHub(DIFFERENT)
+    assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 0
+    assert [method for method, _, _ in gh.calls] == ["GET", "PATCH", "GET"]
 
 
 def test_ensure_quotes_label_names_in_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

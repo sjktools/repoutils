@@ -12,7 +12,8 @@ empty on GitHub with the one pyproject.toml gives. A name whose case
 differs, a different color, or a different non-empty description is only
 reported, unless ``--strict`` is given, when ``ensure`` changes it to match
 pyproject.toml. Labels that pyproject.toml
-doesn't define are never changed or deleted.
+doesn't define are never changed or deleted. After its changes, ``ensure``
+reads the labels again and fails if GitHub didn't apply one.
 
 ``check`` fails exactly when ``ensure`` (with the same ``--strict``) would
 change something, and reports the differences ``ensure`` would leave alone
@@ -235,6 +236,13 @@ def ensure(repo: str, token: str, labels: list[Label], *, strict: bool) -> int:
         for line in _report(p, done=True):
             print(line)
     changed = sum(p.needs_ensure for p in results)
+    if changed:
+        # Check what GitHub applied, as the other ensure commands do.
+        unapplied = [p for p in plans(labels, repo_labels(repo, token), strict=strict) if p.needs_ensure]
+        for p in unapplied:
+            print(f"{p.label.name}: GitHub didn't apply the change: {'; '.join(p.changes)}", file=sys.stderr)
+        if unapplied:
+            return 1
     print(f"Created or updated {changed} of {len(labels)} label(s) in {repo}.")
     return 0
 

@@ -1,6 +1,7 @@
-"""GitHub API helpers for the commands that post a PR comment and edit or hide
-it on later runs, and the no-redirect opener wait-for-base-coverage uses.
-Standard library only."""
+"""GitHub API helpers that every command reaching GitHub shares: a request
+function that never follows a redirect with the token to another host, and
+helpers for the commands that post a PR comment and edit or hide it on later
+runs. Standard library only."""
 
 import http.client
 import json

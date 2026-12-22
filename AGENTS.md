@@ -116,7 +116,7 @@ Fix its cause, or assert it with `pytest.warns` around the call that raises it.
 
 CI pins its tools, and `just check-pins` fails if a pin differs.
 Every `setup-uv` step sets `version` to the minimum in `pyproject.toml`'s `[tool.uv] required-version`, and every `setup-just` step sets `just-version` to the justfile's `minimum-version`.
-The `prepare-publish` and `setup-uv-just` actions take both versions as inputs, so their steps use `${{ inputs.uv-version }}` and `${{ inputs.just-version }}`, and `check-pins` checks the inputs' defaults instead.
+The `prepare-publish`, `setup-uv-just` and `take-screenshots` actions take both versions as inputs, so their steps use `${{ inputs.uv-version }}` and `${{ inputs.just-version }}`, and `check-pins` checks the inputs' defaults instead.
 The `build-dist` action takes the uv version in the same way.
 Most jobs that run the justfile install uv and just with `setup-uv-just`.
 `.github/workflows/actions.lock` pins every action the workflows use to a commit.

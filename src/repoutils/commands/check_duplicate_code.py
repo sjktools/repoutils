@@ -17,8 +17,13 @@ passes ``--persistent=n``, so pylint writes no statistics file, and ``--score=n`
 Pylint also reads the project's own ``[tool.pylint]`` settings, such as
 ``ignore-paths``, but the command line sets the checker and the threshold.
 
+A copy that should stay can be left out with ``# pylint: disable=duplicate-code``
+in one of its files, rather than by raising the threshold, which would let other
+copies in too.
+
 With ``--exit-zero``, it reports duplicates but exits 0. It still exits non-zero
-if pylint can't run, or fails for any other reason, such as a file it can't parse.
+if pylint can't run, or fails for any other reason, such as a file it can't parse
+(pylint reports ``syntax-error`` even with every other message disabled).
 """
 
 import argparse
@@ -49,7 +54,8 @@ def settings(root: Path = Path()) -> tuple[int, list[str]]:
 
 
 def command(min_lines: int, paths: list[str]) -> list[str]:
-    """The pylint command line that runs the duplicate-code checker alone."""
+    """The pylint command line that runs the duplicate-code checker alone. A path that starts with ``-`` gets
+    ``./`` in front, so pylint doesn't read it as an option (older pylint has no ``--`` separator)."""
     return [
         "pylint",
         "--persistent=n",
@@ -57,8 +63,7 @@ def command(min_lines: int, paths: list[str]) -> list[str]:
         "--disable=all",
         "--enable=duplicate-code",
         f"--min-similarity-lines={min_lines}",
-        "--",
-        *paths,
+        *(f"./{path}" if path.startswith("-") else path for path in paths),
     ]
 
 
@@ -81,8 +86,9 @@ def main(
         return result.returncode
     print(
         f"pylint found blocks of {min_lines} or more lines in two places (see above). "
-        "Move the shared code into one function, or, if the copies should stay apart, "
-        f"raise {WHERE} min-similarity-lines.",
+        "Move the shared code into one function. If the copies should stay apart, "
+        "put `# pylint: disable=duplicate-code` in one of the files, rather than raise "
+        f"{WHERE} min-similarity-lines, which would let other copies in too.",
         file=sys.stderr,
     )
     return 0 if exit_zero else 1

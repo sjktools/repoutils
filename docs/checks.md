@@ -164,7 +164,8 @@ The standard `duplicate-code-check` justfile recipe runs the command with `uv ru
 So the project needs pylint in its `dev` dependency group.
 
 When pylint finds a duplicate, move the shared code into one function.
-If the copies should stay apart, raise `min-similarity-lines` instead.
+If the copies should stay apart, put a `# pylint: disable=duplicate-code` comment in one of the files.
+Don't raise `min-similarity-lines` for one copy, as the higher threshold lets other new copies in too.
 With `--exit-zero`, the command reports duplicates but exits 0.
 It still fails if pylint can't run, or fails for any other reason, such as a file that pylint can't parse.
 

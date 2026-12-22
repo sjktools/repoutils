@@ -42,7 +42,6 @@ def _flags(min_lines: int) -> list[str]:
         "--disable=all",
         "--enable=duplicate-code",
         f"--min-similarity-lines={min_lines}",
-        "--",
     ]
 
 
@@ -62,7 +61,7 @@ def test_settings_from_config(fake_pylint: Path, tmp_path: Path, capfd: pytest.C
     assert check_duplicate_code.main(min_lines=8, root=tmp_path) == 0
     assert fake_pylint.read_text().split("\n")[1:] == [*_flags(8), "pkg", "scripts"]
     assert check_duplicate_code.main(paths=["-odd"], root=tmp_path) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(12), "-odd"]
+    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(12), "./-odd"]
     capfd.readouterr()
 
 
@@ -90,7 +89,7 @@ def test_duplicates_fail_unless_exit_zero(
     assert check_duplicate_code.main(root=tmp_path) == 1
     err = capfd.readouterr().err
     assert err.startswith("pylint found blocks of 20 or more lines in two places (see above).")
-    assert "raise [tool.repoutils.duplicate-code] min-similarity-lines" in err
+    assert "`# pylint: disable=duplicate-code`" in err
     assert check_duplicate_code.main(exit_zero=True, root=tmp_path) == 0
     assert "pylint found blocks" in capfd.readouterr().err
 
@@ -142,3 +141,16 @@ def test_real_pylint(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     assert "pylint found blocks of 20 or more lines" in err
     assert check_duplicate_code.main(min_lines=30, root=tmp_path) == 0
     assert "No duplicate blocks of 30 or more lines in src." in capfd.readouterr().out
+
+    # A file pylint can't parse fails, even with --exit-zero.
+    (src / "c.py").write_text("def (:\n")
+    assert check_duplicate_code.main(min_lines=30, exit_zero=True, root=tmp_path) == 2
+    out, err = capfd.readouterr()
+    assert "syntax-error" in out
+    assert err == "repoutils check-duplicate-code: pylint failed (exit code 2)\n"
+
+    # A disable comment in one copy leaves that copy out.
+    (src / "c.py").unlink()
+    (src / "b.py").write_text("# pylint: disable=duplicate-code\n" + BLOCK.replace("def f", "def g"))
+    assert check_duplicate_code.main(root=tmp_path) == 0
+    capfd.readouterr()

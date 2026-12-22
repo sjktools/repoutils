@@ -109,7 +109,7 @@ This file and the files in `docs/development/` can say "PR".
 It fails on any warning from ruff, such as an invalid noqa directive, which ruff itself only warns about.
 
 `just duplicate-code-check` runs `repoutils check-duplicate-code` as part of `just check`.
-It fails if pylint finds a block of `min-similarity-lines` lines or more in two places in `src`.
+It fails if pylint finds a block of `min-similarity-lines` lines or more in two places in the configured `paths` (default `src`).
 The threshold in `[tool.repoutils.duplicate-code]` is a ratchet.
 Lower it when a refactor removes duplicates.
 Never raise it to let a new copy in.

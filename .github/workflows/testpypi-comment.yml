@@ -28,7 +28,9 @@ on:
 
 # A /testpypi waits for the PR's running one, and queue: max keeps every
 # waiting one. The group uses the dispatch job's pre-filter, so other comments
-# get a unique group and never wait.
+# get a unique group and never wait. An owner's or member's comment that only
+# mentions /testpypi still joins the queue, and does nothing when its turn
+# comes.
 concurrency:
   group: >-
     ${{ github.event.issue.pull_request &&

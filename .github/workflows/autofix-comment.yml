@@ -34,7 +34,9 @@ run-name: "Comment on #${{ github.event.issue.number }}"
 
 # An /autofix waits for the PR's running one rather than racing it to push,
 # and queue: max keeps every waiting one. The group uses the dispatch job's
-# pre-filter, so other comments get a unique group and never wait.
+# pre-filter, so other comments get a unique group and never wait. An owner's
+# or member's comment that only mentions /autofix still joins the queue, and
+# does nothing when its turn comes.
 concurrency:
   group: >-
     ${{ github.event.issue.pull_request &&

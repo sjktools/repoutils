@@ -322,6 +322,14 @@ pyright:
 """,
     ),
     _recipe(
+        "duplicate-code-check",
+        """
+# Check the code for copy-pasted blocks with pylint (see pyproject.toml's [tool.repoutils.duplicate-code])
+duplicate-code-check:
+    uv run --group dev repoutils check-duplicate-code
+""",
+    ),
+    _recipe(
         "lint-workflows",
         """
 # Lint the GitHub Actions workflows with jactionlint
@@ -556,7 +564,7 @@ requirements-fix:
     _aggregate(
         "check",
         "# Run all checks, without fixing anything or running tests",
-        "lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check"
+        "lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks"
         " check-agents-md lock-platforms-check"

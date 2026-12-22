@@ -3,7 +3,7 @@ Antigravity, Codex or Claude Code, and post it as a marked issue comment.
 
 Both modes require ``gh`` on ``PATH`` for cloning. On the host, sign in to
 ``agy`` (the default), ``codex`` or ``claude`` and put the selected CLI on ``PATH``.
-With ``--isolate`` (not yet for Claude Code), ``uvx`` runs ``microsandbox`` with the selected CLI in its image.
+With ``--isolate``, ``uvx`` runs ``microsandbox`` with the selected CLI in its image.
 Reads and posts comments with
 ``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it

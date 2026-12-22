@@ -6,7 +6,7 @@ import tempfile
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple
 
 from repoutils import config
 from repoutils.codex_agent import printable, read_output
@@ -122,7 +122,23 @@ def run(repo_dir: Path, prompt: str, *, model: str | None, effort: str | None, r
     with tempfile.TemporaryFile() as source:
         source.write(prompt.encode())
         source.seek(0)
-        session, status = read_output(cmd, cwd=repo_dir, env=None, source=source, read=_progress)
+        return stream(cmd, cwd=repo_dir, source=source)
+
+
+def stream(
+    cmd: list[str],
+    *,
+    cwd: Path | None,
+    source: IO[bytes] | int,
+    sandboxed: bool = True,
+    login: str = "`claude auth login`",
+) -> Run:
+    """Run ``cmd``, which prints Claude Code's stream-json, streaming progress to stderr, and return its final
+    answer. Unless ``sandboxed`` is false, stop it if ``system/init`` doesn't report the Bash sandbox as on.
+    ``login`` is the command that a warning of an expiring sign-in names."""
+    session, status = read_output(
+        cmd, cwd=cwd, env=None, source=source, read=lambda lines: _progress(lines, sandboxed=sandboxed, login=login)
+    )
     return session.check(status)
 
 
@@ -154,7 +170,7 @@ class _Session(NamedTuple):
         return Run(answer, self.model)
 
 
-def _progress(lines: Iterable[bytes]) -> _Session:
+def _progress(lines: Iterable[bytes], *, sandboxed: bool = True, login: str = "`claude auth login`") -> _Session:
     model: str | None = None
     result: dict[str, Any] | None = None
     started = False
@@ -169,7 +185,7 @@ def _progress(lines: Iterable[bytes]) -> _Session:
             raise RuntimeError("Claude Code printed an event that isn't a JSON object.")
         kind, subtype = event.get("type"), event.get("subtype")
         if kind == "system" and subtype == "init":
-            if event.get("sandbox_enabled") is not True:
+            if sandboxed and event.get("sandbox_enabled") is not True:
                 # Stop before the agent runs any command unsandboxed.
                 raise RuntimeError(
                     "Claude Code didn't turn its Bash sandbox on (on Linux it needs bubblewrap and socat)."
@@ -189,10 +205,10 @@ def _progress(lines: Iterable[bytes]) -> _Session:
         elif kind == "result":
             result = event
             print(f"Claude Code finished{_usage(event)}.", file=sys.stderr)
-            _warn_expiry(event.get("credential_expires_at"))
+            _warn_expiry(event.get("credential_expires_at"), login=login)
             if denials := _denials(event.get("permission_denials")):
                 print(f"Claude Code was denied: {denials}", file=sys.stderr)
-    if result is not None and not started:
+    if result is not None and not started and sandboxed:
         raise RuntimeError("Claude Code reported no system/init event, so its sandbox can't be checked.")
     return _Session(model, result)
 
@@ -271,7 +287,7 @@ def expiry(value: object) -> datetime | None:
     return None
 
 
-def _warn_expiry(value: object, now: datetime | None = None) -> None:
+def _warn_expiry(value: object, now: datetime | None = None, *, login: str = "`claude auth login`") -> None:
     expires = expiry(value)
     if expires is None:
         return
@@ -285,6 +301,6 @@ def _warn_expiry(value: object, now: datetime | None = None) -> None:
             when = "expires within a day"
         print(
             f"Warning: Claude Code's sign-in {when} ({expires.astimezone(UTC):%Y-%m-%d %H:%M} UTC). "
-            "Sign in again with `claude auth login`.",
+            f"Sign in again with {login}.",
             file=sys.stderr,
         )

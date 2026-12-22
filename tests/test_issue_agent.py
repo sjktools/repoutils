@@ -764,6 +764,8 @@ _IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't r
         ("codex", False, False, issue_agent.codex_sandbox_note(read_only=False) + _IMPLEMENT_NOTE),
         ("codex", True, True, ""),
         ("codex", False, True, _IMPLEMENT_NOTE),
+        ("claude", True, True, ""),
+        ("claude", False, True, _IMPLEMENT_NOTE),
     ],
 )
 def test_sandbox_note(harness: str, read_only: bool, isolate: bool, expected: str) -> None:

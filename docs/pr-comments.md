@@ -132,6 +132,7 @@ In a project other than `repoutils`, the posting jobs look like this example:
     concurrency:
       group: post-patch-coverage-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@...
         with:
@@ -146,6 +147,7 @@ In a project other than `repoutils`, the posting jobs look like this example:
     permissions:
       contents: read
       statuses: write
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@...
         with:
@@ -191,6 +193,7 @@ In a project other than `repoutils`, the jobs look like this example:
     concurrency:
       group: long-files-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
+    timeout-minutes: 10
     steps:
       - uses: sjktools/repoutils/.github/actions/long-files@v...
       - name: Upload the step summaries
@@ -210,6 +213,7 @@ In a project other than `repoutils`, the jobs look like this example:
     concurrency:
       group: added-strings-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    timeout-minutes: 10
     steps:
       - uses: sjktools/repoutils/.github/actions/added-strings@v...
       - name: Upload the step summaries
@@ -250,6 +254,7 @@ For example:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@...
         with:
@@ -277,6 +282,7 @@ For example:
     concurrency:
       group: post-screenshots-${{ github.event.pull_request.number }}
       cancel-in-progress: false
+    timeout-minutes: 10
     steps:
       # The base commit's pyproject.toml, for its comment-prefix setting.
       - uses: actions/checkout@...

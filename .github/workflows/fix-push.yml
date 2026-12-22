@@ -38,6 +38,10 @@ on:
         description: The ID of the PR Fixes run (or relock run) whose fixes to push
         required: true
         type: string
+  # The resolve job reads the fix run from the API and checks its commits
+  # against the pull request before the push job pushes them, and no job runs
+  # the branch's code.
+  # jactionlint ignore=dangerous-triggers
   workflow_run:
     workflows: [PR Fixes]
     types: [completed]
@@ -76,13 +80,11 @@ jobs:
     outputs:
       kind: ${{ steps.resolve.outputs.kind }}
       run_id: ${{ steps.resolve.outputs.run_id }}
-      pr_number: ${{ steps.resolve.outputs.pr_number }}
       branch: ${{ steps.resolve.outputs.branch }}
       start_sha: ${{ steps.resolve.outputs.start_sha }}
       conclusion: ${{ steps.resolve.outputs.conclusion }}
       url: ${{ steps.resolve.outputs.url }}
       number: ${{ steps.resolve.outputs.number }}
-      head_sha: ${{ steps.resolve.outputs.head_sha }}
       base: ${{ steps.resolve.outputs.base }}
       fixes: ${{ steps.resolve.outputs.fixes }}
       already_pushed: ${{ steps.resolve.outputs.already_pushed }}

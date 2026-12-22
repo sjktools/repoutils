@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent, pr_checks
+from repoutils import github, issue_agent, pr_checks, sandbox_volume
 from repoutils.commands import agy_sandbox
 
 
@@ -11,6 +11,13 @@ from repoutils.commands import agy_sandbox
 def _no_microsandbox_version(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep a machine's own microsandbox version out of the commands that tests expect."""
     monkeypatch.delenv(agy_sandbox.MSB_VERSION_ENV_VAR, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _locks_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep the microsandbox volume locks out of the user's own cache."""
+    locks = tmp_path_factory.mktemp("locks")
+    monkeypatch.setattr(sandbox_volume, "lock_path", lambda volume: locks / f"{volume}.lock")
 
 
 PLAN_MODEL = issue_agent.AgentModel("gemini-test", "Gemini Test")

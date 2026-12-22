@@ -20,8 +20,25 @@ name: TestPyPI comment
 # from forks are refused (a fork's branch isn't in this repo, so it can't be
 # dispatched anyway).
 on:
+  # Only an owner's or member's comment does anything, and nothing here runs
+  # the pull request's code.
+  # jactionlint ignore=dangerous-triggers
   issue_comment:
     types: [created]
+
+# A /testpypi waits for the PR's running one, and queue: max keeps every
+# waiting one. The group uses the dispatch job's pre-filter, so other comments
+# get a unique group and never wait. An owner's or member's comment that only
+# mentions /testpypi still joins the queue, and does nothing when its turn
+# comes.
+concurrency:
+  group: >-
+    ${{ github.event.issue.pull_request &&
+    contains(fromJSON('["OWNER", "MEMBER"]'), github.event.comment.author_association) &&
+    contains(github.event.comment.body, '/testpypi') &&
+    format('testpypi-comment.yml-{0}', github.event.issue.number) || github.run_id }}
+  cancel-in-progress: false
+  queue: max
 
 permissions: {}
 
@@ -42,6 +59,7 @@ jobs:
     permissions:
       actions: write # Dispatch publish-pypi.yml
       pull-requests: write # React to the comment and reply with the run's link
+    timeout-minutes: 10
     steps:
       - name: Start the Publish workflow on the PR's branch
         uses: $/.github/actions/testpypi-dispatch

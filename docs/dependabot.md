@@ -101,12 +101,13 @@ A second job pushes the bundle with the `push-bundle` action:
 
 ```yaml
   dependabot-fix:
-    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       head: ${{ steps.fix.outputs.head }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@...
         with:
@@ -128,6 +129,7 @@ A second job pushes the bundle with the `push-bundle` action:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@...
         with:

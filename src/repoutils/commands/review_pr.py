@@ -1,7 +1,7 @@
 """Clone a GitHub pull request's repository, review the pull request with
 Antigravity, Codex or Claude Code, and post the code review as a marked comment.
 
-Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate`` (not yet for Claude Code), it runs the
+Requires ``gh`` (for cloning) on ``PATH``. With ``--isolate``, it runs the
 selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with the cloned repository mounted read-only; with ``--on-host``, it runs an
 authenticated agent CLI from ``PATH`` on this machine. One of the two is required.

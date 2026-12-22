@@ -89,13 +89,12 @@ For Codex, `--effort` accepts `low`, `medium`, `high` or `xhigh`, subject to mod
 Only Antigravity accepts `--agy-cmd`, `--sandbox` and `--dangerously-skip-permissions`.
 With `--isolate`, `implement-issue` (including its `--plan` step) and `review-pr` pass `--dangerously-skip-permissions` to Antigravity automatically.
 Standalone `plan-issue --isolate` passes that flag only when you request it.
-Both agents require `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
+Every agent requires `--isolate` and either `--no-setup` or an explicit `--setup` for `review-pr --include-untrusted`.
 
 ### Claude Code on the host
 
-To use Claude Code, sign in with `claude auth login` and put `claude` and `gh` on `PATH`.
-Claude Code runs only on the host for now, so `--harness claude` refuses `--isolate`.
-That also rules out `review-pr --include-untrusted`, which needs `--isolate`.
+To use Claude Code on the host, sign in with `claude auth login` and put `claude` and `gh` on `PATH`.
+To run it in a microVM instead, see [Claude Code in microsandbox](#claude-code-in-microsandbox).
 
 ```sh
 repoutils plan-issue https://github.com/owner/repo/issues/7 --harness claude --dry-run
@@ -122,11 +121,69 @@ The prompt tells Claude Code what the sandbox blocks, as for Codex.
 
 Repoutils always passes `--model`, as Claude Code's default for a fresh configuration can be a small model.
 Without `--model`, it asks for the `model` in the checkout's `[tool.repoutils.claude]` table, or `opus` if that isn't set.
-`review-pr --include-untrusted` would ignore the setting, as it then comes from the pull request.
+`review-pr --include-untrusted` ignores the setting, as it then comes from the pull request.
 `--effort` accepts all five values, and repoutils passes it only when given.
 The footer names the model that Claude Code reports when it starts, and the effort only when requested, as Claude Code doesn't report it.
 Repoutils publishes nothing unless Claude Code exits with code `0`, its result isn't an error, and its answer isn't empty.
 It warns when the sign-in expires within 7 days.
+
+### Claude Code in microsandbox
+
+Use `--harness claude --isolate` on Apple Silicon macOS or Linux with KVM.
+Install `gh` and `uvx` on the host.
+The `sbx/claude:latest` image supplies Claude Code, at `/home/agent/.local/bin/claude`.
+The host runs Git and handles GitHub requests.
+Repoutils passes neither its GitHub token nor your host Claude Code sign-in or settings to the VM.
+
+```sh
+repoutils plan-issue https://github.com/owner/repo/issues/7 --harness claude --isolate --dry-run
+repoutils review-pr https://github.com/owner/repo/pull/9 --harness claude --isolate --dry-run
+repoutils implement-issue https://github.com/owner/repo/issues/7 --harness claude --isolate --plan --replan --dry-run
+```
+
+Run the command you want from a terminal.
+On first use, repoutils creates the `claude-auth` volume and starts `claude auth login` in the VM.
+The VM mounts the volume at `/mnt/claude-auth` and sets `CLAUDE_CONFIG_DIR` there.
+Follow the sign-in instructions on the terminal, and paste the code that the browser shows.
+Repoutils checks the new sign-in and continues the same command.
+
+Before each VM runs setup, repoutils deletes everything in the volume except `.credentials.json`, if that is a regular file.
+Claude Code reads these from `CLAUDE_CONFIG_DIR`, and code in an earlier VM could have written any of them:
+
+- `settings.json`, which can hold hooks
+- `CLAUDE.md`
+- skills, agents and plugins
+- `.claude.json`, which can name MCP servers
+
+So each run starts with Claude Code's default settings.
+Runs that use the volume take turns, so one run's reset can't delete another's state: a run waits for the lock file `~/.cache/repoutils/claude-auth.lock` from before its reset until its VM is removed.
+Then repoutils runs `claude auth status` in the VM, which checks the sign-in without using a model turn.
+A missing sign-in starts `claude auth login` once per VM.
+If the check fails for another reason, the run stops and leaves the sign-in in place.
+
+If standard input or standard error is not a terminal and sign-in is needed, the command stops and prints a sign-in command.
+That command first deletes everything in the volume but the sign-in, as a run does.
+Run that command interactively on the same machine with the same microsandbox volume, while no other run uses the volume, then retry.
+To reset the sign-in, stop all runs and remove the volume with `uvx microsandbox volume remove claude-auth`.
+This deletes all Claude Code state stored there.
+The next interactive run creates the volume and prompts for sign-in again.
+
+Repoutils always passes `--model`, as on the host, and turns off Claude Code's auto-updater, so each run uses the image's version.
+It warns when the sign-in expires within 7 days, and names the sign-in command for the VM.
+
+#### Trust boundary for Claude Code
+
+The VM has network access.
+Claude Code runs with `--dangerously-skip-permissions` and without its Bash sandbox inside the VM, as the VM is the boundary.
+It still loads only the user settings in the volume, which the reset removed (`--setting-sources user`), and connects no `.mcp.json` servers (`--strict-mcp-config`).
+The repository mount is read-only for planning and review.
+For implementation, only the exported copy without `.git` is writable among the repository files.
+The same setup, memory and microsandbox version options apply as for Antigravity.
+`review-pr --include-untrusted` works with `--isolate`, and needs `--no-setup` or `--setup`, as for the other agents.
+Setup commands and code in the VM can read, change or send away the Claude Code credentials in the writable login volume, and so can Claude Code itself.
+Only `.credentials.json` persists to the next run, even with `--dry-run`, as each VM first deletes everything else in the volume.
+Use a dedicated account where you can, and avoid untrusted code.
+If credentials may have leaked, sign out of all sessions on claude.ai before replacing the volume.
 
 ### Codex in microsandbox
 
@@ -144,6 +201,7 @@ Repoutils checks the new login and continues the same command.
 
 Before each VM runs setup, repoutils deletes everything in the volume except `auth.json`, if that is a regular file.
 Codex reads instructions, skills, memories, rules and a `.env` file from `CODEX_HOME`, and code in an earlier VM could have written any of them.
+Runs that use the volume take turns, with the lock file `codex-auth.lock`, as for [Claude Code](#claude-code-in-microsandbox).
 Then repoutils checks for `auth.json` and asks the guest Codex app server for rate limits, as `codex-usage` does.
 This checks the login without using a model turn.
 A missing or rejected login starts device sign-in once per VM.
@@ -151,7 +209,8 @@ A network error, a service outage or a rate limit error stops the run and leaves
 A valid response showing no quota left still counts as a successful login check.
 
 If standard error is not a terminal and sign-in is needed, the command stops and prints a login command.
-Run that command interactively on the same machine with the same microsandbox volume, then retry.
+That command first deletes everything in the volume but the sign-in, as a run does.
+Run that command interactively on the same machine with the same microsandbox volume, while no other run uses the volume, then retry.
 To reset the login, stop all runs and remove the volume with `uvx microsandbox volume remove codex-auth`.
 This deletes all Codex state stored there.
 The next interactive run creates the volume and prompts for sign-in again.
@@ -225,7 +284,7 @@ Check `uvx microsandbox list` for leftover VMs after each run.
 
 | Command | What it does |
 | --- | --- |
-| <a id="plan-issue"></a>`plan-issue` | Clones the repository of an open GitHub issue, generates an implementation plan with `agy` by default, and posts it as a marked comment on the issue (or prints it with `--dry-run`). The posted comment records the commit it planned from in a hidden `<!-- repoutils-plan-commit: <sha> -->` line. The footer names the agent and, for Antigravity, the model that `/model` reports for the same options. Pass `--skip-if-current` to skip planning when a trusted comment already holds a plan for the current head of the default branch, with no later edits to the issue description and no newer comments among those it gives the agent (those of owners, members, collaborators and trusted bots, unless you pass `--include-untrusted`). Unless you pass `--include-untrusted`, it refuses an issue opened by anyone other than owners, members and collaborators of the repository, and gives the agent only the comments of those people and trusted bots. The trusted bots are those that `[tool.repoutils.agy] trusted-bots` names in `pyproject.toml` on the default branch of the repository of the issue, by default only `github-actions[bot]`, as a bot can repeat text from anyone. It runs `agy` without `agy`'s host terminal sandbox unless you pass `--sandbox`, and needs `gh` on `PATH`. Without `--isolate`, it also needs the signed-in agent CLI on `PATH`. Pass `--isolate` (recommended with `--include-untrusted`) to run the agent inside a `microsandbox` microVM with the `agy-auth` volume of `agy-sandbox` for Antigravity or [`codex-auth` for Codex](#codex-in-microsandbox), with the cloned repository mounted read-only (requires `uvx` and `microsandbox` on Apple Silicon macOS or KVM-enabled Linux). Before the agent starts, the command runs each setup command in the microVM, with `UV_PROJECT_ENVIRONMENT` set to `/home/agent/.venv`, and `/home/agent/.venv/bin` then `/home/agent/.local/bin` first on `PATH`. By default, it installs `rust-just` at the minimum version in the `justfile` (or the latest version if there is none). If `uv.lock` and `pyproject.toml` are present, it then installs uv at the minimum version in `[tool.uv] required-version` (if set, as the image's uv may be older), and runs `uv sync --locked` (with `--group dev` when defined). `[tool.repoutils.agy] setup` replaces the default setup commands for a project, each `--setup` replaces them, and `--no-setup` runs none. The microVM gets 4G of memory, as `microsandbox`'s default of 512M is too little for `agy` alongside checks such as mypy and pyright. `[tool.repoutils.agy] memory` changes that for a project, and `--memory` changes it for one run. It runs the latest `microsandbox`, unless `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable names a version, for a machine that can run only some versions. That setting is not in `pyproject.toml`, as it depends on the machine and not on the project. If `agy` exits with code `255` in the microVM, a signal probably killed it, often because the microVM ran out of memory. The microVM keeps `gh`'s token and `$GITHUB_TOKEN` away from `agy`, but the `agy-auth` volume holds the Antigravity sign-in copied from the host, and the microVM has network access, so an injected prompt could still send that sign-in elsewhere. |
+| <a id="plan-issue"></a>`plan-issue` | Clones the repository of an open GitHub issue, generates an implementation plan with `agy` by default, and posts it as a marked comment on the issue (or prints it with `--dry-run`). The posted comment records the commit it planned from in a hidden `<!-- repoutils-plan-commit: <sha> -->` line. The footer names the agent and, for Antigravity, the model that `/model` reports for the same options. Pass `--skip-if-current` to skip planning when a trusted comment already holds a plan for the current head of the default branch, with no later edits to the issue description and no newer comments among those it gives the agent (those of owners, members, collaborators and trusted bots, unless you pass `--include-untrusted`). Unless you pass `--include-untrusted`, it refuses an issue opened by anyone other than owners, members and collaborators of the repository, and gives the agent only the comments of those people and trusted bots. The trusted bots are those that `[tool.repoutils.agy] trusted-bots` names in `pyproject.toml` on the default branch of the repository of the issue, by default only `github-actions[bot]`, as a bot can repeat text from anyone. It runs `agy` without `agy`'s host terminal sandbox unless you pass `--sandbox`, and needs `gh` on `PATH`. Without `--isolate`, it also needs the signed-in agent CLI on `PATH`. Pass `--isolate` (recommended with `--include-untrusted`) to run the agent inside a `microsandbox` microVM with the `agy-auth` volume of `agy-sandbox` for Antigravity, [`codex-auth` for Codex](#codex-in-microsandbox) or [`claude-auth` for Claude Code](#claude-code-in-microsandbox), with the cloned repository mounted read-only (requires `uvx` and `microsandbox` on Apple Silicon macOS or KVM-enabled Linux). Before the agent starts, the command runs each setup command in the microVM, with `UV_PROJECT_ENVIRONMENT` set to `/home/agent/.venv`, and `/home/agent/.venv/bin` then `/home/agent/.local/bin` first on `PATH`. By default, it installs `rust-just` at the minimum version in the `justfile` (or the latest version if there is none). If `uv.lock` and `pyproject.toml` are present, it then installs uv at the minimum version in `[tool.uv] required-version` (if set, as the image's uv may be older), and runs `uv sync --locked` (with `--group dev` when defined). `[tool.repoutils.agy] setup` replaces the default setup commands for a project, each `--setup` replaces them, and `--no-setup` runs none. The microVM gets 4G of memory, as `microsandbox`'s default of 512M is too little for `agy` alongside checks such as mypy and pyright. `[tool.repoutils.agy] memory` changes that for a project, and `--memory` changes it for one run. It runs the latest `microsandbox`, unless `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable names a version, for a machine that can run only some versions. That setting is not in `pyproject.toml`, as it depends on the machine and not on the project. If `agy` exits with code `255` in the microVM, a signal probably killed it, often because the microVM ran out of memory. The microVM keeps `gh`'s token and `$GITHUB_TOKEN` away from `agy`, but the `agy-auth` volume holds the Antigravity sign-in copied from the host, and the microVM has network access, so an injected prompt could still send that sign-in elsewhere. |
 | <a id="implement-issue"></a>`implement-issue` | Clones the repository of an open GitHub issue, implements the issue with `agy` by default in a copy of the files without `.git`, and opens a draft pull request that closes the issue (or prints the diff, title and body with `--dry-run`). You must pass `--isolate` or `--on-host`. With `--isolate`, the selected agent runs inside a `microsandbox` microVM, as in `plan-issue`, but with the copy mounted writable, and with the same setup commands. `--on-host` runs the signed-in agent CLI from `PATH` on this machine. Pass `--plan` to run `plan-issue` first in its own clone (and, under `--isolate`, in a separate microVM with a read-only repository mount) unless a trusted comment already holds a current plan for the head of the default branch, as `--skip-if-current` does in `plan-issue`. With `--plan`, pass `--replan` to plan again regardless, or `--reuse-plan` to reuse any existing trusted plan whatever its age; with `--dry-run`, the unposted plan goes directly to the implementation prompt instead of being posted. `--author` names the login that the token comments as, as in `plan-issue`, for a token that can't look itself up. It brings the changes back with Git on the host, with hooks and `core.fsmonitor` turned off, and deletes any `.git` that the agent made first, so no Git configuration from the agent runs on the host. The pull request body is the part of the output of the agent between a `BEGIN-PR-DESCRIPTION` line and an `END-PR-DESCRIPTION` line, which the prompt asks the agent to write, so the progress notes of the agent stay out of it. If the output has no `END-PR-DESCRIPTION` line after it, the body runs to the end of the output. A marker line inside a code fence doesn't count, unless no `BEGIN-PR-DESCRIPTION` line lies outside one, as an unclosed fence in the progress notes would otherwise hide the markers. If the output has no `BEGIN-PR-DESCRIPTION` line, the command warns and uses all of the output. The host pushes the branch with the Git credentials of the host, and opens the pull request with `$GITHUB_TOKEN` or `gh auth token`. With `--isolate`, the agent never gets a GitHub token. With `--on-host`, the agent runs with the environment and credentials of the host, `$GITHUB_TOKEN` included. It refuses an issue from untrusted people as `plan-issue` does, unless you pass `--include-untrusted`. It also refuses to continue in these cases: an open pull request closes or mentions the issue, unless you pass `--force`; its branch `repoutils/issue-<number>` already exists; the agent changed nothing; the change is over `--max-files` (default `100`) or `--max-lines` (default `5000`). If it fails once the agent has started, other than because the agent changed nothing, it keeps the copy that the agent worked on, and prints where it is. With `--review`, once it has printed the URL of the pull request, it waits for the checks on the head commit of the pull request, then runs `review-pr` on it, whether the checks passed or failed. The checks have finished once none is pending, every check that the rulesets of the base branch require is there, and no check has appeared or finished for `--review-quiet-period` seconds (default `60`). So a repository with no checks gets its review after that quiet period. If the head of the pull request moves while it waits, it waits for the checks on the new head instead, and if the base branch changes, it waits for the checks that the new base branch requires. It passes `review-pr` the commit whose checks it waited for as `--expect-head`, and if the head moved before `review-pr` read it, it waits for the checks on the new head and tries again, until `--review-timeout`. `review-pr` runs with the same `--harness`, `--isolate` or `--on-host`, `--model`, `--effort`, `--agy-cmd`, `--setup` or `--no-setup`, `--memory`, `--microsandbox-version`, `--sandbox` and `--dangerously-skip-permissions`, and posts the review as it does by default. It also gets `--include-untrusted` if `implement-issue` has it. With `--review`, `--include-untrusted` needs `--isolate`, and `--setup` or `--no-setup`, as it does in `review-pr`, and `implement-issue` refuses to start without them. If the checks don't finish within `--review-timeout` seconds (default `3600`), or the review fails, the command leaves the pull request open, says what failed, and exits non-zero. With `--dry-run`, it opens no pull request, so it neither waits nor reviews. |
 
 ## GitHub repository

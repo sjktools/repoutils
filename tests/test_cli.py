@@ -293,6 +293,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-duplicate-code", "--exit-zero"],
+            "[tool.repoutils.duplicate-code]\nmin-similarity-lines = 0\n",
+            "[tool.repoutils.duplicate-code] min-similarity-lines must be a whole number, 1 or more",
+            False,
+        ),
+        (
             ["check-lock-platforms"],
             "[tool.repoutils.lock-platforms]\nsupported = 3\n",
             "[tool.repoutils.lock-platforms] supported must be a list of strings",

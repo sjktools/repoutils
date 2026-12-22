@@ -108,6 +108,12 @@ This file and the files in `docs/development/` can say "PR".
 `just lint` runs `repoutils ruff-check`, which runs ruff without its cache.
 It fails on any warning from ruff, such as an invalid noqa directive, which ruff itself only warns about.
 
+`just duplicate-code-check` runs `repoutils check-duplicate-code` as part of `just check`.
+It fails if pylint finds a block of `min-similarity-lines` lines or more in two places in `src`.
+The threshold in `[tool.repoutils.duplicate-code]` is a ratchet.
+Lower it when a refactor removes duplicates.
+Never raise it to let a new copy in.
+
 `just mypy` type-checks `src` and `tests` in strict mode, so all new code, tests included, needs full type annotations.
 `just pyright`, part of `just check`, type-checks them again with pyright in strict mode, as it catches some mistakes that mypy and ruff miss.
 Its checks for unknown types are off, as they mostly flag JSON values and code that mypy infers fully.

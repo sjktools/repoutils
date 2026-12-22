@@ -138,6 +138,36 @@ When `downstream bump` brings a project up to a version of `repoutils` with this
 It does so only where it syncs the justfile at all (see [Bumping downstream projects](downstream.md)).
 The bump pull request then fails until the `AGENTS.md` of the project is small enough.
 
+## Duplicate code
+
+`repoutils check-duplicate-code` fails if the code has a block of copy-pasted lines.
+It runs the `duplicate-code` checker of pylint (`R0801`) and no other checker.
+The command fails if pylint finds a block of at least `min-similarity-lines` lines in two places.
+By default, pylint leaves comments, docstrings, imports and function signatures out of the comparison.
+
+The check works as a ratchet.
+A project sets `min-similarity-lines` to a value that passes, and lowers it as it removes the duplicates:
+
+```toml
+[tool.repoutils.duplicate-code]
+min-similarity-lines = 20
+paths = ["src"]
+```
+
+The defaults are 20 lines and the `src` directory.
+The `--min-similarity-lines` option and paths on the command line override these settings for one run.
+Pylint also reads the `[tool.pylint]` settings of the project, such as `ignore-paths`.
+The command line still selects the checker and the threshold.
+
+The command runs the `pylint` on `PATH`, so `repoutils` itself does not depend on pylint.
+The standard `duplicate-code-check` justfile recipe runs the command with `uv run --group dev` as part of `just check`.
+So the project needs pylint in its `dev` dependency group.
+
+When pylint finds a duplicate, move the shared code into one function.
+If the copies should stay apart, raise `min-similarity-lines` instead.
+With `--exit-zero`, the command reports duplicates but exits 0.
+It still fails if pylint can't run, or fails for any other reason, such as a file that pylint can't parse.
+
 ## Justfile
 
 `repoutils check-justfile` checks the justfile in the current directory against the standard justfile of `repoutils`.

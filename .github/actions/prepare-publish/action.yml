@@ -55,7 +55,7 @@ runs:
     # calling workflow's identity (the trusted publisher), which uv publish
     # uploads alongside it; the index shows them as the release's provenance.
     - name: Generate attestations
-      uses: astral-sh/attest-action@v0.0.7
+      uses: astral-sh/attest-action@v0.0.8
 
     # uv publish uploads without attestations if they're missing, so stop
     # here rather than publish a release with no provenance.

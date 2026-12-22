@@ -142,7 +142,7 @@ The bump pull request then fails until the `AGENTS.md` of the project is small e
 
 `repoutils check-duplicate-code` fails if the code has a block of copy-pasted lines.
 It runs the `duplicate-code` checker of pylint (`R0801`) and no other checker.
-The command fails if pylint finds a block of at least `min-similarity-lines` lines in two places.
+The command fails if pylint finds a block of more than `min-similarity-lines` lines in two places, which is what the option means to pylint.
 By default, pylint leaves comments, docstrings, imports and function signatures out of the comparison.
 
 The check works as a ratchet.
@@ -158,6 +158,8 @@ The defaults are 20 lines and the `src` directory.
 The `--min-similarity-lines` option and paths on the command line override these settings for one run.
 Pylint also reads the `[tool.pylint]` settings of the project, such as `ignore-paths`.
 The command line still selects the checker and the threshold.
+The command reads the JSON report of pylint rather than its exit code alone.
+So an `exit-zero` or `fail-under` setting in `[tool.pylint]` doesn't let duplicates or an unparsable file pass.
 
 The command runs the `pylint` on `PATH`, so `repoutils` itself does not depend on pylint.
 The standard `duplicate-code-check` justfile recipe runs the command with `uv run --group dev` as part of `just check`.

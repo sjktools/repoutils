@@ -52,8 +52,8 @@ max-words-per-sentence = 18
 [tool.repoutils.agents-md]
 max-bytes = 32768
 
-# The fewest lines of a block that `repoutils check-duplicate-code` reports when
-# it's in two places, and the paths that pylint reads; see docs/checks.md.
+# `repoutils check-duplicate-code` reports a block of more than
+# min-similarity-lines lines that's in two places of the paths; see docs/checks.md.
 [tool.repoutils.duplicate-code]
 min-similarity-lines = 20
 paths = ["src"]

@@ -78,8 +78,8 @@ features = ["pypi-publication", "downstreams"]
 include = ["*.py"]
 limit = 500
 
-# `just duplicate-code-check` fails on a block of this many lines that's in two
-# places. Lower it as the duplicates go, so new copies can't come back.
+# `just duplicate-code-check` fails on a block of more than this many lines
+# that's in two places. Lower it as the duplicates go, so new copies can't come back.
 [tool.repoutils.duplicate-code]
 min-similarity-lines = 20
 

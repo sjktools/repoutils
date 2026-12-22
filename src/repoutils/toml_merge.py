@@ -11,9 +11,9 @@ The merge has three steps:
    line. An insertion goes before a replacement at the same point, and two
    insertions at the same point are tried in both orders, ours first.
 2. A semantic merge of the three parsed files merges tables by key: equal sides
-   win, a side equal to the base yields to the other, and tables recurse. An
-   array of PEP 508 strings with distinct package names is merged as a table
-   keyed by normalized name.
+   win, a side equal to the base yields to the other, and tables recurse. A
+   dependency array (``_REQUIREMENT_ARRAYS``) of PEP 508 strings with distinct
+   package names is merged as a table keyed by normalized name.
 3. The line-merged text is accepted only if it parses to a value equal to the
    semantic merge.
 
@@ -48,6 +48,19 @@ class _Missing:
 
 _MISSING = _Missing()
 
+# The arrays of PEP 508 requirements, by key path; "*" matches any key. Other
+# arrays, such as pytest's addopts, can depend on their order.
+_REQUIREMENT_ARRAYS = (
+    ("build-system", "requires"),
+    ("project", "dependencies"),
+    ("project", "optional-dependencies", "*"),
+    ("dependency-groups", "*"),
+    ("tool", "uv", "dev-dependencies"),
+    ("tool", "uv", "constraint-dependencies"),
+    ("tool", "uv", "override-dependencies"),
+    ("tool", "uv", "build-constraint-dependencies"),
+)
+
 # The project name at the start of a PEP 508 requirement.
 _NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:[\[(<>=!~;@ ]|$)")
 
@@ -59,19 +72,29 @@ def _requirement_name(text: str) -> str | None:
     return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else None
 
 
-def _normalize(value: object) -> object:
+def _is_requirement_array(path: tuple[str, ...]) -> bool:
+    return any(
+        len(pattern) == len(path) and all(want in ("*", key) for want, key in zip(pattern, path, strict=True))
+        for pattern in _REQUIREMENT_ARRAYS
+    )
+
+
+def _normalize(value: object, path: tuple[str, ...] = ()) -> object:
     """Value with each scalar tagged with its type and requirement arrays keyed.
 
-    Python treats ``True == 1`` and ``1 == 1.0`` as equal, and TOML doesn't."""
+    Python treats ``True == 1`` and ``1 == 1.0`` as equal, and TOML doesn't,
+    and NaN doesn't equal itself."""
     if isinstance(value, dict):
-        return {key: _normalize(item) for key, item in value.items()}  # pyright: ignore[reportUnknownVariableType]
+        return {key: _normalize(item, (*path, key)) for key, item in value.items()}  # pyright: ignore[reportUnknownVariableType]
     if isinstance(value, list):
         items: list[object] = list(value)  # pyright: ignore[reportUnknownArgumentType]
-        if all(isinstance(item, str) for item in items):
+        if _is_requirement_array(path) and all(isinstance(item, str) for item in items):
             names = [_requirement_name(str(item)) for item in items]
             if None not in names and len(set(names)) == len(names):
                 return _Requirements({str(name): _normalize(item) for name, item in zip(names, items, strict=True)})
-        return [_normalize(item) for item in items]
+        return [_normalize(item, path) for item in items]
+    if isinstance(value, float) and value != value:
+        return ("float", "nan")
     return (type(value).__name__, value)
 
 
@@ -101,8 +124,13 @@ def _merge_values(base: object, ours: object, theirs: object, path: str) -> obje
     if isinstance(ours, dict) and isinstance(theirs, dict) and isinstance(base, dict | _Missing):
         base_map: dict[str, object] = {} if isinstance(base, _Missing) else base  # pyright: ignore[reportUnknownVariableType]
         return _merge_maps(base_map, ours, theirs, path)  # pyright: ignore[reportUnknownArgumentType]
-    if isinstance(ours, _Requirements) and isinstance(theirs, _Requirements) and isinstance(base, _Requirements):
-        return _Requirements(_merge_maps(base.by_name, ours.by_name, theirs.by_name, path))
+    if (
+        isinstance(ours, _Requirements)
+        and isinstance(theirs, _Requirements)
+        and isinstance(base, _Requirements | _Missing)
+    ):
+        base_names = {} if isinstance(base, _Missing) else base.by_name
+        return _Requirements(_merge_maps(base_names, ours.by_name, theirs.by_name, path))
     raise TomlConflict(f"both sides changed {path or 'the file'}")
 
 

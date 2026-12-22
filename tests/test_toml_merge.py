@@ -137,18 +137,62 @@ def test_bool_and_int_are_different_values() -> None:
         toml_merge.semantic_merge({"a": 0}, {"a": 1}, {"a": True})
 
 
+def _groups(*items: str) -> dict[str, object]:
+    return {"dependency-groups": {"dev": list(items)}}
+
+
 def test_requirements_merge_by_normalized_name() -> None:
     merged = toml_merge.semantic_merge(
-        {"dev": ["Foo_Bar>=1", "baz"]},
-        {"dev": ["foo.bar>=2", "baz"]},
-        {"dev": ["Foo_Bar>=1", "baz[x]>=3 ; python_version < '3.13'"]},
+        _groups("Foo_Bar>=1", "baz"),
+        _groups("foo.bar>=2", "baz"),
+        _groups("Foo_Bar>=1", "baz[x]>=3 ; python_version < '3.13'"),
     )
-    assert merged == toml_merge.semantic_merge({}, {}, {"dev": ["foo.bar>=2", "baz[x]>=3 ; python_version < '3.13'"]})
+    assert merged == toml_merge.semantic_merge({}, {}, _groups("foo.bar>=2", "baz[x]>=3 ; python_version < '3.13'"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("build-system", "requires"),
+        ("project", "dependencies"),
+        ("project", "optional-dependencies", "docs"),
+        ("tool", "uv", "constraint-dependencies"),
+    ],
+)
+def test_each_dependency_array_merges_by_name(path: tuple[str, ...]) -> None:
+    def doc(*items: str) -> object:
+        value: object = list(items)
+        for key in reversed(path):
+            value = {key: value}
+        return value
+
+    assert toml_merge.semantic_merge(doc("a"), doc("a", "b"), doc("c", "a")) == toml_merge.semantic_merge(
+        {}, {}, doc("a", "b", "c")
+    )
+
+
+def test_other_string_arrays_keep_their_order() -> None:
+    with pytest.raises(toml_merge.TomlConflict, match="both sides changed tool.pytest.addopts"):
+        toml_merge.semantic_merge(
+            {"tool": {"pytest": {"addopts": ["-a"]}}},
+            {"tool": {"pytest": {"addopts": ["-a", "b"]}}},
+            {"tool": {"pytest": {"addopts": ["-a", "c"]}}},
+        )
+
+
+def test_dependency_group_added_on_both_sides_merges_by_name() -> None:
+    merged = toml_merge.semantic_merge({}, _groups("a"), _groups("b"))
+    assert merged == toml_merge.semantic_merge({}, {}, _groups("b", "a"))
+
+
+def test_nan_equals_itself() -> None:
+    nan = float("nan")
+    assert toml_merge.semantic_merge({"a": nan}, {"a": nan}, {"a": 1.0}) == {"a": ("float", 1.0)}
 
 
 def test_arrays_with_duplicate_names_compare_as_arrays() -> None:
-    with pytest.raises(toml_merge.TomlConflict, match="both sides changed dev"):
-        toml_merge.semantic_merge({"dev": ["a", "a"]}, {"dev": ["a", "a", "b"]}, {"dev": ["a", "a", "c"]})
+    with pytest.raises(toml_merge.TomlConflict, match="both sides changed dependency-groups.dev"):
+        toml_merge.semantic_merge(_groups("a", "a"), _groups("a", "a", "b"), _groups("a", "a", "c"))
 
 
 def test_added_tables_merge_by_key() -> None:

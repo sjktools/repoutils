@@ -82,12 +82,14 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
 - `repoutils autofix merge <base ref>` merges the base branch in `fix.yml` (after `uv` is installed) and needs no GitHub token.
   When every conflicted path is an allowed path (`pyproject.toml`, `uv.lock` and `.github/workflows/actions.lock`, or only those of the three that you pass with `--allow-conflict-path`), it resolves the conflict instead of failing.
   It resolves `pyproject.toml` first, so that `uv lock` uses the merged `pyproject.toml`.
+  The `push-bundle` step of the `fix-push.yml` of a project must list the same paths in `allow-conflict-paths`, or the push of the merge fails.
   For `pyproject.toml`, it applies the line edits of both branches, and allows edits on adjacent lines, which Git reports as a conflict.
-  Edits that change the same line conflict.
+  Different edits that change the same line conflict.
   When both branches insert lines at the same point, it tries both orders.
   It accepts the result only if the result parses to the same value as a merge of the three parsed files, key by key.
   That merge takes a change that only one branch made, and fails on a key that both branches changed to different values, or that one branch deleted and the other changed.
-  It merges an array of dependency strings (PEP 508) with distinct package names by package name, so the order of the array doesn't matter, and two branches can add or change different packages.
+  It merges an array of dependencies (PEP 508 strings) with distinct package names by package name, so the order of the array doesn't matter, and two branches can add or change different packages.
+  The dependency arrays are `build-system.requires`, `project.dependencies`, each array in `project.optional-dependencies` and `dependency-groups`, and the dependency arrays in `tool.uv`.
   The result keeps the comments and formatting of the file, because repoutils doesn't write TOML.
   For `.github/workflows/actions.lock`, it takes the copy from the base branch so `just fix` can regenerate it for the merged workflows.
   For `uv.lock`, it starts from the copy of the base branch and runs `uv lock` with `--upgrade-package` only for packages that the pull request branch changed relative to the merge base.

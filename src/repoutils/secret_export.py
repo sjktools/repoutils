@@ -204,7 +204,7 @@ def export(
     if note:
         print(note, file=sys.stderr)
     if summary is not None:
-        with summary.open("a") as file:
+        with summary.open("a", encoding="utf-8") as file:
             file.write(summary_markdown(title, wanted, shown, unlisted, output, note))
     return 0
 
@@ -278,7 +278,7 @@ def self_test(
             secrets_json=json.dumps(values),
             levels=levels,
         )
-        armored = output.read_text()
+        armored = output.read_text(encoding="utf-8")
         header = armored_header(armored)
         # age's header names each SSH recipient in a ``-> TYPE TAG`` line, which
         # an ssh-ed25519 recipient's line follows with more arguments.

@@ -15,6 +15,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from repoutils import text_files
+
 # A `uses:` line, as a step's key or a job's (a reusable workflow), whose ref
 # is followed by nothing but a comment. The key may be quoted, as YAML allows.
 _USES_RE = re.compile(
@@ -77,8 +79,7 @@ def workflow_files(root: Path) -> list[Path]:
 def _lines(path: Path, root: Path | None = None) -> list[str]:
     # newline="" keeps the file's own line endings, so the line numbers match move()'s.
     try:
-        with path.open(encoding="utf-8", newline="") as f:
-            return f.read().splitlines(keepends=True)
+        return text_files.read(path).splitlines(keepends=True)
     except UnicodeDecodeError as error:
         where = path.relative_to(root).as_posix() if root is not None else str(path)
         raise ValueError(f"{where}: not valid UTF-8") from error
@@ -129,8 +130,7 @@ def move(root: Path, updates: list[tuple[Use, str]], *, reason: str = "updating 
         start, end = match.span("ref")
         lines[use.line - 1] = body[:start] + ref + body[end:] + line[len(body) :]
     for file, lines in files.items():
-        with (root / file).open("w", encoding="utf-8", newline="") as f:
-            f.write("".join(lines))
+        text_files.write(root / file, "".join(lines))
     return sorted(files)
 
 

@@ -19,7 +19,7 @@ import argparse
 import re
 from pathlib import Path
 
-from repoutils import config
+from repoutils import config, text_files
 from repoutils.docstrings import summary
 from repoutils.markdown import MASK, WRAPPED_CODE_RE, UnreadableError, prose_blocks, read_text
 
@@ -91,8 +91,7 @@ def main(paths: list[str] | None = None, *, fix: bool = False, allow_after_sente
             fixed, count = collapse(text, allow_after_sentence=allow_after_sentence)
             if count:
                 try:
-                    with open(path, "w", encoding="utf-8", newline="") as file:
-                        file.write(fixed)
+                    text_files.write(Path(path), fixed)
                 except OSError as error:
                     failures.append(f"{path}: cannot write ({error.strerror or error})")
                     continue

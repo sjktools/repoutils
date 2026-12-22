@@ -121,7 +121,7 @@ class FakeTools:
             path = Path(command[command.index("-f") + 1])
             # The temporary directory is private to us.
             assert path.parent.stat().st_mode & 0o077 == 0
-            path.write_text(f"PRIVATE{self.generated}\n")
+            path.write_text(f"PRIVATE{self.generated}\n", encoding="utf-8")
             path.with_suffix(".pub").write_text(f"ssh-ed25519 NEW{self.generated} {command[command.index('-C') + 1]}\n")
             return subprocess.CompletedProcess(command, 0, "", "")
         assert command[:3] == ["gh", "secret", "set"]

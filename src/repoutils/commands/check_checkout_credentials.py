@@ -27,7 +27,7 @@ def problems(root: Path) -> tuple[list[str], int]:
     found: list[str] = []
     count = 0
     for path in workflow_files(root):
-        for value in pins(path.read_text(), CHECKOUT, KEY):
+        for value in pins(path.read_text(encoding="utf-8"), CHECKOUT, KEY):
             count += 1
             if value not in ("true", "false"):
                 setting = f"{KEY}: {value}" if value else f"no {KEY}"

@@ -27,8 +27,9 @@ aborted cleanly and an error is raised.
 import posixpath
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 
-from repoutils import toml_merge
+from repoutils import text_files, toml_merge
 from repoutils.checkout import git_env
 from repoutils.commands.dependabot_relock import LOCK_PATH, locked_versions, upgrade_args
 from repoutils.locked_actions import ACTIONS_LOCK
@@ -97,8 +98,7 @@ def _resolve_pyproject(path_stages: dict[int, tuple[str, str]]) -> None:
         merged = toml_merge.merge(base, ours, theirs)
     except toml_merge.TomlConflict as error:
         raise RuntimeError(f"cannot resolve {PYPROJECT_STR} conflict: {error}") from error
-    with open(PYPROJECT_STR, "w", encoding="utf-8", newline="") as file:
-        file.write(merged)
+    text_files.write(Path(PYPROJECT_STR), merged)
     _git_text("add", "--", PYPROJECT_STR)
 
 

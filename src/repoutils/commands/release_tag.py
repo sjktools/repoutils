@@ -109,7 +109,7 @@ def push_tag(tag: str, remote: str, key: str) -> None:
         _run_captured(["ssh-add", "-q", "-"], env, key if key.endswith("\n") else key + "\n")
         with tempfile.TemporaryDirectory() as directory:
             known_hosts = Path(directory, "known_hosts")
-            known_hosts.write_text(GITHUB_HOST_KEY + "\n")
+            known_hosts.write_text(GITHUB_HOST_KEY + "\n", encoding="utf-8")
             env["GIT_SSH_COMMAND"] = ssh_command(known_hosts)
             _git("-c", "core.hooksPath=/dev/null", "push", remote, f"refs/tags/{tag}", env=env)
     finally:

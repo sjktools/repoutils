@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from repoutils import text_files
 from repoutils.commands.check_doubled_spaces import collapse, doubled_spaces, main, run
 from repoutils.config import ConfigError
 
@@ -193,13 +194,10 @@ def test_main_fix_reports_a_file_it_cannot_write(
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, {"README.md": "So  run it.\n"})
 
-    def refuse(*args: object, **kwargs: object) -> object:
-        if "w" in args[1:2]:
-            raise PermissionError(13, "Permission denied")
-        return open_(*args, **kwargs)  # type: ignore[call-overload]
+    def refuse(path: Path, text: str) -> None:
+        raise PermissionError(13, "Permission denied")
 
-    open_ = open
-    monkeypatch.setattr("builtins.open", refuse)
+    monkeypatch.setattr(text_files, "write", refuse)
     assert main(fix=True) == 1
     monkeypatch.undo()
     assert capsys.readouterr().out.splitlines() == [

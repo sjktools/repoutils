@@ -47,7 +47,7 @@ def _assert_just_fmt_clean(path: Path) -> None:
         text=True,
         check=False,
     )
-    assert result.returncode == 0, f"just --fmt --check failed:\n{result.stderr}\n{path.read_text()}"
+    assert result.returncode == 0, f"just --fmt --check failed:\n{result.stderr}\n{path.read_text(encoding='utf-8')}"
 
 
 def _make_project(

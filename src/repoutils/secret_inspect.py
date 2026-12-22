@@ -390,7 +390,7 @@ def inspect(
         if finding.error:
             print(f"{finding.name}: {finding.error}", file=sys.stderr)
     if summary is not None:
-        with summary.open("a") as file:
+        with summary.open("a", encoding="utf-8") as file:
             file.write(summary_markdown(title, findings, note))
     # An unexpected secret's problems and errors are reported, but never fail:
     # the job only answers for the secrets pyproject.toml lists for it.

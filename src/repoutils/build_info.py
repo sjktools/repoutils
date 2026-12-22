@@ -41,7 +41,7 @@ class BuildInfo:
 
 def read() -> BuildInfo:
     try:
-        built = json.loads(files("repoutils").joinpath(FILE).read_text())
+        built = json.loads(files("repoutils").joinpath(FILE).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return _from_checkout(Path(__file__).resolve().parents[2])
     return BuildInfo(_installed_version(), built["commit"], built["dirty"], None, *tag_and_distance(built))
@@ -57,7 +57,7 @@ def tag_and_distance(built: dict[str, object]) -> tuple[str | None, int | None]:
 
 def _from_checkout(root: Path) -> BuildInfo:
     try:
-        project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     except (OSError, tomllib.TOMLDecodeError, KeyError):
         project = None
     if not isinstance(project, dict) or project.get("name") != "repoutils":

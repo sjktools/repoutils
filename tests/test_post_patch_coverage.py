@@ -405,7 +405,7 @@ class PostPatchCoverageTests(TestCase):
             contextlib.chdir(tmp),
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            Path("patch-coverage.md").write_text(self.REPORT)
+            Path("patch-coverage.md").write_text(self.REPORT, encoding="utf-8")
             code = post_patch_coverage_main(["7"])
         self.assertEqual(code, 1)
         self.assertIn("not logged in", stderr.getvalue())

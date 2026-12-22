@@ -76,7 +76,7 @@ def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing: set[str]) ->
 
 
 def _write(text: str = PYPROJECT) -> None:
-    Path("pyproject.toml").write_text(text)
+    Path("pyproject.toml").write_text(text, encoding="utf-8")
 
 
 def test_check_runs_every_configured_command(calls: Calls, capsys: pytest.CaptureFixture[str]) -> None:

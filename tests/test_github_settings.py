@@ -60,7 +60,9 @@ def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing: set[str]) ->
 
     def fake(name: str) -> Callable[[list[str]], int]:
         def main(args: list[str]) -> int:
-            recorded.append((name, args, github.token()))
+            # Recorded before the token is asked for, so that a command reached when gh fails is recorded too.
+            recorded.append((name, args, None))
+            recorded[-1] = (name, args, github.token())
             return 1 if name in failing else 0
 
         return main

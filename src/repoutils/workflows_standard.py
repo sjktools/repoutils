@@ -11,12 +11,17 @@ The command checks that each standard job is there, by id, and with
 ``--extras`` lists the jobs a project has beyond them. It also checks that
 each standard workflow sets ``PYTHONUNBUFFERED: "1"`` in its top-level
 ``env`` and ``permissions: {}`` at the top level, and that ``ci.yml`` cancels a pull request's superseded runs.
+It also checks that ``.github/jactionlint.yaml``, which ``just lint-workflows``
+runs jactionlint with, has the contents of ``JACTIONLINT``, up to comments,
+whitespace and quoting.
 
 A test checks that repoutils' own workflows meet the standard, and have
-exactly its jobs, so the standard and those workflows stay in step.
+exactly its jobs, and that its own ``.github/jactionlint.yaml`` is ``JACTIONLINT``,
+so the standard and those files stay in step.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from repoutils.config import GITHUB_RELEASES
 
@@ -33,6 +38,19 @@ DOWNSTREAMS_SOURCE = f"https://github.com/{REPOSITORY}/blob/main/docs/downstream
 GITHUB_RELEASES_SOURCE = (
     f"https://github.com/{REPOSITORY}/blob/main/docs/github-releases.md#bumping-pinned-github-releases"
 )
+
+# The jactionlint config that `just lint-workflows` uses, and where to copy it from.
+JACTIONLINT_FILE = Path(".github/jactionlint.yaml")
+JACTIONLINT_SOURCE = f"https://github.com/{REPOSITORY}/blob/main/{JACTIONLINT_FILE.as_posix()}"
+JACTIONLINT = """\
+# The default profile, which adds the security and policy rules to the
+# correctness profile (what actionlint checks). unpinned-uses stays off, as
+# actions are pinned to commits by .github/workflows/actions.lock rather than in
+# the workflows themselves.
+profile: default
+rules:
+  unpinned-uses: off
+"""
 
 
 @dataclass(frozen=True)

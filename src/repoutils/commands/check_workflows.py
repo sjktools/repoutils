@@ -36,6 +36,12 @@ YAML parser, so it can't read the jobs of any other layout.
 It doesn't compare anything else in a workflow, as projects differ in their
 branches, steps and other jobs.
 
+It also checks that ``.github/jactionlint.yaml``, the config that ``just
+lint-workflows`` runs jactionlint with, has the standard contents, up to
+comments, whitespace and quoting, so a project lints its workflows with the standard
+profile and rules. A project that needs to skip a finding gives the reason in
+an inline ``# jactionlint ignore=<rule>`` comment instead.
+
 Which workflows are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 ``bump-version.yml``, ``testpypi-comment.yml`` and ``attestations.yml``, and
@@ -55,7 +61,8 @@ of a standard workflow that isn't one of its standard jobs. The list never
 fails the command.
 
 With ``--exit-zero``, it reports what breaks the standard but exits 0. It
-still exits 1 if it can't read a workflow, or if a setting is bad.
+still exits 1 if it can't read or parse a workflow or the jactionlint config,
+or if a setting is bad.
 """
 
 import argparse
@@ -67,9 +74,18 @@ from pathlib import Path
 from typing import Any
 
 from repoutils import config
+from repoutils.block_yaml import YamlError, parse
 from repoutils.docstrings import summary
 from repoutils.workflows import WORKFLOWS, jobs, layout_problems, without_comment
-from repoutils.workflows_standard import BY_FILE, REPOSITORY, SOURCE, Workflow
+from repoutils.workflows_standard import (
+    BY_FILE,
+    JACTIONLINT,
+    JACTIONLINT_FILE,
+    JACTIONLINT_SOURCE,
+    REPOSITORY,
+    SOURCE,
+    Workflow,
+)
 from repoutils.workflows_standard import WORKFLOWS as STANDARD
 
 WHERE = "[tool.repoutils.workflows]"
@@ -308,13 +324,45 @@ def permissions_problems(lines: list[str]) -> list[str]:
     return []
 
 
+def jactionlint_problems(root: Path) -> list[str]:
+    """What keeps root's jactionlint config from having the standard contents, up to
+    comments, whitespace and quoting. Raises OSError or UnicodeDecodeError if it can't be read
+    (but for a missing file), and YamlError, naming the file, if it can't be parsed."""
+    shown = JACTIONLINT_FILE.as_posix()
+    try:
+        text = (root / JACTIONLINT_FILE).read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise UnicodeDecodeError(
+            error.encoding, error.object, error.start, error.end, f"{shown}: {error.reason}"
+        ) from error
+    except FileNotFoundError:
+        return [
+            f"There's no `{shown}`, which `just lint-workflows` runs jactionlint with."
+            f" Copy it from {JACTIONLINT_SOURCE}."
+        ]
+    try:
+        found = parse(text)
+    except YamlError as error:
+        raise YamlError(f"{shown}: {error}") from error
+    # block_yaml keeps a block scalar's text only roughly (it drops a line that looks
+    # like a comment), and the standard has none, so any block scalar is a difference.
+    block_scalar = any(_BLOCK_SCALAR_RE.fullmatch(without_comment(line).rstrip()) for line in text.splitlines())
+    if block_scalar or found != parse(JACTIONLINT):
+        return [
+            f"`{shown}` differs from the standard, other than in comments, whitespace and quoting."
+            f" Copy it from {JACTIONLINT_SOURCE}."
+        ]
+    return []
+
+
 def _lines(path: Path) -> list[str]:
     return [without_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def problems(root: Path, settings: Settings) -> list[str]:
-    """What in root's workflows breaks the standard. Raises OSError or
-    UnicodeDecodeError if a workflow can't be read."""
+    """What in root's workflows and jactionlint config breaks the standard. Raises
+    OSError or UnicodeDecodeError if a file can't be read, and YamlError if the
+    jactionlint config can't be parsed."""
     found: list[str] = []
     # Every workflow, standard or not, lays out its jobs as the commands that read them need.
     unreadable: set[str] = set()
@@ -350,7 +398,7 @@ def problems(root: Path, settings: Settings) -> list[str]:
         if workflow.file not in unreadable:
             ids = {job.id for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]
-    return found
+    return found + jactionlint_problems(root)
 
 
 def _why_not_standard(workflow: Workflow, settings: Settings) -> str:
@@ -405,11 +453,14 @@ def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False
     try:
         found = problems(root, settings)
         more = extras(root, settings) if show_extras else None
-    except (OSError, UnicodeDecodeError) as error:
+    except (OSError, UnicodeDecodeError, YamlError) as error:
         print(f"repoutils check-workflows: {error}", file=sys.stderr)
         return 1
     if not found:
-        print("The project has the standard workflows, with their names, actions and jobs.")
+        print(
+            "The project has the standard workflows, with their names, actions and jobs,"
+            " and the standard jactionlint config."
+        )
         if more is not None:
             _print_extras(more)
         return 0
@@ -432,7 +483,7 @@ def run(argv: list[str]) -> int:
     parser.add_argument(
         "--exit-zero",
         action="store_true",
-        help="report, but exit 0 even if the workflows break the standard (not if one can't be read)",
+        help="report, but exit 0 even if the workflows break the standard (not if a file can't be read or parsed)",
     )
     parser.add_argument(
         "--extras",

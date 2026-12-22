@@ -357,18 +357,21 @@ def test_harness_selection_and_efforts() -> None:
             )
 
 
-@pytest.mark.parametrize("option", ["--agy-cmd agy", "--sandbox", "--dangerously-skip-permissions", "--isolate"])
+@pytest.mark.parametrize("option", ["--agy-cmd agy", "--sandbox", "--dangerously-skip-permissions"])
 def test_reject_options(option: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert plan_issue.main(["url", "--harness", "claude", *option.split()]) == 1
     assert f"--harness claude cannot be combined with {option.split()[0]}." in capsys.readouterr().err
 
 
-def test_review_pr_refuses_include_untrusted(capsys: pytest.CaptureFixture[str]) -> None:
+def test_review_pr_include_untrusted_needs_isolate(capsys: pytest.CaptureFixture[str]) -> None:
     url = "https://github.com/o/r/pull/9"
     assert review_pr.main([url, "--harness", "claude", "--on-host", "--include-untrusted", "--no-setup"]) == 1
     assert "--include-untrusted needs --isolate" in capsys.readouterr().err
-    assert review_pr.main([url, "--harness", "claude", "--isolate", "--include-untrusted", "--no-setup"]) == 1
-    assert "--harness claude cannot be combined with --isolate." in capsys.readouterr().err
+    assert review_pr.main([url, "--harness", "claude", "--isolate", "--include-untrusted"]) == 1
+    assert "--include-untrusted needs --no-setup or --setup" in capsys.readouterr().err
+    args = review_pr.parse_args([url, "--harness", "claude", "--isolate", "--include-untrusted", "--no-setup"])
+    review_pr.validate_untrusted(args)
+    issue_agent.validate_harness(args)
 
 
 _IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."

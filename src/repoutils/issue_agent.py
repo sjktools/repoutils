@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import claude_agent, codex_agent, codex_sandbox, github
+from repoutils import claude_agent, claude_sandbox, codex_agent, codex_sandbox, github, sandbox_volume
 from repoutils.commands import agy_sandbox, check_agents_md
 
 ISSUE_URL_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)/issues/(\d+)/?$")
@@ -450,6 +450,8 @@ class Harness(NamedTuple):
     unsupported_efforts: frozenset[str] = frozenset()
     sandbox_notes: SandboxNotes = SandboxNotes()
     seeds_sandbox_volume: bool = False
+    login_volume: str | None = None
+    """The guest-only login volume that an isolated run resets, which runs take turns to use."""
     prepare_vm: PrepareVm | None = None
     preflight: Callable[[AgentRunContext], AgentRunContext] | None = None
 
@@ -595,13 +597,25 @@ def _format_claude_footer_model(model: AgentModel | None) -> str:
 
 
 def _run_claude(ctx: AgentRunContext) -> AgentRun:
-    result = claude_agent.run(ctx.repo_dir, ctx.prompt, model=ctx.model, effort=ctx.effort, read_only=ctx.read_only)
+    if ctx.sandbox_name is not None:
+        assert ctx.executable is not None
+        result = claude_sandbox.run(
+            ctx.sandbox_name, ctx.msb_cmd, executable=ctx.executable, model=ctx.model, effort=ctx.effort
+        )
+    else:
+        result = claude_agent.run(ctx.repo_dir, ctx.prompt, model=ctx.model, effort=ctx.effort, read_only=ctx.read_only)
     if result.model is None and ctx.effort is None:
         return AgentRun(result.answer, None)
     return AgentRun(
         result.answer,
         AgentModel(result.model or "", effort=ctx.effort, model_requested=True, effort_requested=bool(ctx.effort)),
     )
+
+
+def _create_claude_vm(
+    name: str, options: list[str], write_prompt: Callable[[], Path], msb_cmd: Sequence[str]
+) -> list[str]:
+    return claude_sandbox.create_command(name, options, write_prompt(), msb_cmd)
 
 
 def _claude_preflight(ctx: AgentRunContext) -> AgentRunContext:
@@ -643,6 +657,7 @@ HARNESSES: dict[str, Harness] = {
             isolated_writable=_IMPLEMENT_NOTE,
         ),
         prepare_vm=_prepare_codex_vm,
+        login_volume=codex_sandbox.VOLUME,
         preflight=_codex_preflight,
     ),
     "claude": Harness(
@@ -651,12 +666,15 @@ HARNESSES: dict[str, Harness] = {
         footer_label="Claude Code (`claude`)",
         format_footer_model=_format_claude_footer_model,
         run=_run_claude,
-        # Isolation comes in a later change.
-        refused_options=("sandbox", "dangerously_skip_permissions", "agy_cmd", "isolate"),
+        create_vm=_create_claude_vm,
+        refused_options=("sandbox", "dangerously_skip_permissions", "agy_cmd"),
         sandbox_notes=SandboxNotes(
             host_read_only=claude_agent.sandbox_note(read_only=True),
             host_writable=claude_agent.sandbox_note(read_only=False) + _IMPLEMENT_NOTE,
+            isolated_writable=_IMPLEMENT_NOTE,
         ),
+        prepare_vm=claude_sandbox.check_login,
+        login_volume=claude_sandbox.VOLUME,
         preflight=_claude_preflight,
     ),
 }
@@ -777,6 +795,8 @@ def run_agent_result(
 
         if isolate:
             assert spec.create_vm is not None, f"{harness} refuses --isolate"
+            if spec.login_volume is not None:
+                stack.enter_context(sandbox_volume.locked(spec.login_volume))
             sandbox_name, executable = stack.enter_context(
                 isolated_sandbox(
                     repo_dir,

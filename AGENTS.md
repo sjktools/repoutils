@@ -128,7 +128,7 @@ That pin lives in the action's `install.sh`, which the `downstream-bump` and `do
 
 ## Workflows
 
-`ci.yml` runs the tests on Linux and macOS for each supported Python version, then `just check`, the build and a smoke test of the wheel, and also coverage, which it posts to PRs from this repository that aren't Dependabot's.
+`ci.yml` runs the tests on Linux for each supported Python version and on macOS for the latest one, then `just check`, the build and a smoke test of the wheel, and also coverage, which it posts to PRs from this repository that aren't Dependabot's.
 These rules hold for every workflow, and [CI and workflows](docs/development/ci.md) gives the reasons and the rest:
 
 - A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:` and `permissions: {}` at the top level, and gives each job its own `permissions:`, which `check-workflows` checks.

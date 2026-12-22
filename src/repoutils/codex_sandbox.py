@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from repoutils import codex_agent
+from repoutils import codex_agent, sandbox_volume
 from repoutils.commands import agy_sandbox, codex_usage
 
 IMAGE = "sbx/codex:latest"
@@ -22,16 +22,7 @@ PROMPT = "/tmp/repoutils-prompt"
 
 def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequence[str]) -> list[str]:
     """Use a guest-only login. Never seed the volume from host credentials."""
-    try:
-        exists = agy_sandbox.volume_exists(VOLUME, msb_cmd=msb_cmd)
-    except FileNotFoundError as exc:
-        raise RuntimeError(f"Required executable not found: {msb_cmd[0]}") from exc
-    except subprocess.CalledProcessError as exc:
-        details = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
-        raise RuntimeError(f"Failed to list microsandbox volumes: {details}") from exc
-    if not exists:
-        print(f"Creating microsandbox volume {VOLUME}...", file=sys.stderr)
-        subprocess.run([*msb_cmd, "volume", "create", "--quiet", VOLUME], check=True)
+    sandbox_volume.ensure(VOLUME, msb_cmd)
     return [
         *msb_cmd,
         "create",
@@ -48,49 +39,17 @@ def create_command(name: str, options: list[str], prompt: Path, msb_cmd: Sequenc
 
 def _login(msb_cmd: Sequence[str]) -> str:
     # Name the shell rather than rely on the image's entrypoint. Bash loads BASH_ENV, which puts Codex on PATH.
-    cmd = [
-        *msb_cmd,
-        "run",
-        "--memory=4G",
-        *AUTH_OPTIONS,
-        "--entrypoint",
-        "/bin/bash",
-        IMAGE,
-        "--",
-        "-c",
-        "codex login --device-auth",
-    ]
+    # Clear what an earlier guest left in the volume first, as a run does.
+    script = sandbox_volume.login_script(HOME, "auth.json", "codex login --device-auth")
+    cmd = [*msb_cmd, "run", "--memory=4G", *AUTH_OPTIONS, "--entrypoint", "/bin/bash", IMAGE, "--", "-c", script]
     return f"`{shlex.join(cmd)}`"
 
 
-# Delete everything in the login volume but the login itself. Codex reads instructions, skills, memories,
-# rules, plugins and a .env from CODEX_HOME, and an earlier run's guest could have written any of them.
-_RESET = f"""cd {HOME} || exit 1
-[ -L auth.json ] && rm -f auth.json
-for entry in * .[!.]* ..?*; do
-  {{ [ -e "$entry" ] || [ -L "$entry" ]; }} || continue
-  [ "$entry" = auth.json ] && [ -f auth.json ] && continue
-  printf '%s\\n' "$entry"
-  rm -rf -- "$entry" || exit 1
-done"""
-
-
 def reset_state(name: str, msb_cmd: Sequence[str]) -> None:
-    """Keep only the login, before any setup or repository code runs in the new VM."""
-    result = subprocess.run(
-        [*msb_cmd, "exec", "--no-stdin", name, "--", "sh", "-c", _RESET],
-        capture_output=True,
-        text=True,
-        # An earlier guest picks the names. One that isn't UTF-8 must not stop the reset.
-        errors="replace",
-        check=False,
-    )
-    if result.returncode:
-        detail = result.stderr.strip() or f"exit code {result.returncode}"
-        raise RuntimeError(f"Could not clear Codex state in microsandbox: {codex_agent.printable(detail)}")
-    removed = [codex_agent.printable(line) for line in result.stdout.splitlines() if line]
-    if removed:
-        print(f"Removed from {VOLUME}, keeping only auth.json: {', '.join(removed)}", file=sys.stderr)
+    """Keep only the login, before any setup or repository code runs in the new VM. Codex reads instructions,
+    skills, memories, rules, plugins and a .env from CODEX_HOME, and an earlier run's guest could have written
+    any of them."""
+    sandbox_volume.reset(name, msb_cmd, volume=VOLUME, mount=HOME, keep="auth.json", agent="Codex")
 
 
 def resolve_codex(name: str, msb_cmd: Sequence[str]) -> str:
@@ -157,7 +116,10 @@ def check_login(name: str, msb_cmd: Sequence[str], executable: str) -> None:
     if _authenticated(name, msb_cmd, executable):
         return
     if not sys.stderr.isatty():
-        raise RuntimeError(f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)}.")
+        raise RuntimeError(
+            f"Codex login required. Retry in a terminal or sign in with {_login(msb_cmd)} "
+            "while no other run uses the volume."
+        )
     print("Sign in to Codex for microsandbox using the device instructions below.", file=sys.stderr)
     result = subprocess.run(
         [*msb_cmd, "exec", "--stream", "--no-stdin", name, "--", *ENV, executable, "login", "--device-auth"],

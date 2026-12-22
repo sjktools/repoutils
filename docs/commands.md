@@ -163,7 +163,7 @@ If the check fails for another reason, the run stops and leaves the sign-in in p
 
 If standard input or standard error is not a terminal and sign-in is needed, the command stops and prints a sign-in command.
 That command first deletes everything in the volume but the sign-in, as a run does.
-Run that command interactively on the same machine with the same microsandbox volume, then retry.
+Run that command interactively on the same machine with the same microsandbox volume, while no other run uses the volume, then retry.
 To reset the sign-in, stop all runs and remove the volume with `uvx microsandbox volume remove claude-auth`.
 This deletes all Claude Code state stored there.
 The next interactive run creates the volume and prompts for sign-in again.
@@ -210,7 +210,7 @@ A valid response showing no quota left still counts as a successful login check.
 
 If standard error is not a terminal and sign-in is needed, the command stops and prints a login command.
 That command first deletes everything in the volume but the sign-in, as a run does.
-Run that command interactively on the same machine with the same microsandbox volume, then retry.
+Run that command interactively on the same machine with the same microsandbox volume, while no other run uses the volume, then retry.
 To reset the login, stop all runs and remove the volume with `uvx microsandbox volume remove codex-auth`.
 This deletes all Codex state stored there.
 The next interactive run creates the volume and prompts for sign-in again.

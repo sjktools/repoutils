@@ -156,7 +156,11 @@ def test_requirements_merge_by_normalized_name() -> None:
         ("build-system", "requires"),
         ("project", "dependencies"),
         ("project", "optional-dependencies", "docs"),
+        ("dependency-groups", "test"),
+        ("tool", "uv", "dev-dependencies"),
         ("tool", "uv", "constraint-dependencies"),
+        ("tool", "uv", "override-dependencies"),
+        ("tool", "uv", "build-constraint-dependencies"),
     ],
 )
 def test_each_dependency_array_merges_by_name(path: tuple[str, ...]) -> None:

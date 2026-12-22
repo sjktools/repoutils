@@ -72,6 +72,7 @@ Give a new `--exit-zero` a test that an error still fails with it.
 
 A command that calls GitHub gets its token and repository with `github.token()` and `github.repo()`, reads a list with `github.paginate()`, and reports its errors with `github.guarded()`.
 Don't write out these helpers' loops or `except` blocks again.
+`wait-for-base-coverage` still has its own, until #346 moves it to these helpers.
 
 A command that posts a PR comment finds its earlier comment by a hidden marker, `<!-- <comment-prefix>-<name> -->`.
 `comment-prefix` comes from `[tool.repoutils]` (default `repoutils`), so projects that switch from their own scripts keep finding the comments those posted.

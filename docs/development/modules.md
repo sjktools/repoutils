@@ -25,8 +25,8 @@ This page describes what each module of repoutils does, for contributors and cod
   It also holds `react`, which only warns if reacting to a comment fails.
   Its `finished` tells whether a check run, job or workflow run has finished, by its status or its conclusion, as GitHub can leave a finished one's status as `in_progress`.
   `guarded` prints a command's error from the API, the network or `gh`, or its `ValueError` or `RuntimeError`, and returns 1 for it.
-- `src/repoutils/settings_modes.py` adds the `check`, `ensure` and `dump` subcommands that the GitHub settings commands share.
-  It gives each the same `--repo` and `--exit-zero` options, so that their help reads the same in each.
+- `src/repoutils/settings_modes.py` adds the `check` and `dump` subcommands of the GitHub settings commands, and `ensure` for those that have it.
+  It gives each subcommand `--repo`, and gives `check` `--exit-zero` and, if asked, `--fail-on-unexpected`, so that their help reads the same in each command.
 - `src/repoutils/secret_inspect.py` is `secrets inspect`, which reports what each secret a workflow passes it is, kept apart from the command for length.
   `src/repoutils/workflow_summaries.py` is `secrets inspect-remote`, which starts the workflow that runs `secrets inspect` and prints the step summaries it keeps as artifacts.
   `src/repoutils/secret_export.py` is `secrets export`, which encrypts those secrets' values with age for a backup.

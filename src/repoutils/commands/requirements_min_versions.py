@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repoutils import config
+from repoutils import config, text_files
 from repoutils.docstrings import summary
 
 
@@ -142,7 +142,7 @@ def _fix(mismatches: list[_Mismatch], pyproject_path: Path, pyproject_text: str)
         if count == 0:
             print(f"Couldn't find {m.dep!r} in pyproject.toml", file=sys.stderr)
             return 1
-    pyproject_path.write_text(pyproject_text, encoding="utf-8")
+    text_files.write(pyproject_path, pyproject_text)
     print("Updated dependency minimum versions in pyproject.toml:")
     for m in mismatches:
         print(f"- {m.group_name}: {m.dep} (minimum {m.minimum} -> {m.actual})")
@@ -152,7 +152,7 @@ def _fix(mismatches: list[_Mismatch], pyproject_path: Path, pyproject_text: str)
 def main(mode: str) -> int:
     pyproject_path = Path(config.PYPROJECT)
     pyproject = config.read_pyproject(pyproject_path)
-    pyproject_text = pyproject_path.read_text(encoding="utf-8")
+    pyproject_text = text_files.read(pyproject_path)
     try:
         mismatches = _find_mismatches(dependency_groups(pyproject), _parse_locked_versions())
     except _LockError as exc:

@@ -124,6 +124,10 @@ mypy:
 pyright:
     uv run --group dev pyright
 
+# Check the code for copy-pasted blocks with pylint (see pyproject.toml's [tool.repoutils.duplicate-code])
+duplicate-code-check:
+    uv run --group dev repoutils check-duplicate-code
+
 # Lint the GitHub Actions workflows with jactionlint
 lint-workflows:
     uv run --group dev jactionlint
@@ -235,7 +239,7 @@ requirements-fix:
     {{ repoutils }} requirements-min-versions fix
 
 # Run all checks, without fixing anything or running tests
-check: lint fmt-check just-fmt-check mypy pyright lint-workflows actions-lock-check whitespace-check sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks check-agents-md lock-platforms-check requirements-check
+check: lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks check-agents-md lock-platforms-check requirements-check
 
 # Check .github/workflows/actions.lock pins every action the workflows use, transitive ones included, to a commit that still verifies upstream (needs gh, logged in, with the github/gh-actions-lock extension)
 actions-lock-check:

@@ -57,6 +57,7 @@ GROUPS: dict[str, list[Command]] = {
         ),
         Command("check-agents-md", "check_agents_md", "Check AGENTS.md is no larger than Codex reads (32 KiB)"),
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
+        Command("check-duplicate-code", "check_duplicate_code", "Check the code for copy-pasted blocks with pylint"),
     ],
     "GitHub Actions workflows": [
         Command("actions-lock", "actions_lock", "Regenerate actions.lock, relocking if verification fails"),

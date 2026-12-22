@@ -7,7 +7,8 @@ This page describes this repository's CI workflow and the rules that every workf
 
 `ci.yml` has these jobs:
 
-- The tests, on Linux and macOS for each supported Python version.
+- The tests, on Linux for each supported Python version, and on macOS for the latest one only.
+  An account below GitHub Enterprise runs at most 5 macOS jobs at once, and a macOS job often waits for a runner, so testing every version on macOS held up CI.
 - Once the tests pass, `just check`, the build and a smoke test of the wheel.
 - Coverage, which doesn't wait for the tests.
 - The coverage report (patch, project and the change from the PR's base) and the long files report, posted as PR comments on PRs from this repository that aren't Dependabot's.

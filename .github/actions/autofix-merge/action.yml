@@ -2,7 +2,7 @@ name: Merge a PR's base branch for PR Fixes
 description: >-
   Merges the pull request's base branch into the current branch with
   `repoutils autofix merge`, resolving conflicts only when every conflicted
-  path is an allowed lock file.
+  path is an allowed path (a lock file or pyproject.toml).
 
 # Runs repoutils from this action's own commit, with the runner's python3,
 # installing nothing. Install uv before this step so `uv lock` is available if
@@ -13,8 +13,8 @@ inputs:
     required: true
   allow-conflict-paths:
     description: >-
-      Lock file paths, one per line, whose conflicts may be resolved (optional;
-      defaults to uv.lock and .github/workflows/actions.lock).
+      Paths, one per line, whose conflicts may be resolved (optional; defaults
+      to pyproject.toml, uv.lock and .github/workflows/actions.lock).
     required: false
     default: ""
 

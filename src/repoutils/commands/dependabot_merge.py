@@ -30,8 +30,8 @@ waits --rebase-grace seconds for Dependabot to rebase it, as Dependabot does
 by itself after a merge, and with --ask-rebase, asks it to. For a conflicting
 pull request that Dependabot won't rebase, and that no review keeps from
 merging, it runs the project's PR Fixes workflow (fix.yml and fix-push.yml),
-at most once for each commit of the default branch, to resolve lock-file-only
-conflicts, then looks at the new head, and skips the pull request if that
+at most once for each commit of the default branch, to resolve conflicts in
+lock files and pyproject.toml, then looks at the new head, and skips the pull request if that
 fails or pushes nothing. It keeps no state
 outside GitHub, so it can be stopped at any point and run again.
 Stdlib-only, like every repoutils module."""

@@ -510,6 +510,25 @@ class RunTests(TestCase):
             push_bundle.run(["b", "--branch", "x", "--start", "s", "--allow-conflict-path", "uv.lock"])
         self.assertEqual(raised.exception.code, 2)
 
+    def test_allow_autofix_conflicts_requires_clean_merge_of(self) -> None:
+        environ = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+        with mock.patch.dict("os.environ", environ, clear=True), self.assertRaises(SystemExit) as raised:
+            push_bundle.run(["b", "--branch", "x", "--start", "s", "--allow-autofix-conflicts"])
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_allow_autofix_conflicts_adds_autofix_merge_paths(self) -> None:
+        environ = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+        with (
+            mock.patch.dict("os.environ", environ, clear=True),
+            mock.patch.object(push_bundle, "main", return_value=0) as main,
+        ):
+            argv = ["b", "--branch", "x", "--start", "s", "--clean-merge-of", "origin/main"]
+            self.assertEqual(push_bundle.run([*argv, "--allow-conflict-path", "other", "--allow-autofix-conflicts"]), 0)
+        self.assertEqual(
+            main.call_args.kwargs["allow_conflict_paths"],
+            ["other", "pyproject.toml", "uv.lock", ".github/workflows/actions.lock"],
+        )
+
     def test_passes_its_options_on(self) -> None:
         environ = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_SERVER_URL": "https://example.com"}
         with (

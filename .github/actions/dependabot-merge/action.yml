@@ -12,8 +12,8 @@ description: >-
 # runner's python3, installing nothing, and runs no code from the project, so
 # the job needs no checkout. On a conflicting pull request that Dependabot
 # won't rebase, and that no review keeps from merging, it runs the project's
-# PR Fixes workflows (fix.yml and fix-push.yml), which resolve lock-file-only
-# conflicts.
+# PR Fixes workflows (fix.yml and fix-push.yml), which resolve conflicts
+# in lock files and pyproject.toml.
 inputs:
   token:
     description: >-

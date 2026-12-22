@@ -17,6 +17,9 @@ commits to `--start`. Each option adds a check:
 - `--allow-conflict-path` (repeatable, requires `--clean-merge-of`): allow the merge
   of BASE to conflict, provided every conflicted path is listed here and the merge
   commit differs from Git's merge result only in the paths that conflicted.
+- `--allow-autofix-conflicts` (requires `--clean-merge-of`): allow conflicts in the
+  paths that `autofix merge` resolves by default, as if each were an
+  `--allow-conflict-path`, so a PR Fixes Push workflow needn't list them.
 - `--allow-path` and `--deny-path` (each repeatable): the change touches no path under
   a `--deny-path` that isn't under an `--allow-path`. With `--allow-path` and no
   `--deny-path`, every path outside the `--allow-path`s is denied.
@@ -34,6 +37,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from repoutils.autofix_merge import DEFAULT_ALLOW_CONFLICT_PATHS
 from repoutils.checkout import git_env
 from repoutils.docstrings import summary
 
@@ -259,11 +263,23 @@ def run(argv: list[str]) -> int:
         default=[],
         help="a path that the merge of BASE may conflict in and resolve (requires --clean-merge-of)",
     )
+    parser.add_argument(
+        "--allow-autofix-conflicts",
+        action="store_true",
+        help="allow conflicts in the paths that `repoutils autofix merge` resolves: "
+        + ", ".join(DEFAULT_ALLOW_CONFLICT_PATHS)
+        + " (requires --clean-merge-of)",
+    )
     parser.add_argument("--allow-path", action="append", default=[], help="a path the change may touch")
     parser.add_argument("--deny-path", action="append", default=[], help="a path the change may not touch")
     args = parser.parse_args(argv)
     if args.allow_conflict_path and not args.clean_merge_of:
         parser.error("--allow-conflict-path requires --clean-merge-of")
+    if args.allow_autofix_conflicts and not args.clean_merge_of:
+        parser.error("--allow-autofix-conflicts requires --clean-merge-of")
+    allow_conflict_paths = list(args.allow_conflict_path)
+    if args.allow_autofix_conflicts:
+        allow_conflict_paths += DEFAULT_ALLOW_CONFLICT_PATHS
     if not args.repository:
         parser.error("give --repository, or set $GITHUB_REPOSITORY")
     token = os.environ.get("GITHUB_TOKEN")
@@ -280,7 +296,7 @@ def run(argv: list[str]) -> int:
         expected_head=args.expected_head,
         single_commit=args.single_commit,
         clean_merge_of=args.clean_merge_of,
-        allow_conflict_paths=args.allow_conflict_path,
+        allow_conflict_paths=allow_conflict_paths,
         allow_paths=args.allow_path,
         deny_paths=args.deny_path,
     )

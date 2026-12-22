@@ -1,10 +1,14 @@
-"""Merge a pull request's base ref into its branch, resolving lockfile-only conflicts.
+"""Merge a pull request's base ref into its branch, resolving conflicts in lock files and ``pyproject.toml``.
 
 Called by ``repoutils autofix merge`` (and the ``autofix-merge`` composite action)
 in ``fix.yml``. When ``git merge <base-ref> --no-edit`` conflicts, it checks that
-every unmerged path is on the allowlist (by default ``uv.lock`` and
-``.github/workflows/actions.lock``) and is a regular file present on both sides:
+every unmerged path is on the allowlist (by default ``pyproject.toml``,
+``uv.lock`` and ``.github/workflows/actions.lock``) and is a regular file
+present on both sides:
 
+- ``pyproject.toml``: merges the three versions with ``toml_merge``, which
+  allows adjacent edits and checks the result against a merge of the parsed
+  files. It's resolved first, so ``uv lock`` re-locks against the merged file.
 - ``.github/workflows/actions.lock``: takes the base's copy (``--theirs``), which
   preserves the commits the base already verified; ``just fix`` then regenerates
   it for the merged workflows.
@@ -13,23 +17,26 @@ every unmerged path is on the allowlist (by default ``uv.lock`` and
   merge base (skipping any the base already moved to the same version), reusing
   ``dependabot_relock``'s lockfile diffing logic.
 
-If any other path conflicts, if a lock file has a modify/delete or mode conflict,
-if both branches changed the same package in ``uv.lock`` to different versions, if
-``uv lock`` fails, or if it doesn't keep a package at the versions a branch changed
-it to, the merge is aborted cleanly and an error is raised.
+If any other path conflicts, if ``toml_merge`` can't merge ``pyproject.toml``,
+if a file has a modify/delete or mode conflict, if both branches changed the
+same package in ``uv.lock`` to different versions, if ``uv lock`` fails, or if
+it doesn't keep a package at the versions a branch changed it to, the merge is
+aborted cleanly and an error is raised.
 """
 
 import posixpath
 import subprocess
 from collections.abc import Sequence
 
+from repoutils import toml_merge
 from repoutils.checkout import git_env
 from repoutils.commands.dependabot_relock import LOCK_PATH, locked_versions, upgrade_args
 from repoutils.locked_actions import ACTIONS_LOCK
 
+PYPROJECT_STR = "pyproject.toml"
 UV_LOCK_STR = str(LOCK_PATH)
 ACTIONS_LOCK_STR = str(ACTIONS_LOCK)
-DEFAULT_ALLOW_CONFLICT_PATHS: tuple[str, ...] = (UV_LOCK_STR, ACTIONS_LOCK_STR)
+DEFAULT_ALLOW_CONFLICT_PATHS: tuple[str, ...] = (PYPROJECT_STR, UV_LOCK_STR, ACTIONS_LOCK_STR)
 _SUPPORTED_PATHS = frozenset(DEFAULT_ALLOW_CONFLICT_PATHS)
 _REGULAR_MODES = frozenset({"100644", "100755"})
 
@@ -80,6 +87,19 @@ def _cat_blob(oid: str) -> str:
 def _resolve_actions_lock() -> None:
     _git_text("checkout", "--theirs", "--", ACTIONS_LOCK_STR)
     _git_text("add", "--", ACTIONS_LOCK_STR)
+
+
+def _resolve_pyproject(path_stages: dict[int, tuple[str, str]]) -> None:
+    if 1 not in path_stages:
+        raise RuntimeError(f"cannot resolve {PYPROJECT_STR} conflict: both branches added it")
+    base, ours, theirs = (_cat_blob(path_stages[stage][1]) for stage in (1, 2, 3))
+    try:
+        merged = toml_merge.merge(base, ours, theirs)
+    except toml_merge.TomlConflict as error:
+        raise RuntimeError(f"cannot resolve {PYPROJECT_STR} conflict: {error}") from error
+    with open(PYPROJECT_STR, "w", encoding="utf-8", newline="") as file:
+        file.write(merged)
+    _git_text("add", "--", PYPROJECT_STR)
 
 
 def _resolve_uv_lock(path_stages: dict[int, tuple[str, str]]) -> None:
@@ -171,7 +191,7 @@ def merge(base_ref: str, *, allow_conflict_paths: Sequence[str] = DEFAULT_ALLOW_
 
         disallowed = [path for path in sorted(stages) if path not in allowed]
         if disallowed:
-            raise RuntimeError(f"merge conflicts with {base_ref} outside allowed lock files: " + ", ".join(disallowed))
+            raise RuntimeError(f"merge conflicts with {base_ref} outside the allowed paths: " + ", ".join(disallowed))
 
         for path, path_stages in sorted(stages.items()):
             if 2 not in path_stages or 3 not in path_stages:
@@ -183,6 +203,8 @@ def merge(base_ref: str, *, allow_conflict_paths: Sequence[str] = DEFAULT_ALLOW_
                     f"cannot resolve non-regular-file conflict in {path} (modes {ours_mode}, {theirs_mode})"
                 )
 
+        if PYPROJECT_STR in stages:
+            _resolve_pyproject(stages[PYPROJECT_STR])
         if ACTIONS_LOCK_STR in stages:
             _resolve_actions_lock()
         if UV_LOCK_STR in stages:

@@ -271,7 +271,7 @@ When the head of a pull request moves while the command works on it, the command
 A skipped pull request stays skipped until its head changes, for example when Dependabot rebases it.
 Before the command gives up on a conflicting pull request that only Dependabot has pushed to, it waits `--rebase-grace` seconds (default `180`) for Dependabot to rebase it.
 With `--ask-rebase`, it first comments `@dependabot rebase` on the pull request, which needs the default `--author`.
-For a conflicting pull request that Dependabot will not rebase, the command runs [PR Fixes](autofix.md) on it, which resolves conflicts that are only in lock files, and then looks at the new head.
+For a conflicting pull request that Dependabot will not rebase, the command runs [PR Fixes](autofix.md) on it, which resolves conflicts that are only in lock files and `pyproject.toml`, and then looks at the new head.
 It does not run PR Fixes on a pull request whose reviews keep it from merging, or whose base is no longer the default branch.
 It runs PR Fixes on a pull request at most once for each commit of the default branch, and skips the pull request if PR Fixes fails or pushes no changes.
 That needs the `fix.yml` and `fix-push.yml` workflows of the project, and the Actions `write` permission.

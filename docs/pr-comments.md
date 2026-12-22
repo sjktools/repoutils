@@ -250,8 +250,8 @@ After the job checks out the commit, the action does the rest:
 4. It uploads the PNG files in the screenshots directory as the `screenshots` artifact, even if a screenshot test failed.
 
 The action gives `just screenshots` the commit that the screenshots are of in `SCREENSHOTS_COMMIT_ID`.
-On a `pull_request` event, that commit is the head of the pull request, as the checkout is a merge commit.
-On other events, it's `github.sha`.
+On a `pull_request` event, `github.sha` is a merge commit, so the action gives the head of the pull request instead.
+On other events, it gives `github.sha`.
 The project's `screenshots` recipe passes `SCREENSHOTS_COMMIT_ID` on to whatever the app reads.
 The action's `dir` input must match the screenshots directory if `[tool.repoutils.screenshots]` sets `dir`.
 

@@ -1,4 +1,4 @@
-"""GitHub API helpers that every command reaching GitHub shares: a request
+"""GitHub API helpers that the commands calling GitHub's API share: a request
 function that never follows a redirect with the token to another host, and
 helpers for the commands that post a PR comment and edit or hide it on later
 runs. Standard library only."""

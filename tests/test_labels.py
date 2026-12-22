@@ -49,7 +49,8 @@ class FakeGitHub:
             return self.existing[(page - 1) * labels.PER_PAGE : page * labels.PER_PAGE]
         applied = {key: value for key, value in json_body.items() if key not in self.ignore}
         if method == "POST":
-            self.existing.append({"color": labels.DEFAULT_COLOR, "description": None, **applied})
+            if "name" in applied:
+                self.existing.append({"color": labels.DEFAULT_COLOR, "description": None, **applied})
         else:
             assert method == "PATCH"
             name = urllib.parse.unquote(url.removeprefix(f"{github.API_URL}/repos/o/r/labels/"))
@@ -247,6 +248,26 @@ def test_ensure_fails_if_github_ignores_a_change(
     assert "bug: updated: name is 'Bug'" in out
     assert "Created or updated" not in out
     assert err == "bug: GitHub didn't apply the change: color is 'ff0000' on GitHub, not 'd73a4a'\n"
+
+
+def test_ensure_fails_if_github_ignores_a_new_labels_color(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Without --strict, a differing color is only reported, but a create sent it, so it must stick.
+    gh = FakeGitHub(MATCHING[:1], ignore=frozenset({"color"}))
+    assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 1
+    assert (
+        capsys.readouterr().err == "docs: GitHub didn't apply the change: color is 'ededed' on GitHub, not '0075ca'\n"
+    )
+
+
+def test_ensure_fails_if_github_doesnt_create_a_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # GitHub ignoring the name stands in for any create that doesn't happen.
+    gh = FakeGitHub(MATCHING[:2], ignore=frozenset({"name"}))
+    assert _run(tmp_path, monkeypatch, gh, ["ensure"]) == 1
+    assert capsys.readouterr().err == "docs: GitHub didn't create the label\n"
 
 
 def test_ensure_rereads_only_after_a_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

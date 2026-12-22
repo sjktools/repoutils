@@ -229,6 +229,25 @@ def check(
     return 0
 
 
+def unapplied(results: Iterable[Plan], existing: Iterable[dict[str, Any]]) -> list[str]:
+    """A line for each label whose fields, as results sent them, existing (read back
+    after the writes) doesn't have. Compares strictly, so a color GitHub ignored
+    on a label created without --strict still counts."""
+    sent = [p for p in results if p.needs_ensure]
+    after = plans([p.label for p in sent], existing, strict=True)
+    problems = []
+    for before, now in zip(sent, after, strict=True):
+        if now.existing_name is None:
+            problems.append(f"{before.label.name}: GitHub didn't create the label")
+            continue
+        # A create sends the name as "name", an update as "new_name".
+        keys = {"new_name" if key == "name" else key for key in before.fields}
+        notes = [note for key, note in zip(now.fields, now.changes, strict=True) if key in keys]
+        if notes:
+            problems.append(f"{before.label.name}: GitHub didn't apply the change: {'; '.join(notes)}")
+    return problems
+
+
 def ensure(repo: str, token: str, labels: list[Label], *, strict: bool) -> int:
     results = plans(labels, repo_labels(repo, token), strict=strict)
     for p in results:
@@ -238,10 +257,10 @@ def ensure(repo: str, token: str, labels: list[Label], *, strict: bool) -> int:
     changed = sum(p.needs_ensure for p in results)
     if changed:
         # Check what GitHub applied, as the other ensure commands do.
-        unapplied = [p for p in plans(labels, repo_labels(repo, token), strict=strict) if p.needs_ensure]
-        for p in unapplied:
-            print(f"{p.label.name}: GitHub didn't apply the change: {'; '.join(p.changes)}", file=sys.stderr)
-        if unapplied:
+        problems = unapplied(results, repo_labels(repo, token))
+        for line in problems:
+            print(line, file=sys.stderr)
+        if problems:
             return 1
     print(f"Created or updated {changed} of {len(labels)} label(s) in {repo}.")
     return 0

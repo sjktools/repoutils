@@ -490,7 +490,7 @@ def test_this_repos_variables_match_its_workflows(
     monkeypatch.chdir(ROOT)
     assert cli.main(["variables", "check-workflows"]) == 0
     assert "The workflows use exactly the" in capsys.readouterr().out
-    assert load_variables(ROOT).lists == {"actions": ["DOWNSTREAM_REPOS", "SECRETS_EXPORT_KEY"]}
+    assert load_variables(ROOT).lists == {"actions": ["DOWNSTREAM_REPOS", "MACOS_CI", "SECRETS_EXPORT_KEY"]}
 
 
 def test_environments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

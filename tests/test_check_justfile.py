@@ -390,6 +390,13 @@ def _shell(*parts: object) -> list[object]:
         (_shell("uv run --frozen-x repoutils git-config-setup"), {}, True),
         (_shell("uv run repoutils git-config-setup --no-frozen"), {}, True),
         (_shell("repoutils git-config-setup"), {}, False),
+        # Each `uv run` needs its own option, before the next shell command.
+        (_shell("echo --frozen; uv run repoutils git-config-setup"), {}, True),
+        (_shell("uv run --frozen true && uv run repoutils git-config-setup"), {}, True),
+        (_shell("uv run --frozen true || uv run --locked repoutils git-config-setup"), {}, False),
+        (_shell("uv run --frozen true | uv run repoutils git-config-setup"), {}, True),
+        (_shell("uv run\nuv run --frozen repoutils git-config-setup"), {}, True),
+        (_shell("uv run"), {}, True),
         (_shell("uvx run repoutils git-config-setup"), {}, False),
         # Through the repoutils variable, and a variable that it uses.
         (SETUP_VALUE, {"repoutils": "uv run --only-group repoutils repoutils"}, True),

@@ -16,7 +16,7 @@ always come from the current directory's ``pyproject.toml``, even with
 - an ``eager`` assignment runs ``repoutils git-config-setup`` with ``shell()``,
   so every recipe run sets up the repository's local Git config.
 - no such assignment runs ``uv run`` without ``--frozen``, ``--locked``,
-  ``--no-project`` or ``--no-sync``, through the ``repoutils`` variable or
+  ``--no-project`` or ``--no-sync`` in the same shell command, through the ``repoutils`` variable or
   not, as just evaluates it before any recipe, and ``uv run`` would update a
   stale ``uv.lock`` before ``lock-check`` checks it.
 - ``.git-blame-ignore-revs`` exists next to the justfile, as
@@ -146,8 +146,8 @@ class Justfile:
 # and a string that runs it all by itself.
 _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
-# `uv run`, and the options that stop it updating uv.lock.
-_UV_RUN_RE = re.compile(r"\buv\s+run(\s|$)")
+# `uv run` and the rest of its shell command, and the options that stop it updating uv.lock.
+_UV_RUN_RE = re.compile(r"\buv[ \t]+run(?:[ \t][^;&|\n]*)?(?=[;&|\n]|$)")
 _NO_LOCK_UPDATE_RE = re.compile(r"(?<!\S)--(frozen|locked|no-project|no-sync)(?!\S)")
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
 _ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
@@ -202,12 +202,13 @@ def updates_lock(value: Any, values: dict[str, Any]) -> bool:
     """Whether an assignment's value that runs ``shell()`` runs ``uv run`` in a way that can update ``uv.lock``.
 
     It can unless ``--frozen``, ``--locked``, ``--no-project`` or ``--no-sync``
-    is in the command, as text or in the value of a variable it uses.
+    follows each ``uv run`` in the same shell command (up to the next ``;``,
+    ``&``, ``|`` or line break), as text or in the value of a variable it uses.
     """
     if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
         return False
     command = _text(value[2], values)
-    return bool(_UV_RUN_RE.search(command)) and not _NO_LOCK_UPDATE_RE.search(command)
+    return any(not _NO_LOCK_UPDATE_RE.search(run[0]) for run in _UV_RUN_RE.finditer(command))
 
 
 def runs_actions_lock(body: Any) -> bool:

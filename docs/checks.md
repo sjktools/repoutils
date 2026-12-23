@@ -214,8 +214,8 @@ The command accepts an assignment of any name, though the standard name is `_`.
 ### The eager assignment and `uv.lock`
 
 `just` evaluates an `eager` assignment before it runs any recipe, even `lock-check`.
-`uv run` without `--frozen` or `--locked` updates a `uv.lock` that does not match `pyproject.toml`.
-So if the assignment runs `uv run` without those options, `uv lock --check` sees the updated lock, and `just lock-check` passes on a stale lock.
+`uv run` updates a `uv.lock` that does not match `pyproject.toml`, unless it has `--frozen`, `--locked`, `--no-project` or `--no-sync`.
+So if the assignment runs `uv run` without any of those options, `uv lock --check` sees the updated lock, and `just lock-check` passes on a stale lock.
 The standard assignment runs `uv run --frozen --only-group repoutils repoutils git-config-setup`, which never writes the lock:
 
 ```just
@@ -224,9 +224,9 @@ eager _ := shell('uv run --frozen --only-group repoutils repoutils git-config-se
 
 It does not run the `repoutils` variable, because adding `--frozen` to that variable would also change the recipes that use it after they update the lock, such as `requirements-fix`.
 
-The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` and its command has none of `--frozen`, `--locked`, `--no-project` and `--no-sync`.
+The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` without one of those four options in the same shell command, up to the next `;`, `&`, `|` or line break.
 The command reads the command with the value of each variable that it uses, such as `repoutils`.
-`--no-project` and `--no-sync` also stop `uv run` from updating the lock, so a `repoutils` variable with `uv run --no-project`, as in the justfile of repoutils itself, passes.
+So a `repoutils` variable with `uv run --no-project`, as in the justfile of repoutils itself, passes.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
 The `screenshots` feature adds the standard recipes `screenshots`, `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).

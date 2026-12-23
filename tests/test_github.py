@@ -451,3 +451,109 @@ def test_guarded_adds_a_hint_for_an_http_status(capsys: pytest.CaptureFixture[st
 def test_guarded_returns_the_actions_code() -> None:
     assert github.guarded("", lambda: None) == 0
     assert github.guarded("", lambda: 3) == 3
+
+
+def _rate_limit_error(code: int, **headers: str) -> urllib.error.HTTPError:
+    message = Message()
+    for name, value in headers.items():
+        message[name.replace("_", "-")] = value
+    return urllib.error.HTTPError("https://api.github.com/x", code, "Error", message, None)
+
+
+@pytest.mark.parametrize(
+    ("error", "wait"),
+    [
+        (_rate_limit_error(429), github.RETRY_DELAYS[0]),
+        (_rate_limit_error(429, Retry_After="7"), 7.0),
+        (_rate_limit_error(403, Retry_After="30"), 30.0),
+        (_rate_limit_error(403, Retry_After="0"), 0.0),
+        (_rate_limit_error(403, x_ratelimit_remaining="0", x_ratelimit_reset="1000"), 11.0),
+        (_rate_limit_error(403, x_ratelimit_remaining="0"), github.RETRY_DELAYS[0]),
+        (_rate_limit_error(403, Retry_After="soon", x_ratelimit_remaining="0", x_ratelimit_reset="995"), 6.0),
+        (_rate_limit_error(403, Retry_After="nan"), github.RETRY_DELAYS[0]),
+        (_rate_limit_error(429, x_ratelimit_reset="900"), 0.0),
+    ],
+    ids=[
+        "429",
+        "429-retry-after",
+        "403-retry-after",
+        "403-retry-after-zero",
+        "403-reset",
+        "403-remaining-zero-only",
+        "bad-retry-after-uses-reset",
+        "nan-retry-after",
+        "reset-passed",
+    ],
+)
+def test_a_get_is_retried_after_the_wait_a_rate_limit_asks_for(
+    error: urllib.error.HTTPError, wait: float, sleeps: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github, "time", lambda: 990.0)
+    with mock.patch(NO_REDIRECT_OPEN, side_effect=[error, _ok()]) as urlopen:
+        assert github_request("GET", "https://api.github.com/x", "tok") == {"ok": True}
+    assert urlopen.call_count == 2
+    assert sleeps == [wait]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _rate_limit_error(429, Retry_After="61"),
+        _rate_limit_error(403, Retry_After="inf", x_ratelimit_reset="1500"),
+        _rate_limit_error(403, x_ratelimit_remaining="0", x_ratelimit_reset="2000"),
+    ],
+    ids=["retry-after", "inf-falls-back-to-reset", "reset"],
+)
+def test_a_rate_limit_that_asks_for_too_long_a_wait_fails_at_once(
+    error: urllib.error.HTTPError, sleeps: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github, "time", lambda: 990.0)
+    with (
+        error,
+        mock.patch(NO_REDIRECT_OPEN, side_effect=error) as urlopen,
+        pytest.raises(urllib.error.HTTPError) as raised,
+    ):
+        github_request("GET", "https://api.github.com/x", "tok")
+    assert raised.value is error
+    assert urlopen.call_count == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [_rate_limit_error(403), _rate_limit_error(403, x_ratelimit_remaining="4999", x_ratelimit_reset="1000")],
+    ids=["plain", "remaining"],
+)
+def test_a_403_without_a_rate_limit_fails_at_once(error: urllib.error.HTTPError, sleeps: list[float]) -> None:
+    with (
+        error,
+        mock.patch(NO_REDIRECT_OPEN, side_effect=error) as urlopen,
+        pytest.raises(urllib.error.HTTPError),
+    ):
+        github_request("GET", "https://api.github.com/x", "tok")
+    assert urlopen.call_count == 1
+    assert sleeps == []
+
+
+def test_a_rate_limited_get_gives_up_after_the_last_retry(sleeps: list[float]) -> None:
+    error = _rate_limit_error(429, Retry_After="1")
+    with (
+        error,
+        mock.patch(NO_REDIRECT_OPEN, side_effect=error) as urlopen,
+        pytest.raises(urllib.error.HTTPError),
+    ):
+        github_request("GET", "https://api.github.com/x", "tok")
+    assert urlopen.call_count == len(github.RETRY_DELAYS) + 1
+    assert sleeps == [1.0] * len(github.RETRY_DELAYS)
+
+
+def test_a_rate_limited_write_is_not_retried(sleeps: list[float]) -> None:
+    error = _rate_limit_error(429, Retry_After="1")
+    with (
+        error,
+        mock.patch(NO_REDIRECT_OPEN, side_effect=error) as urlopen,
+        pytest.raises(urllib.error.HTTPError),
+    ):
+        github_request("POST", "https://api.github.com/x", "tok", json_body={})
+    assert urlopen.call_count == 1
+    assert sleeps == []

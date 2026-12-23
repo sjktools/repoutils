@@ -1,10 +1,10 @@
 import tomllib
-from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from repoutils import build_info
 from repoutils.commands import check_repoutils_group
 from repoutils.commands.check_repoutils_group import expected, main, problems, run
 
@@ -84,6 +84,12 @@ def test_group_with_two_repoutils_requirements() -> None:
     ]
 
 
+@pytest.mark.parametrize("entry", ["repoutils_", "repoutils-extra", "repoutils2>=1"])
+def test_other_packages_are_not_repoutils(entry: str) -> None:
+    text = VALID.replace('"repoutils>=0.6.5"', f'"repoutils>=0.6.5", "{entry}"')
+    assert len(problems(_parse(text))) == 1
+
+
 def test_group_with_other_entries() -> None:
     text = (
         "[dependency-groups]\n"
@@ -130,17 +136,25 @@ def test_expected_uses_installed_version_without_a_requirement() -> None:
 
 
 def test_expected_renders_other_values() -> None:
-    pyproject = {"dependency-groups": {"dev": [{"a b": [1, 2.5, True, False], "c": {}}]}}
-    assert '    { "a b" = [1, 2.5, true, false], c = {} },' in expected(pyproject, "1.0.0")
+    pyproject = {"dependency-groups": {"dev": [{"a b": [1, 2.5, True, False], "c": {}}, "x\x7f"]}}
+    text = expected(pyproject, "1.0.0")
+    assert '    { "a b" = [1, 2.5, true, false], c = {} },' in text
+    assert '    "x\\u007f",' in text
+    assert tomllib.loads(text)["dependency-groups"]["dev"][2] == "x\x7f"
 
 
-def test_installed_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(name: str) -> str:
-        raise PackageNotFoundError(name)
+def test_expected_without_a_known_version() -> None:
+    assert 'repoutils = ["repoutils"]' in expected({}, None)
 
-    assert check_repoutils_group._installed_version() != "X.Y.Z"  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(check_repoutils_group, "version", missing)
-    assert check_repoutils_group._installed_version() == "X.Y.Z"  # pyright: ignore[reportPrivateUsage]
+
+def test_main_uses_the_installed_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    info = build_info.BuildInfo("1.2.3", None, None, None, None, None)
+    monkeypatch.setattr(build_info, "read", lambda: info)
+    _write(tmp_path, '[project]\nname = "example"\n')
+    assert main(root=tmp_path) == 1
+    assert 'repoutils = ["repoutils>=1.2.3"]' in capsys.readouterr().out
 
 
 def test_exit_zero_reports_but_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

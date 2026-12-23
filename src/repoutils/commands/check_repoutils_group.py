@@ -1,15 +1,16 @@
 """Check that ``pyproject.toml`` has a ``repoutils`` dependency group, included in ``dev``.
 
-The standard recipes, the standard justfile's eager ``git-config-setup`` line
-and the standard workflows run repoutils with ``uv run --only-group
-repoutils``, which fails without that group. This fails unless:
+The standard justfile's eager ``git-config-setup`` line runs repoutils with
+``uv run --frozen --only-group repoutils`` before any recipe, so ``just`` fails
+without that group, and so does every workflow that runs ``just``. This fails
+unless:
 
 - ``[dependency-groups] repoutils`` has exactly one entry, a requirement on the
   ``repoutils`` package, with any version specifier. Nothing else belongs in
   the group, as CI jobs that hold write-capable tokens install only it.
 - ``[dependency-groups] dev`` includes it with ``{ include-group = "repoutils" }``.
 
-On failure, it prints the TOML it expects, ready to paste. It passes without
+When a rule fails, it prints the TOML it expects, ready to paste. It passes without
 checking in repoutils itself (``[project] name = "repoutils"``), which runs
 from ``src/`` and has no such group.
 
@@ -18,14 +19,12 @@ exits 1 if ``pyproject.toml`` can't be read or parsed.
 """
 
 import argparse
-import json
 import re
 import sys
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from repoutils import config
+from repoutils import build_info, config
 from repoutils.commands.requirements_min_versions import normalize_package_name
 from repoutils.docstrings import summary
 
@@ -35,8 +34,9 @@ PACKAGE = "repoutils"
 INCLUDE = {"include-group": GROUP}
 DOCS = "https://github.com/sjktools/repoutils/blob/main/docs/checks.md#repoutils-dependency-group"
 
-# The distribution name at the start of a requirement (PEP 508).
-_NAME_RE = re.compile(r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+# The distribution name at the start of a requirement (PEP 508), up to what
+# may follow it: the end, extras, a version specifier, markers or a URL.
+_NAME_RE = re.compile(r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:$|[\[(;@<>=!~])")
 
 
 def _requirement_name(entry: object) -> str | None:
@@ -94,7 +94,7 @@ def problems(pyproject: dict[str, Any]) -> list[str]:
 def _toml(value: object) -> str:
     """value as an inline TOML value, for the entries of a dependency group."""
     if isinstance(value, dict):
-        items = ", ".join(f"{_toml_key(str(key))} = {_toml(item)}" for key, item in value.items())
+        items = ", ".join(f"{config.toml_key(str(key))} = {_toml(item)}" for key, item in value.items())
         return f"{{ {items} }}" if items else "{}"
     if isinstance(value, list):
         return "[" + ", ".join(_toml(item) for item in value) + "]"
@@ -102,29 +102,19 @@ def _toml(value: object) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return repr(value)
-    # A JSON string is a TOML basic string.
-    return json.dumps(str(value), ensure_ascii=False)
+    return config.toml_string(str(value))
 
 
-def _toml_key(key: str) -> str:
-    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
-
-
-def _installed_version() -> str:
-    try:
-        return version(PACKAGE)
-    except PackageNotFoundError:
-        return "X.Y.Z"
-
-
-def expected(pyproject: dict[str, Any], installed: str) -> str:
+def expected(pyproject: dict[str, Any], installed: str | None) -> str:
     """The [dependency-groups] TOML that passes, keeping what pyproject has
-    where it can: its requirement on repoutils, and dev's other entries."""
+    where it can: its requirement on repoutils, and dev's other entries.
+    Without one, the requirement's minimum is the installed version, if known."""
     groups = pyproject.get("dependency-groups")
     groups = groups if isinstance(groups, dict) else {}
     lists = [value for value in (groups.get(GROUP), groups.get(DEV)) if isinstance(value, list)]
     requirement = next(
-        (entry for entries in lists for entry in entries if _is_repoutils(entry)), f"{PACKAGE}>={installed}"
+        (entry for entries in lists for entry in entries if _is_repoutils(entry)),
+        f"{PACKAGE}>={installed}" if installed else PACKAGE,
     )
     dev = groups.get(DEV)
     rest = (
@@ -158,7 +148,7 @@ def main(exit_zero: bool = False, root: Path = Path(), installed: str | None = N
     for problem in found:
         print(f"- {problem}")
     print("\nIt needs these dependency groups (with any other groups it has):\n")
-    print(expected(pyproject, installed or _installed_version()))
+    print(expected(pyproject, installed or build_info.read().version))
     print(f"\nSee {DOCS}.")
     return 0 if exit_zero else 1
 

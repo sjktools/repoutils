@@ -22,7 +22,7 @@ repoutils = ["repoutils>=0.1.0"]
 dev = [{ include-group = "repoutils" }, "pytest>=9"]
 ```
 
-[`check-repoutils-group`](docs/commands.md#check-repoutils-group) fails unless `pyproject.toml` has this layout, which the standard recipes and workflows need.
+[`check-repoutils-group`](docs/commands.md#check-repoutils-group) fails unless `pyproject.toml` has this layout, which the standard justfile and workflows need, in any project except `repoutils` itself.
 
 Run a command with `uv run repoutils <command>`.
 In a CI job with a write-capable token, run `uv run --only-group repoutils repoutils <command>` instead.
@@ -48,7 +48,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-justfile`](docs/commands.md#check-justfile) | Fails unless the justfile has the standard recipes for the features of the project, and their dependencies. |
 | [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names, their jobs and the `repoutils` actions that they use, and the standard jactionlint config. |
 | [`check-build-hooks`](docs/commands.md#check-build-hooks) | Fails unless `pyproject.toml` enables and configures the hatchling build hooks of `repoutils`. |
-| [`check-repoutils-group`](docs/commands.md#check-repoutils-group) | Fails unless `pyproject.toml` has a `repoutils` dependency group that holds only `repoutils` and that `dev` includes. |
+| [`check-repoutils-group`](docs/commands.md#check-repoutils-group) | Fails unless `pyproject.toml` has a `repoutils` dependency group that holds exactly one requirement on `repoutils` and nothing else, and that `dev` includes. |
 | [`check-agents-md`](docs/commands.md#check-agents-md) | Fails if the root `AGENTS.md` is larger than the 32 KiB that Codex reads. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |
 | [`check-duplicate-code`](docs/commands.md#check-duplicate-code) | Fails if pylint finds a block of code that is in two places. |

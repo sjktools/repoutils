@@ -140,8 +140,8 @@ The bump pull request then fails until the `AGENTS.md` of the project is small e
 
 ## repoutils dependency group
 
-The standard recipes and workflows run `repoutils` with `uv run --only-group repoutils`, and so does the standard `eager` assignment of the justfile.
-`uv` fails if the project has no `repoutils` dependency group, and `just` evaluates the `eager` assignment before it runs any recipe.
+The standard `eager` assignment of the justfile runs `repoutils` with `uv run --frozen --only-group repoutils`, and `just` evaluates it before it runs any recipe.
+`uv` fails if the project has no `repoutils` dependency group, so `just` fails, and so does every workflow that runs `just`.
 `repoutils check-repoutils-group` fails unless `pyproject.toml` has the group, laid out like this:
 
 ```toml
@@ -168,6 +168,8 @@ With `--exit-zero`, the command prints any problems that it finds and exits with
 It still exits with `1` if it cannot read or parse `pyproject.toml`.
 
 The standard `check-repoutils-group` justfile recipe runs the command as part of `just check`.
+Without the group, `just` fails at the `eager` assignment before the recipe can run.
+In that case, run the command without `just`, such as with `uvx repoutils check-repoutils-group`, to print the TOML that it expects.
 When `downstream bump` brings a project up to a version of `repoutils` with this recipe, it adds the recipe to the justfile of the project.
 
 ## Duplicate code

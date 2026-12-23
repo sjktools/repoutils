@@ -57,7 +57,7 @@ jobs:
   # below Enterprise runs at most 5 macOS jobs at once, and they often wait
   # for a runner. Bugs that only one Python version has show up on Linux.
   # Move this job to a newer version when test's list gains one.
-  # Setting the MACOS_CI variable to `false` skips this job, while GitHub's
+  # Setting the MACOS_CI variable to `false` (in any case) skips this job, while GitHub's
   # macOS runners are too scarce to use. GitHub counts the skipped job as
   # passing the check that main's ruleset requires, which is why the job is
   # its own and not part of test's matrix, whose skipped entries report no

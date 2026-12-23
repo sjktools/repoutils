@@ -55,6 +55,11 @@ GROUPS: dict[str, list[Command]] = {
             "check_build_hooks",
             "Check pyproject.toml enables and configures repoutils' build hooks",
         ),
+        Command(
+            "check-repoutils-group",
+            "check_repoutils_group",
+            "Check pyproject.toml has a repoutils dependency group, included in dev",
+        ),
         Command("check-agents-md", "check_agents_md", "Check AGENTS.md is no larger than Codex reads (32 KiB)"),
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
         Command("check-duplicate-code", "check_duplicate_code", "Check the code for copy-pasted blocks with pylint"),

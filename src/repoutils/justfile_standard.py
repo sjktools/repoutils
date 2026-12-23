@@ -468,6 +468,14 @@ check-build-hooks:
 """,
     ),
     _recipe(
+        "check-repoutils-group",
+        """
+# Check that pyproject.toml has a repoutils dependency group, holding only repoutils, that dev includes
+check-repoutils-group:
+    uv run repoutils check-repoutils-group
+""",
+    ),
+    _recipe(
         "check-agents-md",
         """
 # Check that AGENTS.md is no larger than the 32 KiB that Codex reads
@@ -569,7 +577,7 @@ requirements-fix:
         "lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks"
-        " check-agents-md lock-platforms-check"
+        " check-repoutils-group check-agents-md lock-platforms-check"
         " requirements-check screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(

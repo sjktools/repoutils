@@ -317,3 +317,29 @@ def test_bump_pr_open_into_another_base_does_not_count(
     assert just_version.run(["bump", "--pr", "--repo", "o/r"]) == 1
     assert "Branch just-1.60.1 already exists" in capsys.readouterr().err
     assert not fake.created
+
+
+def test_bump_puts_back_every_file_it_can(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    justfile = project / "justfile"
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file() and ".git" not in path.parts}
+    results: list[tuple[list[str], dict[tuple[str, str], int]]] = [([], {}), (["still wrong"], {})]
+    problems = iter(results)
+    monkeypatch.setattr(check_pins, "problems", lambda root: next(problems))
+    write_bytes = Path.write_bytes
+
+    def refuse_justfile(self: Path, data: bytes) -> int:
+        # The command names it relative to the project.
+        if self.resolve() == justfile:
+            raise OSError("read-only")
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", refuse_justfile)
+    assert just_version.run(["bump", "--version", "1.60.0"]) == 1
+    err = capsys.readouterr().err
+    assert "Couldn't put back justfile: read-only" in err
+    assert "check-pins reports:\nstill wrong" in err
+    for path, data in before.items():
+        if path != justfile:
+            assert path.read_bytes() == data

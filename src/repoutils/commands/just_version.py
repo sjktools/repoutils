@@ -137,8 +137,12 @@ def move(root: Path, old: str, new: str) -> list[Path]:
                 + "\n".join(problems or ["nothing"])
             )
     except BaseException:
+        # Each is put back even if another can't be, and the first error is the one raised.
         for path in changed:
-            path.write_bytes(originals[path])
+            try:
+                path.write_bytes(originals[path])
+            except OSError as e:
+                print(f"{github.annotation('warning')}Couldn't put back {path}: {e}", file=sys.stderr)
         raise
     return sorted(changed)
 

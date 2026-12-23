@@ -49,6 +49,19 @@ def print_output(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
+def fix_run_pr(name: str) -> int | None:
+    """The pull request number in a fix run's name, PR Fixes #<number>, or
+    None if the name doesn't give one, as FIX_RUN_NAME doesn't."""
+    match = _FIX_RUN_NAME_WITH_NUMBER.fullmatch(name)
+    return None if match is None else int(match.group(1))
+
+
+def relock_run_pr(name: str) -> int | None:
+    """The pull request number in a relock run's name, Comment on #<number>, or None if it isn't one."""
+    match = _RELOCK_RUN_NAME.fullmatch(name)
+    return None if match is None else int(match.group(1))
+
+
 def push_run_name(fix_run_id: int) -> str:
     """The name fix-push.yml's run-name gives its run for fix run fix_run_id."""
     return f"PR Fixes Push for run {fix_run_id}"
@@ -241,11 +254,9 @@ def _resolve_fix(
     if branch == default_branch:
         raise ValueError(f"PR Fixes doesn't push to {default_branch}.")
     title = str(run["display_title"])
-    if match := _FIX_RUN_NAME_WITH_NUMBER.fullmatch(title):
-        pr_number: int | None = int(match.group(1))
-    elif title == FIX_RUN_NAME:
-        pr_number = None
-    else:
+    if title == FIX_RUN_NAME:
+        pr_number: int | None = None
+    elif (pr_number := fix_run_pr(title)) is None:
         raise ValueError(f"Run {run_id}'s name, {title}, doesn't give a pull request.")
     start_sha = str(run["head_sha"])
     conclusion = str(run["conclusion"] or "")
@@ -343,10 +354,9 @@ def _resolve_relock(
     if run["head_branch"] != default_branch:
         raise ValueError(f"Run {run_id} ran on {run['head_branch']}, not {default_branch}.")
     title = str(run["display_title"])
-    match = _RELOCK_RUN_NAME.fullmatch(title)
-    if match is None:
+    pr_number = relock_run_pr(title)
+    if pr_number is None:
         raise ValueError(f"Run {run_id}'s name, {title}, doesn't give a pull request.")
-    pr_number = int(match.group(1))
     job = relock_job(repo, run_id, token)
     conclusion = str(job.get("conclusion") or "")
     output("kind", "relock")

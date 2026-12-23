@@ -57,6 +57,7 @@ GROUPS: dict[str, list[Command]] = {
         ),
         Command("check-agents-md", "check_agents_md", "Check AGENTS.md is no larger than Codex reads (32 KiB)"),
         Command("ruff-check", "ruff_check", "Run ruff check without its cache, failing on any warning it gives"),
+        Command("check-duplicate-code", "check_duplicate_code", "Check the code for copy-pasted blocks with pylint"),
     ],
     "GitHub Actions workflows": [
         Command("actions-lock", "actions_lock", "Regenerate actions.lock, relocking if verification fails"),
@@ -122,7 +123,7 @@ GROUPS: dict[str, list[Command]] = {
         Command(
             "deploy-keys", "deploy_keys", "Check or create the deploy keys pyproject.toml declares, and their secrets"
         ),
-        Command("rulesets", "rulesets", "Check, create or update the branch rulesets pyproject.toml defines"),
+        Command("rulesets", "rulesets", "Check, create or update the rulesets pyproject.toml defines"),
         Command("actions-settings", "actions_settings", "Check or change the Actions settings pyproject.toml gives"),
         Command("security-settings", "security_settings", "Check or change the security settings pyproject.toml gives"),
     ],

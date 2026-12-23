@@ -55,6 +55,7 @@ dev = [
     "hatchling>=1.33.0",
     "jactionlint>=2.7.2",
     "mypy>=2.4.1",
+    "pylint>=4.2.1",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -76,6 +77,11 @@ features = ["pypi-publication", "downstreams"]
 [tool.repoutils.long-files]
 include = ["*.py"]
 limit = 500
+
+# `just duplicate-code-check` fails on a block of more than this many lines
+# that's in two places. Lower it as the duplicates go, so new copies can't come back.
+[tool.repoutils.duplicate-code]
+min-similarity-lines = 20
 
 # The strings `repoutils added-strings` points out when a PR adds them, as
 # coding agents often add them where they aren't needed. Regexes, so that a

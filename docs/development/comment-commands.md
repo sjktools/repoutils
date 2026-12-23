@@ -50,6 +50,7 @@ So only `fix-push.yml`'s path rule keeps a bundle from changing the workflows th
 `repoutils autofix <PR>` starts a fix run as the comment does, for a caller that wants to start the workflow directly and wait for the result.
 It finds the push run that GitHub starts by `fix-push.yml`'s run name, which names the fix run.
 So keep the command and the workflow in step.
+`tests/test_autofix_workflows.py` checks that the run names of `fix.yml`, `fix-push.yml` and `autofix-comment.yml` are the ones that `autofix_runs.py` parses or builds, and that `fix.yml` and `fix-push.yml` declare the inputs that `autofix_start.py` starts them with.
 If the fix run was started by `github-actions[bot]`, or no push run appears within two minutes, the command starts `fix-push.yml` on `main` itself.
 `fix-push.yml` runs one at a time for each fix run.
 So if GitHub's own push run also turns up late, the second run finds the fixes pushed and stops without a comment.

@@ -185,6 +185,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         "Upgrade issues",
         ("downstream-upgrade-issues",),
         DOWNSTREAMS,
+        source=DOWNSTREAMS_SOURCE,
         jobs=("upgrade-issues",),
     ),
     Workflow(

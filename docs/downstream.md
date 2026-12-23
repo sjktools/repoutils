@@ -237,8 +237,12 @@ To set up the workflow for another package:
      The actions run `repoutils` from their own commit, and need only that file of the upstream project.
      Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
    - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
-4. Set the `DOWNSTREAM_REPOS` variable, and list it in the `actions` list of `[tool.repoutils.variables]`.
-5. Create a `downstream` environment that only the default branch can deploy to, and store the `DOWNSTREAM_TOKEN` secret in it.
+4. Copy [`upgrade-issues.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/upgrade-issues.yml) from `repoutils`, and change the copy:
+   - Replace `uses: $/.github/actions/downstream-upgrade-issues` with `uses: sjktools/repoutils/.github/actions/downstream-upgrade-issues@<tag>`.
+   - Remove the `Checkout repoutils' source` step, because the action needs no checkout.
+   - If the default branch of the package is not `main`, change `refs/heads/main` in the `if` of the job to that branch.
+5. Set the `DOWNSTREAM_REPOS` variable, and list it in the `actions` list of `[tool.repoutils.variables]`.
+6. Create a `downstream` environment that only the default branch can deploy to, and store the `DOWNSTREAM_TOKEN` secret in it.
    `repoutils environments` and `repoutils secrets` can check both, if `[tool.repoutils.environments]` and `[tool.repoutils.secrets]` list them (see [Environments](github-settings.md#environments) and [Secrets](secrets.md#secrets)).
    The token needs the Contents `write` and Pull requests `write` permissions on each downstream repository.
    It also needs the Actions `write` permission, so that `downstream finish` can re-run failed jobs.
@@ -248,4 +252,4 @@ To set up the workflow for another package:
    It also needs the Workflows `write` permission on each downstream repository where the pull request changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses the actions of the package.
    A fine-grained token has one resource owner, so downstream repositories of a second owner need a second token.
    For each owner, use a copy of the workflow with its own variable, environment and token.
-6. In each downstream project, tell Dependabot to ignore the package, so that only the workflow bumps it.
+7. In each downstream project, tell Dependabot to ignore the package, so that only the workflow bumps it.

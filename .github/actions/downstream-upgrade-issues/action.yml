@@ -2,8 +2,9 @@ name: Downstream upgrade issues
 description: >-
   Makes sure that each downstream repository has an open upgrade issue for
   this package, with `repoutils downstream upgrade-issues`, creating the
-  label and the issue where they are missing, or with list only lists the
-  open ones. Writes the list to the step summary, and uploads the step
+  label and the issue where they are missing. With list set to true, it
+  creates nothing, and reports each downstream's open upgrade issues, or that
+  it has none. Writes the report to the step summary, and uploads the step
   summary as the artifact step-summaries-<job>.
 
 # The job of an Upgrade issues workflow (see docs/downstream.md), in an

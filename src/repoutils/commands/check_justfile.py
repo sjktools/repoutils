@@ -16,7 +16,7 @@ always come from the current directory's ``pyproject.toml``, even with
 - an ``eager`` assignment runs ``repoutils git-config-setup`` with ``shell()``,
   so every recipe run sets up the repository's local Git config.
 - no such assignment runs ``uv run`` without ``--frozen``, ``--locked``,
-  ``--no-project`` or ``--no-sync`` in the same shell command, through the ``repoutils`` variable or
+  ``--no-project`` or ``--no-sync``, through the ``repoutils`` variable or
   not, as just evaluates it before any recipe, and ``uv run`` would update a
   stale ``uv.lock`` before ``lock-check`` checks it.
 - ``.git-blame-ignore-revs`` exists next to the justfile, as
@@ -61,6 +61,7 @@ import argparse
 import itertools
 import json
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -146,9 +147,10 @@ class Justfile:
 # and a string that runs it all by itself.
 _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
-# `uv run` and the rest of its shell command, and the options that stop it updating uv.lock.
-_UV_RUN_RE = re.compile(r"\buv[ \t]+run(?:[ \t][^;&|\n]*)?(?=[;&|\n]|$)")
-_NO_LOCK_UPDATE_RE = re.compile(r"(?<!\S)--(frozen|locked|no-project|no-sync)(?!\S)")
+# The options that stop `uv run` updating uv.lock, each with the option that undoes it, if any.
+_NO_LOCK_UPDATE = {"--frozen": "--no-frozen", "--locked": "--no-locked", "--no-project": None, "--no-sync": None}
+# The characters that end a shell command, for shlex, which also splits on them.
+_COMMAND_ENDS = "();<>|&\n"
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
 _ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
 # A recipe line that is a shell comment, after any of just's `@` and `-` prefixes.
@@ -201,14 +203,67 @@ def _text(expression: Any, values: dict[str, Any], seen: frozenset[str] = frozen
 def updates_lock(value: Any, values: dict[str, Any]) -> bool:
     """Whether an assignment's value that runs ``shell()`` runs ``uv run`` in a way that can update ``uv.lock``.
 
-    It can unless ``--frozen``, ``--locked``, ``--no-project`` or ``--no-sync``
-    follows each ``uv run`` in the same shell command (up to the next ``;``,
-    ``&``, ``|`` or line break), as text or in the value of a variable it uses.
+    It reads the command, with the value of each variable it uses, as the
+    shell would split it into words, without comments. Each shell command
+    that runs ``uv run`` can update it, unless
+    one of its words after ``uv`` is ``--frozen``, ``--locked``,
+    ``--no-project`` or ``--no-sync``, and no later ``--no-frozen`` or
+    ``--no-locked`` undoes it. A command it can't split counts as running no
+    ``uv run``.
     """
     if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
         return False
-    command = _text(value[2], values)
-    return any(not _NO_LOCK_UPDATE_RE.search(run[0]) for run in _UV_RUN_RE.finditer(command))
+    return any(_run_updates_lock(words) for words in _shell_commands(_text(value[2], values)))
+
+
+def _shell_commands(text: str) -> list[list[str]]:
+    """The words of each shell command in text, as the shell splits it, or none if it can't be split."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=_COMMAND_ENDS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    try:
+        for token in lexer:
+            if token and all(char in _COMMAND_ENDS for char in token):
+                commands.append([])
+            else:
+                commands[-1].append(token)
+    except ValueError:
+        return []
+    return commands
+
+
+def _is_run(words: list[str]) -> bool:
+    """Whether uv's subcommand, in the words that follow ``uv``, is ``run``.
+
+    A word that follows an option may be the option's value, such as the
+    directory in ``uv --directory d run``, so it is skipped.
+    """
+    previous = ""
+    for word in words:
+        if word == "run":
+            return True
+        if not word.startswith("-") and not previous.startswith("-"):
+            return False
+        previous = word
+    return False
+
+
+def _run_updates_lock(words: list[str]) -> bool:
+    """Whether a shell command's words run ``uv run`` without an option that stops it updating uv.lock."""
+    # Skip the variables the command sets, such as PYTHONPATH=src.
+    while words and "=" in words[0] and not words[0].startswith("-"):
+        words = words[1:]
+    if not words or words[0].rsplit("/", 1)[-1] != "uv" or not _is_run(words[1:]):
+        return False
+    safe: set[str] = set()
+    for word in words[1:]:
+        if word == "--":
+            break
+        if word in _NO_LOCK_UPDATE:
+            safe.add(word)
+        safe -= {option for option, undo in _NO_LOCK_UPDATE.items() if undo == word}
+    return not safe
 
 
 def runs_actions_lock(body: Any) -> bool:

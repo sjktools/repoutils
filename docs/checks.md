@@ -224,8 +224,8 @@ eager _ := shell('uv run --frozen --only-group repoutils repoutils git-config-se
 
 It does not run the `repoutils` variable, because adding `--frozen` to that variable would also change the recipes that use it after they update the lock, such as `requirements-fix`.
 
-The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` without one of those four options in the same shell command, up to the next `;`, `&`, `|` or line break.
-The command reads the command with the value of each variable that it uses, such as `repoutils`.
+The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` without one of those four options in the same shell command, or when a later `--no-frozen` or `--no-locked` undoes the option.
+The command reads the command with the value of each variable that it uses, such as `repoutils`, and splits it into words and shell commands as the shell does, without comments.
 So a `repoutils` variable with `uv run --no-project`, as in the justfile of repoutils itself, passes.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.

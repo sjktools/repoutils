@@ -389,6 +389,7 @@ def _shell(*parts: object) -> list[object]:
         # An option must be a word of its own.
         (_shell("uv run --frozen-x repoutils git-config-setup"), {}, True),
         (_shell("uv run repoutils git-config-setup --no-frozen"), {}, True),
+        (_shell("uv run --frozen=x repoutils git-config-setup"), {}, True),
         (_shell("repoutils git-config-setup"), {}, False),
         # Each `uv run` needs its own option, before the next shell command.
         (_shell("echo --frozen; uv run repoutils git-config-setup"), {}, True),
@@ -397,6 +398,25 @@ def _shell(*parts: object) -> list[object]:
         (_shell("uv run --frozen true | uv run repoutils git-config-setup"), {}, True),
         (_shell("uv run\nuv run --frozen repoutils git-config-setup"), {}, True),
         (_shell("uv run"), {}, True),
+        # Words as the shell splits them: quotes, comments, global options, variables set, overrides.
+        (_shell('uv run "--frozen" repoutils git-config-setup'), {}, False),
+        (_shell("uv run repoutils git-config-setup # add --frozen"), {}, True),
+        (_shell("uv --quiet run repoutils git-config-setup"), {}, True),
+        (_shell("uv --quiet run --frozen repoutils git-config-setup"), {}, False),
+        (_shell("/usr/bin/uv run repoutils git-config-setup"), {}, True),
+        (_shell("PYTHONPATH=src uv run repoutils git-config-setup"), {}, True),
+        (_shell("uv run --frozen --no-frozen repoutils git-config-setup"), {}, True),
+        (_shell("uv run --no-frozen --frozen repoutils git-config-setup"), {}, False),
+        (_shell("uv run --locked --no-locked --no-sync repoutils git-config-setup"), {}, False),
+        (_shell("uv run -- --frozen git-config-setup"), {}, True),
+        (_shell("(uv run repoutils git-config-setup)"), {}, True),
+        (_shell("uvx repoutils git-config-setup --frozen"), {}, False),
+        (_shell("uv tool run repoutils git-config-setup"), {}, False),
+        (_shell("uv --directory d run repoutils git-config-setup"), {}, True),
+        (_shell("uv --quiet"), {}, False),
+        (_shell("uv tool install x; uv run --frozen repoutils git-config-setup"), {}, False),
+        # It can't split an unclosed quote.
+        (_shell("uv run 'repoutils git-config-setup"), {}, False),
         (_shell("uvx run repoutils git-config-setup"), {}, False),
         # Through the repoutils variable, and a variable that it uses.
         (SETUP_VALUE, {"repoutils": "uv run --only-group repoutils repoutils"}, True),

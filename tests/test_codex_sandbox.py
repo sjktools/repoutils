@@ -240,7 +240,7 @@ def test_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, 
 
 
 def test_missing_microsandbox(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="Required executable not found: .*missing-msb"):
+    with pytest.raises(RuntimeError, match=r"Required executable not found: .*missing-msb"):
         issue_agent.run_agent(
             tmp_path,
             "prompt",

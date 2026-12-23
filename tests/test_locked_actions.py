@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -257,7 +258,7 @@ def test_a_build_info_that_record_lists_must_exist(project: Path) -> None:
     site_dir = project.parent / "site"
     install(site_dir, "example-tool", "1.2.0", info={"commit": COMMIT, "dirty": False})
     (site_dir / "example_tool/build_info.json").unlink()
-    with pytest.raises(LockError, match="build_info.json can't be read"):
+    with pytest.raises(LockError, match=re.escape("build_info.json can't be read")):
         check(project, site(project))
 
 
@@ -276,7 +277,7 @@ def test_two_build_infos_are_an_error(project: Path) -> None:
     (site_dir / "other/build_info.json").write_text("{}")
     with (site_dir / "example_tool-1.2.0.dist-info/RECORD").open("a") as record:
         record.write("other/build_info.json,,\n")
-    with pytest.raises(LockError, match="more than one build_info.json"):
+    with pytest.raises(LockError, match=re.escape("more than one build_info.json")):
         check(project, site(project))
 
 

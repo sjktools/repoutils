@@ -88,11 +88,18 @@ def test_wheel_with_a_command(project: Path) -> None:
     assert runner.calls[1:] == [uv(source, "mp", "--version"), uv(source, "mp", "--help"), uv(source, "mp", "version")]
 
 
-def test_wheel_with_uncommitted_changes(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wheel_with_uncommitted_changes(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(check_install, "head_commit", lambda directory: (COMMIT, True))
     line = (0, "my-pkg 1.2.0 (0123456789ab with uncommitted changes)\n")
     assert check_install.main(Path("dist"), version_line=True, runner=FakeRunner(probe(dirty=True), line)) == 0
+    capsys.readouterr()
+    # A wheel built from the clean commit doesn't match a checkout with uncommitted changes.
     assert check_install.main(Path("dist"), runner=FakeRunner(probe(dirty=False))) == 1
+    assert capsys.readouterr().out.endswith(
+        f"::error::dist/{WHEEL} was built from {COMMIT}, but this checkout has {COMMIT} with uncommitted changes\n"
+    )
 
 
 @pytest.mark.parametrize(

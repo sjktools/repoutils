@@ -230,11 +230,15 @@ def test_check_fail_on_unexpected(
     assert _run(tmp_path, monkeypatch, gh, ["check", "--fail-on-unexpected", "--exit-zero"]) == 0
 
 
-def test_check_fail_on_unexpected_ignores_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_fail_on_unexpected_ignores_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     config = '[tool.repoutils.environments."GitHub-Pages"]\n'
-    assert _run(tmp_path, monkeypatch, FakeGitHub([_env("github-pages")]), ["check", "--fail-on-unexpected"]) != 0
+    assert _run(tmp_path, monkeypatch, FakeGitHub([_env("github-pages")]), ["check", "--fail-on-unexpected"]) == 1
+    assert "github-pages: not defined in pyproject.toml\n" in capsys.readouterr().out
     gh = FakeGitHub([_env("github-pages")])
     assert _run(tmp_path, monkeypatch, gh, ["check", "--fail-on-unexpected"], config) == 0
+    assert "not defined" not in capsys.readouterr().out
 
 
 def test_ensure_creates_and_updates(

@@ -30,10 +30,7 @@ def _standard_justfile(
     if include_setup:
         parts.append(SETUP)
     for recipe in render.standard():
-        if override and recipe.name in override:
-            text = override[recipe.name]
-        else:
-            text = render.text(recipe)
+        text = override[recipe.name] if override and recipe.name in override else render.text(recipe)
         if not include_var:
             text = text.replace("{{ repoutils }}", "uv run repoutils")
         parts.append(text)

@@ -21,7 +21,7 @@ def run_gh(args: list[str]) -> str:
     """Run a gh CLI command and return its stdout."""
     try:
         result = subprocess.run(
-            ["gh"] + args,
+            ["gh", *args],
             capture_output=True,
             text=True,
             check=True,
@@ -58,8 +58,21 @@ def find_open_pr(gh_repo: str, head_branch: str, base_branch: str) -> str | None
     Raises subprocess.CalledProcessError or ValueError if the lookup itself fails, so a failure isn't taken for "none".
     """
     out = subprocess.run(
-        ["gh", "pr", "list", "--repo", gh_repo, "--head", head_branch, "--base", base_branch]
-        + ["--state", "open", "--json", "url"],
+        [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            gh_repo,
+            "--head",
+            head_branch,
+            "--base",
+            base_branch,
+            "--state",
+            "open",
+            "--json",
+            "url",
+        ],
         capture_output=True,
         text=True,
         check=True,
@@ -191,7 +204,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Creating new draft PR from '{head_branch}' into '{base_branch}'...")
     try:
         new_pr_url = subprocess.run(
-            ["gh"] + create_args(pr_data, gh_repo),
+            ["gh", *create_args(pr_data, gh_repo)],
             input=pr_data.get("body") or "",
             capture_output=True,
             text=True,

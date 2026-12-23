@@ -207,9 +207,7 @@ def fix(root: Path) -> FixResult:
             continue
         outdated = [use for use in uses if use.ref != newest]
         workflow_outdated = [use for use in outdated if not use.file.startswith(".github/actions/")]
-        for use in outdated:
-            if use.file.startswith(".github/actions/"):
-                updates.append((use, newest))
+        updates.extend((use, newest) for use in outdated if use.file.startswith(".github/actions/"))
         if workflow_outdated:
             where = ", ".join(f"{use.where} ({use.ref})" for use in workflow_outdated)
             skipped.append(f"skipping {action} in workflow files (update to {newest} by hand): {where}")

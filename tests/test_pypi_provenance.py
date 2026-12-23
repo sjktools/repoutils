@@ -1,6 +1,7 @@
 import email.message
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -116,7 +117,7 @@ def test_check_testpypi(pypi: Callable[[Answers], list[str]], capsys: pytest.Cap
     assert asked[-1] == sdist
     assert "TestPyPI has no pkg 1.0.dev2 yet" in capsys.readouterr().err
     pypi({f"{index}/pypi/pkg/1.0.dev2/json": [release("pkg-1.0.dev2.tar.gz")], sdist: [404]})
-    with pytest.raises(RuntimeError, match="TestPyPI has no provenance for pkg-1.0.dev2.tar.gz"):
+    with pytest.raises(RuntimeError, match=re.escape("TestPyPI has no provenance for pkg-1.0.dev2.tar.gz")):
         pypi_provenance.check("pkg", "1.0.dev2", "owner/repo", index)
 
 

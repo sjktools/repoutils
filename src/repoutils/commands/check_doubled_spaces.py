@@ -99,8 +99,10 @@ def main(paths: list[str] | None = None, *, fix: bool = False, allow_after_sente
             collapsed += count
             continue
         lines = text.splitlines()
-        for number in doubled_spaces(text, allow_after_sentence=allow_after_sentence):
-            failures.append(f"{path}:{number}: {lines[number - 1].strip()}")
+        failures.extend(
+            f"{path}:{number}: {lines[number - 1].strip()}"
+            for number in doubled_spaces(text, allow_after_sentence=allow_after_sentence)
+        )
     if failures:
         print("Doubled spaces check failed:" if not fix else "Doubled spaces fix failed:")
         for failure in failures:

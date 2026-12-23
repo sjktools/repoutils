@@ -512,9 +512,14 @@ def test_fetch_plan_state(monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[tuple[dict[str, Any], str]] = []
 
         def fake_graphql(
-            query: str, variables: dict[str, Any], token: str, *, _payload: dict[str, Any] = payload
+            query: str,
+            variables: dict[str, Any],
+            token: str,
+            *,
+            _payload: dict[str, Any] = payload,
+            _seen: list[tuple[dict[str, Any], str]] = seen,
         ) -> dict[str, Any]:
-            seen.append((variables, token))
+            _seen.append((variables, token))
             return _payload
 
         monkeypatch.setattr(github, "graphql", fake_graphql)

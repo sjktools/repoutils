@@ -54,6 +54,7 @@ bad.
 """
 
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -158,7 +159,7 @@ def _runs_command(parts: list[Any], command_re: re.Pattern[str], args_re: re.Pat
         return True
     return any(
         first == ["variable", VARIABLE] and isinstance(second, str) and args_re.match(second)
-        for first, second in zip(parts, parts[1:], strict=False)
+        for first, second in itertools.pairwise(parts)
     )
 
 
@@ -426,7 +427,7 @@ def extras(justfile: Justfile, settings: Settings) -> list[str]:
         if len(recipes) == 1:
             covered |= recipes
         else:
-            maybe.update({path: name for path in recipes})
+            maybe.update(dict.fromkeys(recipes, name))
     found: list[str] = []
     for path in sorted(set(justfile.recipes) - covered):
         recipe = BY_NAME.get(path)

@@ -70,11 +70,12 @@ def main(cwd: Path = Path()) -> int:
         ensure_setting(root, "blame.ignoreRevsFile", f":(optional){IGNORE_REVS}")
     elif (root / IGNORE_REVS).is_file():
         ensure_setting(root, "blame.ignoreRevsFile", IGNORE_REVS)
-    elif _current(root, "blame.ignoreRevsFile") in (IGNORE_REVS, f":(optional){IGNORE_REVS}"):
-        # Older Git's blame fails on a missing file, so drop the setting this
-        # set when the file existed (or a newer Git did).
-        if _write(root, "--unset", "blame.ignoreRevsFile"):
-            print("INFO: Unset local repo git config setting 'blame.ignoreRevsFile'", file=sys.stderr)
+    # Older Git's blame fails on a missing file, so drop the setting this
+    # set when the file existed (or a newer Git did).
+    elif _current(root, "blame.ignoreRevsFile") in (IGNORE_REVS, f":(optional){IGNORE_REVS}") and _write(
+        root, "--unset", "blame.ignoreRevsFile"
+    ):
+        print("INFO: Unset local repo git config setting 'blame.ignoreRevsFile'", file=sys.stderr)
     return 0
 
 

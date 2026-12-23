@@ -140,13 +140,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow(
         "claude.yml",
         "Claude Code",
-        ("claude-route", "claude-self-test-prompt", "post-comment"),
+        ("claude-route", "claude-self-test-prompt", "claude-code", "post-comment"),
         jobs=("route", "claude", "self-test-report"),
     ),
     Workflow(
         "claude-code-review.yml",
         "Claude Code Review",
-        ("claude-route", "claude-self-test-prompt", "post-comment"),
+        ("claude-route", "claude-self-test-prompt", "claude-code", "post-comment"),
         jobs=("route", "claude-review"),
     ),
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),
@@ -180,6 +180,14 @@ WORKFLOWS: tuple[Workflow, ...] = (
         DOWNSTREAMS,
         source=DOWNSTREAMS_SOURCE,
         jobs=("plan", "bump", "push", "finish"),
+    ),
+    Workflow(
+        "upgrade-issues.yml",
+        "Upgrade issues",
+        ("downstream-upgrade-issues",),
+        DOWNSTREAMS,
+        source=DOWNSTREAMS_SOURCE,
+        jobs=("upgrade-issues",),
     ),
     Workflow(
         "bump-github-releases.yml",

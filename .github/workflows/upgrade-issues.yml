@@ -1,0 +1,64 @@
+name: Upgrade issues
+
+# Makes sure that each downstream repository that the DOWNSTREAM_REPOS
+# variable names has an open upgrade issue for this package, with `repoutils
+# downstream upgrade-issues`, creating the upgrade:<name> label and the issue
+# where they are missing. With the list input, it creates nothing, and only
+# lists the open upgrade issues. Either way, it writes the list to the step
+# summary, and uploads it as the artifact step-summaries-upgrade-issues, as
+# GitHub's API doesn't serve step summaries.
+#
+# It's a workflow so that a session that can start a workflow but can't read
+# the Actions variables or reach the downstreams can still run the command
+# (see docs/downstream.md). Run it from main.
+#
+# DOWNSTREAM_TOKEN, which lives in the downstream environment that only main
+# can deploy to, does the writing, so it needs Issues write on each downstream
+# (with list, Issues read).
+on:
+  workflow_dispatch:
+    inputs:
+      list:
+        description: "Create nothing, and only list the open upgrade issues"
+        type: boolean
+        default: false
+
+# One run at a time, so two runs never create an issue each. queue: max
+# keeps every waiting run, as a later run, which may only list, would
+# otherwise replace one that was waiting to create.
+concurrency:
+  group: upgrade-issues
+  cancel-in-progress: false
+  queue: max
+
+permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  upgrade-issues:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: downstream
+    # DOWNSTREAM_TOKEN does the writing.
+    permissions:
+      contents: read
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repoutils' source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/actions/downstream-upgrade-issues/
+            /src/repoutils/
+          sparse-checkout-cone-mode: false
+
+      - name: Make sure each downstream has an upgrade issue
+        uses: $/.github/actions/downstream-upgrade-issues
+        with:
+          repositories: ${{ vars.DOWNSTREAM_REPOS }}
+          token: ${{ secrets.DOWNSTREAM_TOKEN }}
+          list: ${{ inputs.list }}

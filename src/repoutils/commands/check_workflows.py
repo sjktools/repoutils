@@ -48,7 +48,7 @@ features``: ``pypi-publication`` adds ``publish-pypi.yml``,
 the ``release-tag`` action in ``ci.yml``, and ``screenshots`` adds the
 ``post-screenshots`` action and the ``screenshots`` and ``post-screenshots``
 jobs in ``ci.yml``, and ``downstreams`` adds
-``bump-downstream.yml``. A project with a table in
+``bump-downstream.yml`` and ``upgrade-issues.yml``. A project with a table in
 ``[tool.repoutils.github-releases]`` needs ``bump-github-releases.yml``, which
 bumps every table's pins. ``pypi-publication`` also adds the ``release`` job
 in ``ci.yml``. ``[tool.repoutils.workflows]`` lists the standard workflows

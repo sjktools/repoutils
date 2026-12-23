@@ -147,12 +147,9 @@ jobs:
 
       # GH_TOKEN is the job's read-only token, which is all gh actions-lock
       # needs to verify each locked commit against the action's repository.
-      # On a PR, blame-ignore-revs-check checks against the base branch, as a
-      # commit from the PR itself is lost when the PR is squash-merged.
       - name: Run checks
         env:
           GH_TOKEN: ${{ github.token }}
-          BLAME_IGNORE_REVS_TARGET: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
         run: just check
 
       - name: Build package

@@ -15,8 +15,8 @@ such assignment, or has one that can update ``uv.lock``.
 
 A test checks that repoutils' own justfile has every recipe's text, and
 ``SETUP_COMMENT``, so the standard and that justfile stay in step. Its eager
-assignment runs the ``repoutils`` variable instead, which uses
-``--no-project``, as repoutils has no ``repoutils`` dependency group.
+assignment runs ``uv run --frozen --no-dev`` instead, as repoutils has no
+``repoutils`` dependency group.
 """
 
 from dataclasses import dataclass
@@ -393,9 +393,9 @@ prose-check:
     _recipe(
         "blame-ignore-revs-check",
         """
-# Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else HEAD; CI passes a PR's base, as a PR's own commits are lost when it's squash-merged)
-blame-ignore-revs-check target=env("BLAME_IGNORE_REVS_TARGET", "HEAD"):
-    uv run repoutils check-blame-ignore-revs {{ quote(target) }}
+# Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else a PR's base, as a PR's own commits are lost when it's squash-merged, else HEAD)
+blame-ignore-revs-check target="":
+    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
 """,
     ),
     _recipe(

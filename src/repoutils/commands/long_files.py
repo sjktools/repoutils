@@ -289,7 +289,7 @@ def main(argv: list[str]) -> int:
     def go() -> int:
         config = load_config(cwd / "pyproject.toml")
         if args.base is None:
-            args.base = f"origin/{os.environ.get('GITHUB_BASE_REF') or repoutils_config.default_branch(cwd)}"
+            args.base = repoutils_config.compare_base(cwd)
         report = find_long_files(cwd, config, args.base or None)
         commit = args.commit or _git(cwd, "rev-parse", "HEAD").strip()
         repo = args.repo

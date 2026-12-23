@@ -1,3 +1,4 @@
+import re
 import subprocess
 import urllib.error
 from email.message import Message
@@ -45,7 +46,7 @@ def test_bumped(level: str, new: str) -> None:
 
 @pytest.mark.parametrize("version", ["1.2", "1.2.3.dev1", "v1.2.3"])
 def test_bumped_refuses_other_forms(version: str) -> None:
-    with pytest.raises(ValueError, match="isn't of the form X.Y.Z"):
+    with pytest.raises(ValueError, match=re.escape("isn't of the form X.Y.Z")):
         bump_version.bumped(version, "patch")
 
 

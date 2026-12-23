@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from repoutils import toml_merge
@@ -176,7 +178,7 @@ def test_each_dependency_array_merges_by_name(path: tuple[str, ...]) -> None:
 
 
 def test_other_string_arrays_keep_their_order() -> None:
-    with pytest.raises(toml_merge.TomlConflict, match="both sides changed tool.pytest.addopts"):
+    with pytest.raises(toml_merge.TomlConflict, match=re.escape("both sides changed tool.pytest.addopts")):
         toml_merge.semantic_merge(
             {"tool": {"pytest": {"addopts": ["-a"]}}},
             {"tool": {"pytest": {"addopts": ["-a", "b"]}}},
@@ -195,7 +197,7 @@ def test_nan_equals_itself() -> None:
 
 
 def test_arrays_with_duplicate_names_compare_as_arrays() -> None:
-    with pytest.raises(toml_merge.TomlConflict, match="both sides changed dependency-groups.dev"):
+    with pytest.raises(toml_merge.TomlConflict, match=re.escape("both sides changed dependency-groups.dev")):
         toml_merge.semantic_merge(_groups("a", "a"), _groups("a", "a", "b"), _groups("a", "a", "c"))
 
 

@@ -53,9 +53,7 @@ def _line_ignored(line: str) -> bool:
         return True
     if stripped.startswith("|"):
         return True
-    if stripped.startswith("<") and stripped.endswith(">"):
-        return True
-    return False
+    return stripped.startswith("<") and stripped.endswith(">")
 
 
 def _problems(text: str) -> list[tuple[int, str]]:

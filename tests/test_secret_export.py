@@ -1,6 +1,7 @@
 import argparse
 import base64
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -88,7 +89,7 @@ def test_pick_key() -> None:
     assert secret_export.pick_key("alice", ED25519_FP, KEYS) == ED25519
     with pytest.raises(ValueError, match=r"none of the keys at https://github.com/alice.keys has the fingerprint"):
         secret_export.pick_key("alice", "SHA256:" + "A" * 43, KEYS)
-    with pytest.raises(ValueError, match="is sk-ssh-ed25519@openssh.com, which age can't encrypt to"):
+    with pytest.raises(ValueError, match=re.escape("is sk-ssh-ed25519@openssh.com, which age can't encrypt to")):
         secret_export.pick_key("alice", SK_FP, KEYS)
 
 
@@ -156,7 +157,7 @@ def test_encrypt_failure_keeps_an_earlier_file(tmp_path: Path, monkeypatch: pyte
 
 
 def test_encrypt_without_age(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="can't run .*missing-age: install age"):
+    with pytest.raises(ValueError, match=r"can't run .*missing-age: install age"):
         secret_export.encrypt(str(tmp_path / "missing-age"), ["age1abc"], b"plain", tmp_path / "out.age")
     assert list(tmp_path.iterdir()) == []
 

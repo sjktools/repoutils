@@ -5,6 +5,7 @@ It reads Markdown the way a README uses it, by line and by regular expression,
 not as a full CommonMark parser.
 """
 
+import itertools
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -316,7 +317,7 @@ def _split(block: list[tuple[int, str]], in_list: bool) -> Iterator[Sentence]:
         for boundary in _BOUNDARY_RE.finditer(hidden)
         if boundary[1].isupper() or boundary[1].isdigit()
     }
-    for (line_start, _), (next_start, _) in zip(starts, starts[1:], strict=False):
+    for (line_start, _), (next_start, _) in itertools.pairwise(starts):
         if _LINE_END_RE.search(hidden[line_start : next_start - 1]):
             gaps.add((next_start - 1, next_start))
     begin = 0

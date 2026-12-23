@@ -167,10 +167,8 @@ class JsonRpcClient:
 def _shutdown_process(proc: subprocess.Popen[bytes]) -> None:
     for stream in (proc.stdin, proc.stdout, proc.stderr):
         if stream is not None:
-            try:
+            with contextlib.suppress(OSError):
                 stream.close()
-            except OSError:
-                pass
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -280,10 +278,8 @@ def _format_window(label: str, window: dict[str, Any]) -> str | None:
         parts.append(f"{used}% used")
     resets_at = window.get("resetsAt")
     if _is_number(resets_at):
-        try:
+        with contextlib.suppress(OverflowError, OSError, ValueError):
             parts.append(f"resets {_format_timestamp(resets_at)}")
-        except (OverflowError, OSError, ValueError):
-            pass
     if not parts:
         return None
     mins = window.get("windowDurationMins")

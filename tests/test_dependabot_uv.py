@@ -23,6 +23,7 @@ LINE = (
     "2026-11-17T01:44:54.9481977Z 2026/11/17 01:44:54 INFO <job_1710872725> "
     "Package manager uv, Info : uv 0.13.7 (x86_64-unknown-linux-gnu)\n"
 )
+LINE_BYTES = LINE.encode()
 Install = Callable[["FakeGitHub"], "FakeGitHub"]
 PYPROJECT = '[tool.uv]\nrequired-version = ">=0.13.7"\n'
 
@@ -50,7 +51,7 @@ class FakeGitHub:
         workflows: list[dict[str, Any]] | None = None,
         runs: list[dict[str, Any]] | None = None,
         jobs: list[dict[str, Any]] | None = None,
-        log: bytes | urllib.error.HTTPError = LINE.encode(),
+        log: bytes | urllib.error.HTTPError = LINE_BYTES,
     ) -> None:
         self.lists: dict[str, tuple[str, list[dict[str, Any]]]] = {
             WORKFLOWS: (

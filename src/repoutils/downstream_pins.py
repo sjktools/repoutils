@@ -171,7 +171,9 @@ def stale(root: Path, package: str, version: str) -> list[Pin]:
         try:
             old = release_versions.release_key(pin.version)
         except ValueError:
-            raise RuntimeError(f"{path} {pin.where} has {pin.requirement!r}, which bump can't move, so bump it by hand")
+            raise RuntimeError(
+                f"{path} {pin.where} has {pin.requirement!r}, which bump can't move, so bump it by hand"
+            ) from None
         if old > new:
             raise RuntimeError(
                 f"{path} {pin.where} has {pin.requirement!r}, newer than {version}, and bump never lowers a pin"

@@ -512,10 +512,19 @@ def test_inspect_bad_levels_fails(
     assert "$SECRET_NAMES isn't JSON" in capsys.readouterr().err
 
 
-def test_inspect_exit_zero_forgives_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_inspect_exit_zero_forgives_problems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     api = FakeAPI({("/user", CLASSIC): _http_error(401), ("/user", FINE): _http_error(401)})
     values = {"CLASSIC": CLASSIC, "FINE": FINE}
     assert _inspect(tmp_path, monkeypatch, values, ["--exit-zero"], api) == 0
+    # It still reports the problems it forgives.
+    rejected = "GitHub rejects it (HTTP 401): it has expired, or been revoked, or is wrong"
+    out = capsys.readouterr().out
+    assert f"CLASSIC: {rejected}\nFINE: {rejected}\n" in out
+    assert out.endswith("2 problem(s) with the 3 secret(s) pyproject.toml lists for this job.\n")
+    summary = (tmp_path / "summary.md").read_text()
+    assert f"### Problems\n\n- `CLASSIC`: {rejected}\n- `FINE`: {rejected}\n" in summary
 
 
 def test_inspect_error_fails_with_exit_zero(
@@ -529,7 +538,9 @@ def test_inspect_error_fails_with_exit_zero(
     assert "### Errors\n\n- `CLASSIC`: HTTP 502 from GET /user\n" in (tmp_path / "summary.md").read_text()
 
 
-def test_inspect_expires_within(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_inspect_expires_within(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     expiry = {"GitHub_Authentication_Token_Expiration": "2026-12-15 00:00:00 UTC"}
     api = FakeAPI(
         {
@@ -539,7 +550,14 @@ def test_inspect_expires_within(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     )
     values = {"CLASSIC": CLASSIC, "FINE": FINE}
     assert _inspect(tmp_path, monkeypatch, values, [], api) == 0
+    assert capsys.readouterr().out.endswith("Inspected 3 secret(s), with no problems.\n")
     assert _inspect(tmp_path, monkeypatch, values, ["--expires-within", "31"], api) == 1
+    # It fails because both tokens expire within 31 days, and for nothing else.
+    out = capsys.readouterr().out
+    expiring = "expires in 30 day(s), on 2026-12-15"
+    assert f"CLASSIC: {expiring}\nFINE: {expiring}\n2 problem(s) with the 3 secret(s)" in out
+    summary = (tmp_path / "summary.md").read_text()
+    assert summary.endswith(f"### Problems\n\n- `CLASSIC`: {expiring}\n- `FINE`: {expiring}\n\n")
 
 
 @pytest.mark.parametrize(

@@ -112,15 +112,17 @@ def _wheel_filename(package_name: str, wheel: dict[str, Any]) -> str:
 
 def _disallowed_wheels(lock: dict[str, Any], platforms: Platforms = Platforms()) -> list[tuple[str, str, str]]:
     """``(package, wheel filename, platform tag)`` for each of *lock*'s wheels for an UNSUPPORTED platform."""
-    disallowed = []
+    disallowed: list[tuple[str, str, str]] = []
     packages: list[dict[str, Any]] = lock.get("package", [])
     for package in packages:
         wheels: list[dict[str, Any]] = package.get("wheels", [])
         for wheel in wheels:
             filename = _wheel_filename(package["name"], wheel)
-            for platform in _wheel_platforms(filename):
-                if _classify_tag(platform, platforms) == PlatformClassification.UNSUPPORTED:
-                    disallowed.append((package["name"], filename, platform))
+            disallowed.extend(
+                (package["name"], filename, platform)
+                for platform in _wheel_platforms(filename)
+                if _classify_tag(platform, platforms) == PlatformClassification.UNSUPPORTED
+            )
     return disallowed
 
 

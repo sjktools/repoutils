@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -103,7 +104,9 @@ def test_target() -> None:
     assert downstream_actions.target("0.4.0", None) == "v0.4.0"
     assert downstream_actions.target("0.4.1.dev5", COMMIT) == COMMIT
     assert downstream_actions.target("0.4.1.dev5", None) is None
-    with pytest.raises(ValueError, match="is a release, so the upstream's actions move to v0.4.0, not to a commit"):
+    with pytest.raises(
+        ValueError, match=re.escape("is a release, so the upstream's actions move to v0.4.0, not to a commit")
+    ):
         downstream_actions.target("0.4.0", COMMIT)
     for commit in ("abc", COMMIT.upper(), COMMIT + "0", "main"):
         with pytest.raises(ValueError, match="isn't a full commit hash"):
@@ -123,12 +126,12 @@ def test_move_to_a_commit(root: Path) -> None:
 
 def test_stale_refuses_a_newer_tag_than_a_dev_version(root: Path) -> None:
     (root / ".github/actions/z/action.yml").write_text(ACTION.replace("v0.3.0", "v0.4.1"))
-    with pytest.raises(RuntimeError, match="newer than 0.4.1.dev5, and bump never lowers a ref"):
+    with pytest.raises(RuntimeError, match=re.escape("newer than 0.4.1.dev5, and bump never lowers a ref")):
         downstream_actions.stale(root, "u/up", "0.4.1.dev5", COMMIT)
 
 
 def test_stale_needs_a_ref_for_a_dev_version(root: Path) -> None:
-    with pytest.raises(RuntimeError, match="0.4.1.dev5 is a dev version, which has no tag to move it to"):
+    with pytest.raises(RuntimeError, match=re.escape("0.4.1.dev5 is a dev version, which has no tag to move it to")):
         downstream_actions.stale(root, "u/up", "0.4.1.dev5", None)
     assert downstream_actions.stale(root / "none", "u/up", "0.4.1.dev5", None) == []
 

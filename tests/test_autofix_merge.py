@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -326,7 +327,7 @@ def test_pyproject_conflict_refused_unless_allowed(repo: Repo) -> None:
         {"pyproject.toml": PYPROJECT.replace("mypy>=2.4.1", "mypy>=2.5.0")},
         {"pyproject.toml": PYPROJECT.replace("pyright>=1.1.414", "pyright>=1.1.420")},
     )
-    with pytest.raises(RuntimeError, match="outside the allowed paths: pyproject.toml"):
+    with pytest.raises(RuntimeError, match=re.escape("outside the allowed paths: pyproject.toml")):
         autofix_merge.merge("main", allow_conflict_paths=["uv.lock"])
     assert not repo.merge_in_progress()
 
@@ -346,7 +347,7 @@ def test_aborts_on_disallowed_conflict(repo: Repo, monkeypatch: pytest.MonkeyPat
     repo.git("checkout", "-q", "topic")
 
     uv_calls = _mock_uv_lock(monkeypatch)
-    with pytest.raises(RuntimeError, match="a.txt"):
+    with pytest.raises(RuntimeError, match=re.escape("a.txt")):
         autofix_merge.merge("main")
     assert uv_calls == []
     assert not repo.merge_in_progress()

@@ -2,6 +2,7 @@
 
 import base64
 import io
+import re
 import urllib.error
 from email.message import Message
 from typing import Any
@@ -156,5 +157,5 @@ def test_repo_trusted_bots_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(config.ConfigError, match="GitHub didn't give its content"):
             agent_trust.repo_trusted_bots("o/r", "tok")
     monkeypatch.setattr(github, "request", lambda method, url, token: {"encoding": "base64", "content": "!!"})
-    with pytest.raises(config.ConfigError, match="o/r's pyproject.toml"):
+    with pytest.raises(config.ConfigError, match=re.escape("o/r's pyproject.toml")):
         agent_trust.repo_trusted_bots("o/r", "tok")

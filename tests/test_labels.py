@@ -303,7 +303,7 @@ def test_ensure_quotes_label_names_in_urls(tmp_path: Path, monkeypatch: pytest.M
 
 def test_reads_every_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(labels, "PER_PAGE", 2)
-    gh = FakeGitHub([_label("other")] + MATCHING)
+    gh = FakeGitHub([_label("other"), *MATCHING])
     assert _run(tmp_path, monkeypatch, gh, ["check"]) == 0
     assert [url[-1] for _, url, _ in gh.calls] == ["1", "2", "3"]
 

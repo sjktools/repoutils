@@ -239,7 +239,7 @@ def test_bump_takes_the_lock_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 def test_bump_lock_file_needs_a_lock(tmp_path: Path) -> None:
     root = make_project(tmp_path / "project")
     (tmp_path / "given.lock").write_text("version = 1\n")
-    with pytest.raises(RuntimeError, match="There's no .*uv.lock for .*given.lock to replace"):
+    with pytest.raises(RuntimeError, match=r"There's no .*uv\.lock for .*given\.lock to replace"):
         uv_bump.bump(root, "0.13.6", "0.13.7", tmp_path / "given.lock")
     assert (root / "pyproject.toml").read_text() == PYPROJECT
 

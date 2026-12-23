@@ -101,7 +101,7 @@ class FakeGitHub:
     def _poll(self, kind: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         # After each round of re-runs, the reads go on from the polls of the next stage.
         self.in_round = False
-        polls = self.polls if not self.after else ([self.polls] + self.after)[min(self.rounds, len(self.after))]
+        polls = self.polls if not self.after else [self.polls, *self.after][min(self.rounds, len(self.after))]
         if self.rounds != self.stage[kind]:
             self.stage[kind], self.reads[kind] = self.rounds, 0
         index = min(self.reads[kind], len(polls) - 1)

@@ -6,6 +6,7 @@ runs. Standard library only."""
 import functools
 import http.client
 import json
+import math
 import os
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from email.message import Message
 from pathlib import Path
-from time import sleep
+from time import sleep, time
 from typing import IO, Any, Literal, get_args, override
 
 API_URL = "https://api.github.com"
@@ -26,6 +27,10 @@ PER_PAGE = 100
 # when the network fails or GitHub answers 502, 503 or 504.
 RETRY_DELAYS = (2.0, 5.0, 15.0)
 _RETRY_STATUSES = frozenset({502, 503, 504})
+# The longest wait, in seconds, that a retry after GitHub limits the rate
+# makes. If GitHub asks for longer, such as until a primary rate limit resets
+# within the hour, the request fails rather than hang.
+RATE_LIMIT_MAX_WAIT = 60.0
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -89,8 +94,10 @@ def request_bytes(
     artifact's zip, following redirects as request() does.
 
     If retry is true, a network error or a 502, 503 or 504 is retried after
-    each of RETRY_DELAYS. It defaults to true for GET and HEAD only, as a
-    write whose connection drops may still have happened."""
+    each of RETRY_DELAYS. So is a rate limit (see _rate_limit_wait()), after
+    the wait GitHub asks for, unless that's over RATE_LIMIT_MAX_WAIT. retry
+    defaults to true for GET and HEAD only, as a write whose connection drops
+    may still have happened."""
     if retry is None:
         retry = method in ("GET", "HEAD")
     delays = list(RETRY_DELAYS) if retry else []
@@ -98,10 +105,18 @@ def request_bytes(
         try:
             return _send(method, url, token, data=data, content_type=content_type)
         except OSError as e:
-            if not delays or not _transient(e):
+            if not delays:
+                raise
+            if isinstance(e, urllib.error.HTTPError) and _rate_limited(e):
+                delay = _rate_limit_wait(e, delays[0])
+                if delay > RATE_LIMIT_MAX_WAIT:
+                    raise
+                delays.pop(0)
+            elif _transient(e):
+                delay = delays.pop(0)
+            else:
                 raise
             close_error(e)
-            delay = delays.pop(0)
             print(
                 f"{annotation('warning')}{method} {url} failed ({_describe(e)}), so it retries in {delay:g} seconds",
                 file=sys.stderr,
@@ -115,6 +130,43 @@ def _transient(e: OSError) -> bool:
     if isinstance(e, urllib.error.HTTPError):
         return e.code in _RETRY_STATUSES
     return True
+
+
+def _rate_limited(e: urllib.error.HTTPError) -> bool:
+    """Whether e is GitHub limiting the rate: a 429, or a 403 that carries
+    Retry-After or x-ratelimit-remaining: 0. A plain 403 is a missing
+    permission, which no retry fixes."""
+    if e.code == 429:
+        return True
+    return e.code == 403 and (
+        e.headers.get("Retry-After") is not None or (e.headers.get("x-ratelimit-remaining") or "").strip() == "0"
+    )
+
+
+def _rate_limit_wait(e: urllib.error.HTTPError, default: float) -> float:
+    """The seconds to wait before a rate-limited request is sent again:
+    Retry-After if it's a number of seconds, else until x-ratelimit-reset
+    (a Unix time), else default."""
+    retry_after = _header_number(e, "Retry-After")
+    if retry_after is not None:
+        return retry_after
+    reset = _header_number(e, "x-ratelimit-reset")
+    if reset is not None:
+        # GitHub's reset time is whole seconds, so wait one more to be sure
+        # it has passed.
+        return max(reset - time() + 1.0, 0.0)
+    return default
+
+
+def _header_number(e: urllib.error.HTTPError, name: str) -> float | None:
+    value = e.headers.get(name)
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _describe(e: OSError) -> str:

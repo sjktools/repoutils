@@ -9,7 +9,8 @@ def test_prompt_names_workflow_pr_and_base(workflow: str) -> None:
     assert text.startswith("This is a self-test, not a normal ")
     assert "Pull request #42\n" in text
     assert f"changes .github/workflows/{workflow}, and" in text
-    assert f"1. Read the PR's copy of .github/workflows/{workflow}.\n" in text
+    assert f"1. Read the PR's copy of .github/workflows/{workflow}. " in text
+    assert ".github/actions/claude-code/action.yml" in text
     assert "`git diff --stat origin/develop...HEAD`" in text
     assert "issue 94008" in text
     assert "A `uses:` value that starts with `$/`" in text

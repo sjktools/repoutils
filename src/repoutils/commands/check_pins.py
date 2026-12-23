@@ -113,12 +113,12 @@ def input_indexes(step: list[str]) -> list[int]:
     taken for an input."""
     numbered = _code(step)
     lines = [line for _, line in numbered]
-    for i, (indent, key) in enumerate(_keys(lines)):
-        if _WITH_RE.match(key):
-            # takewhile runs the lambda before the loop moves on, so indent is this key's.
-            mapping = list(itertools.takewhile(lambda body: _depth(body[1]) > indent, numbered[i + 1 :]))  # noqa: B023
-            return [n for n, key in mapping if _depth(key) == _depth(mapping[0][1])]
-    return []
+    found = next(((i, indent) for i, (indent, key) in enumerate(_keys(lines)) if _WITH_RE.match(key)), None)
+    if found is None:
+        return []
+    start, indent = found
+    mapping = list(itertools.takewhile(lambda body: _depth(body[1]) > indent, numbered[start + 1 :]))
+    return [n for n, key in mapping if _depth(key) == _depth(mapping[0][1])]
 
 
 def _keys(lines: list[str]) -> list[tuple[int, str]]:

@@ -143,6 +143,14 @@ class _Lines:
         return self.lines[self.pos :]
 
 
+def _summary_line(lines: _Lines, name: str) -> re.Match[str]:
+    """The match of the current line, moving past it, if it is the summary's line for name."""
+    m = lines.match(_SUMMARY_RE, lambda m: m["name"] == name)
+    if m is None:
+        lines.fail(f"'- **{name}**: ...'")
+    return m
+
+
 def _reformat(report: str) -> tuple[str, list[str], Totals | None]:
     """diff-cover's report as its title, the lines after it, with its file
     list and summary as tables and its headings one level deeper, so its
@@ -169,10 +177,7 @@ def _reformat(report: str) -> tuple[str, list[str], Totals | None]:
     summary = []
     counts = []
     for name in ("Total", "Missing", "Coverage"):
-        # match runs the lambda before the loop moves on, so name is this line's.
-        m = lines.match(_SUMMARY_RE, lambda m: m["name"] == name)  # noqa: B023
-        if m is None:
-            lines.fail(f"'- **{name}**: ...'")
+        m = _summary_line(lines, name)
         if name != "Coverage":
             count = _LINE_COUNT_RE.match(m["value"])
             if count is None:

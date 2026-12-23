@@ -70,6 +70,9 @@ If the command can't tell whether the rule holds, it still exits non-zero, as it
 That covers a file it can't read, a bad setting in `pyproject.toml`, and a failed request to GitHub.
 Give a new `--exit-zero` a test that an error still fails with it.
 
+A command that edits a project's file reads and writes it with `repoutils.text_files`, to keep the file's line endings.
+Every other text read or write passes `encoding="utf-8"`, as the locale's encoding isn't UTF-8 on Windows, and ruff's `PLW1514` catches some that don't.
+
 A command that posts a PR comment finds its earlier comment by a hidden marker, `<!-- <comment-prefix>-<name> -->`.
 `comment-prefix` comes from `[tool.repoutils]` (default `repoutils`), so projects that switch from their own scripts keep finding the comments those posted.
 

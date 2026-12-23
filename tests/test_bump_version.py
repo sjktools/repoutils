@@ -6,7 +6,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from repoutils import github
+from repoutils import github, text_files
 from repoutils.commands import bump_version
 
 API = github.API_URL
@@ -150,14 +150,14 @@ def test_bump_refuses(
 def test_bump_puts_files_back_if_a_write_fails(
     cwd: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write = bump_version._write
+    write = text_files.write
 
     def fail_on_lock(path: Path, text: str) -> None:
         if path.name == "uv.lock" and "1.2.4" in text:
             raise OSError("disk full")
         write(path, text)
 
-    monkeypatch.setattr(bump_version, "_write", fail_on_lock)
+    monkeypatch.setattr(text_files, "write", fail_on_lock)
     assert bump_version.run(["patch"]) == 1
     assert "disk full" in capsys.readouterr().err
     assert (cwd / "pyproject.toml").read_text() == PYPROJECT
@@ -167,7 +167,7 @@ def test_bump_puts_files_back_if_a_write_fails(
 def test_bump_puts_back_what_it_can(
     cwd: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write = bump_version._write
+    write = text_files.write
     pyproject_writes: list[str] = []
 
     def fail(path: Path, text: str) -> None:
@@ -182,7 +182,7 @@ def test_bump_puts_back_what_it_can(
             raise OSError("disk full")
         write(path, text)
 
-    monkeypatch.setattr(bump_version, "_write", fail)
+    monkeypatch.setattr(text_files, "write", fail)
     assert bump_version.run(["patch"]) == 1
     err = capsys.readouterr().err
     assert "Couldn't put back pyproject.toml: read-only" in err

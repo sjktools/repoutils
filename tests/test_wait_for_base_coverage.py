@@ -188,7 +188,7 @@ class WaitForBaseCoverageTests(TestCase):
             mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t0k"}),
             contextlib.redirect_stdout(out),
         ):
-            Path("pyproject.toml").write_text(pyproject)
+            Path("pyproject.toml").write_text(pyproject, encoding="utf-8")
             code = wait_for_base_coverage_main([self.REPO, self.SHA, *args], clock=lambda: now[0], sleep=sleep)
         return code, sleeps, out.getvalue(), status_mock, ci_mock
 

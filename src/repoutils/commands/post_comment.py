@@ -30,7 +30,7 @@ from repoutils.docstrings import summary
 
 def _post(args: argparse.Namespace, marker: str) -> str:
     """Posts the comment, returning what it did."""
-    body = f"{marker}\n{args.body.read_text()}"
+    body = f"{marker}\n{args.body.read_text(encoding='utf-8')}"
     token = os.environ.get("GITHUB_TOKEN") or github_comments.gh_output("auth", "token")
     repo = args.repo or github_comments.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
     if args.commit:

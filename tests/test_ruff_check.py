@@ -42,7 +42,7 @@ def test_passes_arguments_in_order_after_no_cache(
 ) -> None:
     argv = ["src", "--select", "E501", "-hq", "--help=x", "--", "-h"]
     assert _run(monkeypatch, argv) == 0
-    assert fake_ruff.read_text().split("\n") == ["check", "--no-cache", *argv]
+    assert fake_ruff.read_text(encoding="utf-8").split("\n") == ["check", "--no-cache", *argv]
     out, err = capfd.readouterr()
     assert out == "ruff's stdout\n"
     assert err == ""

@@ -12,7 +12,7 @@ from repoutils.commands import check_duplicate_code
 # $FAKE_PYLINT_STDOUT and exits $FAKE_PYLINT_EXIT.
 FAKE_PYLINT = f"""#!{sys.executable}
 import os, sys
-with open(os.environ["FAKE_PYLINT_ARGS"], "w") as f:
+with open(os.environ["FAKE_PYLINT_ARGS"], "w", encoding="utf-8") as f:
     f.write("\\n".join([os.getcwd(), *sys.argv[1:]]))
 sys.stdout.write(os.environ["FAKE_PYLINT_STDOUT"])
 sys.exit(int(os.environ["FAKE_PYLINT_EXIT"]))
@@ -74,7 +74,7 @@ def _flags(min_lines: int) -> list[str]:
 
 def test_defaults(fake_pylint: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     assert check_duplicate_code.main(root=tmp_path) == 0
-    assert fake_pylint.read_text().split("\n") == [str(tmp_path), *_flags(20), "src"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n") == [str(tmp_path), *_flags(20), "src"]
     assert capfd.readouterr().out == "No duplicate blocks of more than 20 lines in src.\n"
 
 
@@ -83,13 +83,13 @@ def test_settings_from_config(fake_pylint: Path, tmp_path: Path, capfd: pytest.C
         '[tool.repoutils.duplicate-code]\nmin-similarity-lines = 12\npaths = ["pkg", "scripts"]\n'
     )
     assert check_duplicate_code.main(root=tmp_path) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(12), "pkg", "scripts"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n")[1:] == [*_flags(12), "pkg", "scripts"]
     # The command line overrides each setting.
     assert check_duplicate_code.main(min_lines=8, root=tmp_path) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(8), "pkg", "scripts"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n")[1:] == [*_flags(8), "pkg", "scripts"]
     # A path that pylint would read as an option gets ./ in front.
     assert check_duplicate_code.main(paths=["-odd"], root=tmp_path) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(12), "./-odd"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n")[1:] == [*_flags(12), "./-odd"]
     capfd.readouterr()
 
 
@@ -185,9 +185,9 @@ def test_run_reads_the_current_directory(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text("[tool.repoutils.duplicate-code]\nmin-similarity-lines = 30\n")
     assert check_duplicate_code.run(["a.py", "b"]) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(30), "a.py", "b"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n")[1:] == [*_flags(30), "a.py", "b"]
     assert check_duplicate_code.run(["--min-similarity-lines", "5"]) == 0
-    assert fake_pylint.read_text().split("\n")[1:] == [*_flags(5), "src"]
+    assert fake_pylint.read_text(encoding="utf-8").split("\n")[1:] == [*_flags(5), "src"]
     _pylint_gives(monkeypatch, [DUPLICATE], 8)
     assert check_duplicate_code.run([]) == 1
     assert check_duplicate_code.run(["--exit-zero"]) == 0

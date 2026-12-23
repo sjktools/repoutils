@@ -357,7 +357,7 @@ class FakeAgeTools:
     def __call__(self, args: list[str], *, input: bytes = b"", **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         if args[0] == "age-keygen":
             if args[1] == "-o":
-                Path(args[2]).write_text("AGE-SECRET-KEY-1FAKE\n")
+                Path(args[2]).write_text("AGE-SECRET-KEY-1FAKE\n", encoding="utf-8")
                 return subprocess.CompletedProcess(args, 0, "", "")
             return subprocess.CompletedProcess(args, 0, "age1throwaway\n", "")
         if "--encrypt" in args:
@@ -370,7 +370,7 @@ class FakeAgeTools:
                 header += f"-> {secret_export.ssh_tag(recipient) if ssh else 'X25519'} x\n"
             body = base64.b64encode(f"{header}---\n".encode() + input).decode()
             text = f"{ARMOR_BEGIN}\n{body}\n{ARMOR_END}\n" if self.armor and "--armor" in args else body
-            Path(args[args.index("--output") + 1]).write_text(text)
+            Path(args[args.index("--output") + 1]).write_text(text, encoding="utf-8")
             return subprocess.CompletedProcess(args, 0, b"", b"")
         assert "--decrypt" in args
         plaintext = base64.b64decode(input.decode().splitlines()[1]).split(b"---\n", 1)[1]

@@ -61,6 +61,19 @@ def test_bump(tmp_path: Path) -> None:
     assert (root / "Dockerfile").read_text() == DOCKERFILE.replace("uv:0.13.6", "uv:0.13.7")
 
 
+def test_bump_keeps_crlf(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    for path in (root / "pyproject.toml", root / ".github/workflows/ci.yml", root / "Dockerfile"):
+        # A non-ASCII comment, so a locale encoding other than UTF-8 would fail or change it.
+        path.write_bytes((path.read_text(encoding="utf-8") + "# café\n").replace("\n", "\r\n").encode())
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    changed, _ = uv_bump.bump(root, "0.13.6", "0.13.7")
+    assert changed == sorted([root / "pyproject.toml", root / ".github/workflows/ci.yml", root / "Dockerfile"])
+    for path in changed:
+        # The first is the pin; ci.yml's run step keeps its own.
+        assert path.read_bytes() == before[path].replace(b"0.13.6", b"0.13.7", 1)
+
+
 PREPARE_PUBLISH = """\
 jobs:
   publish:
@@ -144,13 +157,14 @@ def test_bump_refuses_a_second_required_version(tmp_path: Path) -> None:
 def test_bump_puts_files_back_if_check_pins_then_fails(tmp_path: Path) -> None:
     root = make_project(tmp_path)
     # The bump finds [tool.other]'s, as it doesn't read [tool.uv]'s multi-line string.
-    (root / "pyproject.toml").write_text(
-        "[tool.other]\nrequired-version = '>=0.13.6'\n\n[tool.uv]\nrequired-version = '''>=0.13.6'''\n"
+    # CRLF, so putting back the decoded text with LF endings would differ.
+    (root / "pyproject.toml").write_bytes(
+        b"[tool.other]\r\nrequired-version = '>=0.13.6'\r\n\r\n[tool.uv]\r\nrequired-version = '''>=0.13.6'''\r\n"
     )
-    before = {path: path.read_text() for path in root.rglob("*") if path.is_file()}
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
     with pytest.raises(RuntimeError, match=r"After the bump, \[tool.uv\] required-version's minimum is 0\.13\.6"):
         uv_bump.bump(root, "0.13.6", "0.13.7")
-    assert {path: path.read_text() for path in root.rglob("*") if path.is_file()} == before
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
 
 
 def test_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

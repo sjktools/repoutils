@@ -188,7 +188,7 @@ def build_info(distribution: Distribution, name: str) -> tuple[str, bool] | None
         raise LockError(f"{name} has more than one {BUILD_INFO}: {', '.join(sorted(found))}")
     path = Path(str(distribution.locate_file(found[0])))
     try:
-        info = json.loads(path.read_text())
+        info = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise LockError(f"{name}'s {path} can't be read: {e}") from e
     commit = info.get("commit") if isinstance(info, dict) else None
@@ -249,7 +249,7 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     if not uv_lock.is_file():
         return {}
     try:
-        uv_text = uv_lock.read_text()
+        uv_text = uv_lock.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise LockError(str(e)) from e
     by_repo: dict[str, list[LockedPackage]] = defaultdict(list)
@@ -348,7 +348,7 @@ def check(root: Path, path: list[str] | None = None) -> Result:
     actions_lock = root / ACTIONS_LOCK
     if actions_lock.is_file():
         try:
-            actions_text = actions_lock.read_text()
+            actions_text = actions_lock.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             raise LockError(str(e)) from e
         actions = read_actions_lock(actions_text, ACTIONS_LOCK)

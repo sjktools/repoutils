@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from repoutils import checkout
+from repoutils import checkout, text_files
 
 # Matches owner/repo/.github/actions/<action>@v<version> in Markdown prose or code.
 # Leaves placeholders (@v<version>), branches (@main), SHAs and suffixed versions
@@ -70,8 +70,7 @@ def markdown_files(root: Path) -> list[Path]:
 
 def _read_lines(path: Path, rel: str) -> list[str]:
     try:
-        with path.open(encoding="utf-8", newline="") as f:
-            return f.read().splitlines(keepends=True)
+        return text_files.read(path).splitlines(keepends=True)
     except UnicodeDecodeError as e:
         raise ValueError(f"{rel}: not valid UTF-8: {e}") from e
 
@@ -132,6 +131,5 @@ def replace(root: Path, updates: list[tuple[Reference, str]]) -> list[str]:
             lines[number - 1] = body + ending
         prepared[rel] = lines
     for rel, lines in prepared.items():
-        with (root / rel).open("w", encoding="utf-8", newline="") as f:
-            f.write("".join(lines))
+        text_files.write(root / rel, "".join(lines))
     return sorted(prepared)

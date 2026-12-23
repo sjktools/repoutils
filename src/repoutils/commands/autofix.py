@@ -329,7 +329,7 @@ def _file_output(path: Path) -> autofix_runs.Output:
     def write(name: str, value: str) -> None:
         if "\n" in value or "\r" in value:
             raise ValueError(f"{name}'s value has a line break in it")
-        with path.open("a") as file:
+        with path.open("a", encoding="utf-8") as file:
             file.write(f"{name}={value}\n")
 
     return write
@@ -344,7 +344,7 @@ def _write_report(path: Path, progress: Progress) -> None:
     if body is None:
         print("The push run reported on the pull request, so there's nothing more to report.", file=sys.stderr)
     else:
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

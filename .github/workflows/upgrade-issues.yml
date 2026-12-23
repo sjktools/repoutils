@@ -23,8 +23,13 @@ on:
         type: boolean
         default: false
 
+# One run at a time, so two runs never create an issue each. queue: max
+# keeps every waiting run, as a later run, which may only list, would
+# otherwise replace one that was waiting to create.
 concurrency:
   group: upgrade-issues
+  cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

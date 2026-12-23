@@ -228,7 +228,7 @@ def run(argv: list[str]) -> int:
     )
     bump_parser.add_argument(
         "--version",
-        help="bump to this just version rather than the newest release, without asking GitHub for it; "
+        help="bump to this just version rather than the newest release, without asking GitHub for the releases; "
         "any newer version counts, a patch release too",
     )
     bump_parser.add_argument(

@@ -359,9 +359,8 @@ def test_lock_waits_for_another_run(capsys: pytest.CaptureFixture[str]) -> None:
         "Waiting for another run that uses microsandbox volume claude-auth (press Ctrl-C to stop)"
         in capsys.readouterr().err
     )
-    with sandbox_volume.locked("claude-auth"), path.open("a") as again:
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with sandbox_volume.locked("claude-auth"), path.open("a") as again, pytest.raises(BlockingIOError):
+        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_login_script_resets_quietly(tmp_path: Path) -> None:

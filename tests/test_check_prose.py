@@ -227,5 +227,5 @@ def test_rejects_bad_settings(project: Path) -> None:
     with pytest.raises(config.ConfigError):
         check_prose.run(["--exit-zero"])
     _configure(project, "long-sentence-words = 30.9\n")
-    with pytest.raises(config.ConfigError, match="long-sentence-words must be a whole number, 0 or more$"):
+    with pytest.raises(config.ConfigError, match=r"long-sentence-words must be a whole number, 0 or more$"):
         check_prose.main()

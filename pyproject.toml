@@ -389,7 +389,15 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "PGH004", "PLC0415", "PLW1514", "RUF100", "RUF102"]
+select = ["B", "C4", "E", "F", "W", "I", "PERF", "RUF", "SIM", "UP", "PGH004", "PLC0415", "PLW1514"]
+ignore = [
+    # The prose checks match curly quotes and dashes, and tests use other scripts' digits, on purpose.
+    "RUF001",
+    # A list of words written as one string and split reads better than one word a line.
+    "SIM905",
+    # It takes a module constant on the left of `==` for a Yoda condition.
+    "SIM300",
+]
 # PLW1514 (`open` and `Path.read_text` without an `encoding`) is in preview.
 # explicit-preview-rules keeps preview to the rules selected by their full code.
 preview = true

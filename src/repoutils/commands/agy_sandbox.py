@@ -18,6 +18,7 @@ shell in the configured VM.
 
 import argparse
 import base64
+import contextlib
 import json
 import os
 import re
@@ -258,10 +259,8 @@ def default_setup(repo_dir: Path) -> list[str]:
     just_pkg = f"rust-just=={just_version}" if just_version else "rust-just"
     steps = [f"uv tool install {shlex.quote(just_pkg)}"]
     if (repo_dir / "uv.lock").is_file() and (repo_dir / config.PYPROJECT).is_file():
-        try:
+        with contextlib.suppress(config.ConfigError):
             steps.append(f"uv tool install {shlex.quote(f'uv=={check_pins.uv_minimum(repo_dir)}')}")
-        except config.ConfigError:
-            pass
         steps.append("uv sync --locked --group dev" if _has_dev_group(repo_dir) else "uv sync --locked")
     return steps
 

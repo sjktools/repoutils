@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -96,7 +97,7 @@ def test_move_refuses_a_change_elsewhere(tmp_path: Path) -> None:
 
 def test_move_refuses_a_missing_requirement(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["rep-utils>=0.2"]\n')
-    with pytest.raises(RuntimeError, match="Couldn't find 'rep-utils>=0.1'"):
+    with pytest.raises(RuntimeError, match=re.escape("Couldn't find 'rep-utils>=0.1'")):
         downstream_pins.move(tmp_path, "rep-utils", "0.4", [Pin("x", "rep-utils>=0.1", ">=", "0.1")])
 
 
@@ -188,7 +189,7 @@ def test_lock_gives_up(locked: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_lock_checks_the_version(locked: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", FakeUv(locked, failures=0, version="0.5.0").run)
-    with pytest.raises(RuntimeError, match="locks rep-utils at 0.5.0, not 0.4.0"):
+    with pytest.raises(RuntimeError, match=re.escape("locks rep-utils at 0.5.0, not 0.4.0")):
         downstream_pins.lock(locked, "rep-utils", "0.4.0")
 
 
@@ -241,7 +242,7 @@ def test_depends(tmp_path: Path) -> None:
 
 
 def test_check_locked_required_and_malformed() -> None:
-    with pytest.raises(RuntimeError, match="uv.lock doesn't lock rep-utils, which the project depends on"):
+    with pytest.raises(RuntimeError, match=re.escape("uv.lock doesn't lock rep-utils, which the project depends on")):
         downstream_pins.check_locked(lock_text("1.0", "other"), "rep-utils", "0.4", "uv.lock", required=True)
     for text in ("package = 1\n", "package = [1]\n"):
         with pytest.raises(RuntimeError, match="F isn't a valid lock file: its package entries aren't"):
@@ -272,14 +273,14 @@ def test_stale_and_move_to_a_dev_version(tmp_path: Path) -> None:
     assert (tmp_path / "pyproject.toml").read_text() == '[project]\ndependencies = ["rep-utils>=0.4.1.dev5"]\n'
     assert downstream_pins.stale(tmp_path, "rep-utils", "0.4.1.dev5") == []
     # The release is newer than its dev versions.
-    with pytest.raises(RuntimeError, match="newer than 0.4.1.dev4, and bump never lowers a pin"):
+    with pytest.raises(RuntimeError, match=re.escape("newer than 0.4.1.dev4, and bump never lowers a pin")):
         downstream_pins.stale(tmp_path, "rep-utils", "0.4.1.dev4")
     assert [pin.version for pin in downstream_pins.stale(tmp_path, "rep-utils", "0.4.1")] == ["0.4.1.dev5"]
 
 
 def test_check_locked_a_dev_version() -> None:
     downstream_pins.check_locked(lock_text("0.4.1.dev5"), "rep-utils", "0.4.1.dev5", "uv.lock")
-    with pytest.raises(RuntimeError, match="locks rep-utils at 0.4.1, not 0.4.1.dev5"):
+    with pytest.raises(RuntimeError, match=re.escape("locks rep-utils at 0.4.1, not 0.4.1.dev5")):
         downstream_pins.check_locked(lock_text("0.4.1"), "rep-utils", "0.4.1.dev5", "uv.lock")
 
 

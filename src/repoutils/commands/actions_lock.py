@@ -114,10 +114,13 @@ def lock(
             if error.cmd[2:] != ["--verify"] and _RELOCK_HINT not in (error.stderr or ""):
                 raise
             _gh_actions_lock(root, "--relock")
-            if before is not None and not allow_moved:
-                if moved := moved_commits(before, path.read_bytes(), "gh actions-lock --relock"):
-                    message = (moved_error or _default_moved_error)(moved, "gh actions-lock --relock")
-                    raise RuntimeError(message) from None
+            if (
+                before is not None
+                and not allow_moved
+                and (moved := moved_commits(before, path.read_bytes(), "gh actions-lock --relock"))
+            ):
+                message = (moved_error or _default_moved_error)(moved, "gh actions-lock --relock")
+                raise RuntimeError(message) from None
             verify(root)
     except BaseException:
         if before is None:

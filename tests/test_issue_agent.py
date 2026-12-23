@@ -4,6 +4,7 @@ import argparse
 import errno
 import itertools
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -746,7 +747,7 @@ def test_validate_harness_rejects_empty_agy_cmd_for_codex() -> None:
     args = argparse.Namespace(
         harness="codex", sandbox=False, dangerously_skip_permissions=False, agy_cmd="", effort=None
     )
-    with pytest.raises(ValueError, match="--harness codex cannot be combined with --agy-cmd."):
+    with pytest.raises(ValueError, match=re.escape("--harness codex cannot be combined with --agy-cmd.")):
         issue_agent.validate_harness(args)
 
 

@@ -191,10 +191,7 @@ def _format_tool_detail(step: dict[str, Any], *, repo_dir: Path | None = None) -
             start = params.get("StartLine")
             end = params.get("EndLine")
             if isinstance(start, int) and not isinstance(start, bool):
-                if isinstance(end, int) and not isinstance(end, bool):
-                    line_range = f":{start}-{end}"
-                else:
-                    line_range = f":{start}-"
+                line_range = f":{start}-{end}" if isinstance(end, int) and not isinstance(end, bool) else f":{start}-"
         # Replace control characters such as ESC, so a value can't send escape sequences to the terminal.
         detail = "".join(char if char.isprintable() else " " for char in value)
         detail = " ".join(detail.split())

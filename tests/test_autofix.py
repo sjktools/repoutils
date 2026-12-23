@@ -1,4 +1,5 @@
 import io
+import re
 import subprocess
 import urllib.error
 from email.message import Message
@@ -470,7 +471,7 @@ def test_find_push_run_reads_every_page_since_the_fix_run(monkeypatch: pytest.Mo
 def test_starts_no_push_run_after_the_timeout(monkeypatch: pytest.MonkeyPatch, slept: list[float]) -> None:
     fake = FakeGitHub(prs=[_pr()], fix_runs=[_done(7)], push_lists=[[]], push_runs=[])
     _install(monkeypatch, fake)
-    with pytest.raises(TimeoutError, match="Gave up before starting fix-push.yml for run 7"):
+    with pytest.raises(TimeoutError, match=re.escape("Gave up before starting fix-push.yml for run 7")):
         autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=60)
     assert len(fake.posts()) == 1
 
@@ -487,7 +488,7 @@ def test_starts_no_push_run_if_the_timeout_passes_while_it_reads_the_default_bra
         return "main"
 
     monkeypatch.setattr(workflow_summaries, "default_branch", slow_default_branch)
-    with pytest.raises(TimeoutError, match="Gave up before starting fix-push.yml for run 7"):
+    with pytest.raises(TimeoutError, match=re.escape("Gave up before starting fix-push.yml for run 7")):
         autofix_start.autofix("o/r", 5, "tok", interval=10, timeout=600)
     assert len(fake.posts()) == 1
 

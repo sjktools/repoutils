@@ -255,9 +255,9 @@ def _toml(value: bool) -> str:
 
 def dump_toml(values: dict[Setting, bool]) -> str:
     lines = [f"{TABLE}\n"]
-    for setting in SETTINGS:
-        if setting in values:
-            lines.append(f"# {setting.label}\n{setting.key} = {_toml(values[setting])}\n")
+    lines.extend(
+        f"# {setting.label}\n{setting.key} = {_toml(values[setting])}\n" for setting in SETTINGS if setting in values
+    )
     return "".join(lines)
 
 

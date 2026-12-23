@@ -478,8 +478,7 @@ def sync(directory: Path, package: str, *, just: str = "just") -> Result:
         if block is None or block.header_end != block.header_start + 1:
             continue
         lines[block.header_start] = _add_dependencies(lines[block.header_start], recipe, missing_deps)
-        for dep in missing_deps:
-            changes.append(f"- `{rel}`: add `{dep}` to `{recipe.name}`")
+        changes.extend(f"- `{rel}`: add `{dep}` to `{recipe.name}`" for dep in missing_deps)
 
     if not changes:
         return Result(remaining=initial_remaining)

@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -90,7 +91,7 @@ def test_unknown_commit(checkout: Path) -> None:
     with pytest.raises(RuntimeError, match=f"Reading pyproject.toml at {'a' * 40} failed"):
         downstream_plan.plan(checkout, "workflow_run", _manual_publish("a" * 40), REPOS)
     event = {"inputs": {"version": "0.5.1.dev9", "commit": "a" * 40}}
-    with pytest.raises(RuntimeError, match="Checking .* is on the checked-out branch failed"):
+    with pytest.raises(RuntimeError, match=r"Checking .* is on the checked-out branch failed"):
         downstream_plan.plan(checkout, "workflow_dispatch", event, REPOS)
 
 
@@ -100,7 +101,7 @@ def test_bad_pyproject_at_the_commit(checkout: Path) -> None:
     with pytest.raises(ValueError, match="isn't valid TOML"):
         downstream_plan.plan(checkout, "workflow_run", _manual_publish(_git(checkout, "rev-parse", "HEAD")), REPOS)
     sha = _commit(checkout, "0.6.0.dev1")
-    with pytest.raises(ValueError, match="isn't of the form X.Y.Z"):
+    with pytest.raises(ValueError, match=re.escape("isn't of the form X.Y.Z")):
         downstream_plan.plan(checkout, "workflow_run", _manual_publish(sha), REPOS)
 
 

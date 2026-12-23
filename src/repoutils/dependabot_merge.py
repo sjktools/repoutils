@@ -3,6 +3,7 @@ whether it conflicts or has an unresolved review, whether it's behind its
 base, syncing it with its base, and squash-merging it. Kept apart from the
 command for length. Stdlib-only, like every repoutils module."""
 
+import contextlib
 import json
 import os
 import sys
@@ -189,10 +190,8 @@ def merge(repo: str, token: str, pull: Pull, sha: str, settings: dict[str, Any])
             detail = e.read().decode(errors="replace")
         if e.code == 409:
             raise HeadChanged(f"the head of {pull.url} is no longer {sha}") from None
-        try:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
             detail = json.loads(detail)["message"]
-        except (ValueError, KeyError, TypeError):
-            pass
         raise Refused(f"GitHub refused to merge it: {detail}") from None
     commit: str = merged["sha"]
     return commit

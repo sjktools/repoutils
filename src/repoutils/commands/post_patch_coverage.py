@@ -159,11 +159,11 @@ def _reformat(report: str) -> tuple[str, list[str], Totals | None]:
         lines.skip_blank()
         if lines.peek() is not None:
             lines.fail("nothing more")
-        return title, out + [NO_LINES], None
+        return title, [*out, NO_LINES], None
     files = list(iter(lambda: lines.match(_FILE_RE), None))
     if not files:
         lines.fail("a file's coverage or " + repr(NO_LINES))
-    out += _file_table(files) + [""]
+    out += [*_file_table(files), ""]
     lines.skip_blank()
     lines.take(lambda line: line == "## Summary", "'## Summary'")
     out += ["### Summary", ""]
@@ -171,7 +171,7 @@ def _reformat(report: str) -> tuple[str, list[str], Totals | None]:
     summary = []
     counts = []
     for name in ("Total", "Missing", "Coverage"):
-        m = lines.match(_SUMMARY_RE, lambda m: m["name"] == name)
+        m = lines.match(_SUMMARY_RE, lambda m, name=name: m["name"] == name)
         if m is None:
             lines.fail(f"'- **{name}**: ...'")
         if name != "Coverage":
@@ -231,10 +231,11 @@ def _project_section(project: ProjectCoverage, commit: str | None) -> list[str]:
     head = f"Head, `{commit[:7]}`" if commit else "Head"
     rows = ["### Project", "", "| Commit | Coverage |", "| --- | ---: |", f"| {head} | {project.head.description()} |"]
     if project.base_sha is None:
-        return rows + [""]
+        return [*rows, ""]
     base_sha = f"`{project.base_sha[:7]}`"
     if project.base is None:
-        return rows + [
+        return [
+            *rows,
             "",
             f"The base commit, {base_sha}, has no `{project.status_name}` status to compare with, "
             "as its CI failed or didn't finish in time.",
@@ -242,7 +243,8 @@ def _project_section(project: ProjectCoverage, commit: str | None) -> list[str]:
         ]
     change = project.head.hundredths() - project.base.hundredths()
     sign = "-" if change < 0 else "+"
-    return rows + [
+    return [
+        *rows,
         f"| Base, {base_sha} | {project.base.description()} |",
         f"| Change | {sign}{points(abs(change))} points |",
         "",

@@ -238,17 +238,24 @@ def concurrency_group(file: str) -> str:
     return f"${{{{ github.event_name == 'pull_request' && {pull_request} || github.run_id }}}}"
 
 
+def _top_level_key(lines: list[str], key_re: re.Pattern[str]) -> tuple[int, re.Match[str]] | None:
+    """The index of the first line that key_re matches, and its match, or None if no line matches."""
+    for index, line in enumerate(lines):
+        match = key_re.fullmatch(line.rstrip())
+        if match:
+            return index, match
+    return None
+
+
 def concurrency_problems(lines: list[str], file: str) -> list[str]:
     """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
     request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
-    for index, line in enumerate(lines):
-        match = _CONCURRENCY_RE.fullmatch(line.rstrip())
-        if match:
-            break
-    else:
+    found_key = _top_level_key(lines, _CONCURRENCY_RE)
+    if found_key is None:
         return [
             "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
         ]
+    index, match = found_key
     if match.group(2):
         return [
             "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
@@ -277,12 +284,10 @@ def env_problems(lines: list[str], required: tuple[tuple[str, str], ...]) -> lis
     if not required:
         return []
     expected = ", ".join(f'`{name}: "{value}"`' for name, value in required)
-    for index, line in enumerate(lines):
-        match = _ENV_RE.fullmatch(line.rstrip())
-        if match:
-            break
-    else:
+    found_key = _top_level_key(lines, _ENV_RE)
+    if found_key is None:
         return [f"has no top-level `env` setting {expected}"]
+    index, match = found_key
     if match.group(2):
         return [f"has its top-level `env` on one line: write it as a block setting {expected}"]
     values: dict[str, str] = {}

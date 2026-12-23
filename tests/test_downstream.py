@@ -287,9 +287,13 @@ class Fakes:
             assert match, url
             return _page(self.comments.get(int(match[1]), []), url)
         self.changes.append((method, path, json_body))
-        if method == "PATCH" and (match := re.fullmatch(r"/pulls/(\d+)", path)) and isinstance(json_body, dict):
-            if "body" in json_body:
-                self.bodies[int(match[1])] = str(json_body["body"])  # pyright: ignore[reportUnknownArgumentType]
+        if (
+            method == "PATCH"
+            and (match := re.fullmatch(r"/pulls/(\d+)", path))
+            and isinstance(json_body, dict)
+            and "body" in json_body
+        ):
+            self.bodies[int(match[1])] = str(json_body["body"])  # pyright: ignore[reportUnknownArgumentType]
         if (method, path) == ("POST", "/pulls"):
             return {"html_url": "https://github.com/d/down/pull/5"}
         return None

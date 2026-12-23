@@ -300,9 +300,15 @@ A new release of `repoutils` can add a standard recipe.
 The `just check` of a project then fails until you add the recipe, or list it in `omit`.
 
 The standard `blame-ignore-revs-check` recipe, which `check` runs, needs the full Git history to check that each commit is an ancestor of the target.
-Its target is the `BLAME_IGNORE_REVS_TARGET` environment variable, or `HEAD` when that variable is not set, because `check` cannot pass the recipe an argument.
-On a pull request, set the target to the base branch, because a commit from the pull request is not on the base branch after a squash merge.
-The CI job that runs `just check` needs these settings:
+`check` cannot pass the recipe an argument, so `repoutils check-blame-ignore-revs` picks the target itself:
+
+- the `BLAME_IGNORE_REVS_TARGET` environment variable, when it is not empty.
+- `origin/<branch>` on a pull request, where `<branch>` is the `GITHUB_BASE_REF` environment variable that GitHub Actions sets.
+  A commit from the pull request is not on the base branch after a squash merge.
+- `HEAD` otherwise.
+
+`long-files` and `added-strings` read the pull request's base from `GITHUB_BASE_REF` in the same way.
+The CI job that runs `just check` needs the full history:
 
 ```yaml
       - uses: actions/checkout@...
@@ -310,11 +316,6 @@ The CI job that runs `just check` needs these settings:
           persist-credentials: false
           # Full history, for `just check`'s blame-ignore-revs-check.
           fetch-depth: 0
-      ...
-      - name: Run checks
-        env:
-          BLAME_IGNORE_REVS_TARGET: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
-        run: just check
 ```
 
 ## Standard workflows

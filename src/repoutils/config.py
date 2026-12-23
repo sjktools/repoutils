@@ -7,6 +7,7 @@ Every setting has a default, so a project with no table (or no
 import glob
 import json
 import math
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -174,6 +175,22 @@ def default_branch(root: Path = Path()) -> str:
     if not isinstance(value, str) or not value:
         raise ConfigError("[tool.repoutils] default-branch must be a non-empty string")
     return value
+
+
+def pull_request_base() -> str | None:
+    """The pull request's base branch as ``origin/<branch>``, from ``$GITHUB_BASE_REF``, or None outside one.
+
+    GitHub sets ``GITHUB_BASE_REF`` only for ``pull_request`` and
+    ``pull_request_target`` events. Every command that defaults its base
+    to the pull request's uses this, so they agree.
+    """
+    base_ref = os.environ.get("GITHUB_BASE_REF")
+    return f"origin/{base_ref}" if base_ref else None
+
+
+def compare_base(root: Path = Path()) -> str:
+    """The ref to compare with: the pull request's base, else ``origin/`` and ``default-branch``."""
+    return pull_request_base() or f"origin/{default_branch(root)}"
 
 
 def toml_string(value: str) -> str:

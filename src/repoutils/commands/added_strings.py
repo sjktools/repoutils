@@ -336,7 +336,7 @@ def main(argv: list[str]) -> int:
 
     def go() -> int:
         config = load_config(cwd)
-        base = args.base or f"origin/{os.environ.get('GITHUB_BASE_REF') or repoutils_config.default_branch(cwd)}"
+        base = args.base or repoutils_config.compare_base(cwd)
         findings = find(cwd, config, base)
         commit = (
             args.commit

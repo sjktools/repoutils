@@ -5,17 +5,23 @@ would leave the reformatting commit it was meant to hide in `git blame`. This
 fails unless every non-comment line is a full lowercase hash of a commit that's
 an ancestor of the target (so CI needs the full history).
 
-The target is HEAD unless given as the only argument. On a PR, CI passes the
-base branch's commit: as PRs are squash-merged, a commit from the PR itself
-is an ancestor of the PR's head but won't be on the base branch once merged.
+The target is the only argument, else $BLAME_IGNORE_REVS_TARGET, else the
+pull request's base branch (origin/$GITHUB_BASE_REF) when $GITHUB_BASE_REF is
+set, else HEAD. On a pull request the base branch is the right target: as pull
+requests are squash-merged, a commit from the pull request itself is an
+ancestor of its head but won't be on the base branch once merged.
 """
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
 
+from repoutils import config
 from repoutils.docstrings import summary
+
+TARGET_ENV = "BLAME_IGNORE_REVS_TARGET"
 
 IGNORE_REVS = Path(".git-blame-ignore-revs")
 HASH_RE = re.compile(r"[0-9a-f]{40}")
@@ -54,7 +60,14 @@ def _problems(target: str) -> list[str]:
     return problems
 
 
-def main(target: str = "HEAD") -> int:
+def default_target() -> str:
+    """$BLAME_IGNORE_REVS_TARGET, else the pull request's base branch, else HEAD."""
+    return os.environ.get(TARGET_ENV) or config.pull_request_base() or "HEAD"
+
+
+def main(target: str | None = None) -> int:
+    if target is None:
+        target = default_target()
     problems = _problems(target)
     if problems:
         print("Problems in .git-blame-ignore-revs:")
@@ -67,5 +80,10 @@ def main(target: str = "HEAD") -> int:
 
 def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="repoutils check-blame-ignore-revs", description=summary(__doc__))
-    parser.add_argument("target", nargs="?", default="HEAD", help="the commit every entry must be an ancestor of")
+    parser.add_argument(
+        "target",
+        nargs="?",
+        help=f"the commit every entry must be an ancestor of (default: ${TARGET_ENV}, else "
+        "origin/$GITHUB_BASE_REF on a pull request, else HEAD)",
+    )
     return main(parser.parse_args(argv).target)

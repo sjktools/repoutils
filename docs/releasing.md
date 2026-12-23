@@ -67,7 +67,7 @@ It installs nothing, so no cache runs alongside the token.
   It edits both files as text and does not run `uv`, so no build backend runs alongside the token.
 - With `--pr`, it fails without changing anything unless the checkout is on the default branch of the repository.
 - It commits the change to a new branch, `release-version-<version>`, pushes the branch, and opens a pull request into the default branch.
-  If a pull request from that branch is already open, it changes nothing.
+  If a pull request from that branch into the default branch is already open, it changes nothing.
 - When it opens a pull request, `--auto-merge <method>`, or the `auto-merge` input of the action, turns on auto-merge with that merge method.
 
 A pull request that a `GITHUB_TOKEN` opens starts no workflow run, so the token is another token, with the Contents `write` and Pull requests `write` permissions.

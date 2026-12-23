@@ -228,7 +228,7 @@ class FakeGitHub:
 
     def request(self, method: str, url: str, token: str, *, json_body: Any = None) -> Any:
         assert token == "tok"
-        if url == f"{API}/repos/o/r/pulls?state=open&head=o%3Arelease-version-1.2.4":
+        if url == f"{API}/repos/o/r/pulls?state=open&head=o%3Arelease-version-1.2.4&base=main":
             return self.open_pulls
         if url == f"{API}/repos/o/r":
             return {"default_branch": self.default}

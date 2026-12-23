@@ -192,7 +192,7 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
     digests = assets(upstream, release)
     branch, base = f"{BRANCH_PREFIX}{upstream.name}/{release.tag}", ""
     if pr:
-        if existing := pull_request.open_pr(repo, branch, token):
+        if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
             print(f"{upstream.name}: pull request {existing} already bumps it to {release.tag}")
             return
         base = pull_request.prepare(root, branch)
@@ -283,8 +283,8 @@ def run(argv: list[str]) -> int:
         "--pr",
         action="store_true",
         help=f"for each project, commit the bump to a new branch, {BRANCH_PREFIX}<name>/<tag>, "
-        f"push it to {pull_request.REMOTE}"
-        " and open a pull request into the current branch; if one from that branch is already open, change nothing",
+        f"push it to {pull_request.REMOTE} and open a pull request into the current branch; "
+        "if one from that branch into it is already open, change nothing",
     )
     bump_parser.add_argument(
         "--repo",

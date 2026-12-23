@@ -29,7 +29,7 @@ It takes the digest of each asset from the GitHub API, and never downloads an as
 It fails if a pattern in `assets` matches no asset of the release, or if GitHub gives no `sha256` digest for a matching asset.
 GitHub gives digests only for assets uploaded since June 2025.
 With `--pr`, `bump` commits each change to a new branch, `github-releases/<name>/<tag>`, pushes the branch to `origin`, and opens a pull request into the current branch.
-It does nothing for a table if a pull request from that branch is already open.
+It does nothing for a table if a pull request from that branch into the current branch is already open.
 It fails if the branch exists without an open pull request, such as after you close the pull request, until you delete the branch.
 Both commands use every table, or only the tables whose names you give.
 

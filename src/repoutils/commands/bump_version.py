@@ -161,7 +161,7 @@ def bump_pr(root: Path, repo: str, token: str, level: str, auto_merge: str | Non
     _, old = name_and_version(read_pyproject(path), path)
     new = bumped(old, level)
     branch = BRANCH_PREFIX + new
-    if existing := pull_request.open_pr(repo, branch, token):
+    if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
         print(f"Pull request {existing} already bumps the version to {new}")
         return 0
     base = pull_request.prepare(root, branch)

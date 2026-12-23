@@ -68,6 +68,7 @@ GROUPS: dict[str, list[Command]] = {
     "GitHub Actions workflows": [
         Command("actions-lock", "actions_lock", "Regenerate actions.lock, relocking if verification fails"),
         Command("check-pins", "check_pins", "Check workflows pin the project's uv, just and locked packages' actions"),
+        Command("just-version", "just_version", "Check for, or bump the project to, a newer minor release of just"),
         Command("check-checkout-credentials", "check_checkout_credentials", "Check checkouts set persist-credentials"),
         Command("autofix", "autofix", "Run the PR Fixes workflow on a PR, and wait for its fixes to be pushed"),
         Command("testpypi", "testpypi", "Start a TestPyPI dev release of a PR's branch with the Publish workflow"),

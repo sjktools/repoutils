@@ -70,8 +70,9 @@ _LOCAL_USES_RE = re.compile(r"^uses:\s*[\"']?[.$]/(?P<path>[^@\s\"']+?)/?[\"']?\
 _WITH_RE = re.compile(r"^with:\s*(?:#.*)?$")
 # A value that's all of one of a composite action's inputs.
 _INPUT_REF_RE = re.compile(r"^\$\{\{\s*inputs\.(?P<name>[\w-]+)\s*\}\}$")
-# just takes the version in single or double quotes.
-_JUST_MIN_RE = re.compile(r"""^set minimum-version := (['"])(?P<version>[^'"]+)\1$""", re.MULTILINE)
+# just takes the version in single or double quotes. The \r is for a justfile
+# with CRLF line endings that `just-version bump` reads as it is.
+JUST_MIN_RE = re.compile(r"""^set minimum-version := (['"])(?P<version>[^'"]+)\1\r?$""", re.MULTILINE)
 # The tag, without any @sha256: digest.
 # A FROM line's flags (e.g. --platform=$BUILDPLATFORM) come before the image.
 DOCKER_UV_RE = re.compile(
@@ -274,7 +275,7 @@ def just_minimum(root: Path) -> str | None:
         text = justfile.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
         raise ValueError(f"{justfile}: not valid UTF-8") from error
-    match = _JUST_MIN_RE.search(text)
+    match = JUST_MIN_RE.search(text)
     return match["version"] if match is not None else None
 
 

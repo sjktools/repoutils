@@ -175,7 +175,7 @@ def bump(
         return 1
     branch, base = BRANCH_PREFIX + version, ""
     if pr:
-        if existing := pull_request.open_pr(repo, branch, token):
+        if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
             print(f"Pull request {existing} already bumps uv to {version}")
             return 0
         base = pull_request.prepare(root, branch)
@@ -248,7 +248,7 @@ def main(argv: list[str]) -> int:
         "--pr",
         action="store_true",
         help=f"commit the bump to a new branch, {BRANCH_PREFIX}<version>, push it to {pull_request.REMOTE} and open a "
-        "pull request into the current branch; if one from that branch is already open, change nothing",
+        "pull request into the current branch; if one from that branch into it is already open, change nothing",
     )
     for sub in (show_parser, check_parser, bump_parser):
         sub.add_argument(

@@ -180,3 +180,21 @@ def test_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write(tmp_path, '[project]\nname = "example"\n')
     assert run([]) == 1
     assert run(["--exit-zero"]) == 0
+
+
+def test_group_names_are_normalized() -> None:
+    text = '[dependency-groups]\nRepoUtils = ["repoutils>=0.6"]\nDev = ["pytest", { include-group = "REPOUTILS" }]\n'
+    assert problems(_parse(text)) == []
+
+
+def test_include_with_other_keys_does_not_count() -> None:
+    text = '[dependency-groups]\nrepoutils = ["repoutils>=0.6"]\ndev = [{ include-group = "repoutils", x = 1 }]\n'
+    assert problems(_parse(text)) == ['`[dependency-groups] dev` doesn\'t include `{ include-group = "repoutils" }`.']
+
+
+def test_expected_keeps_devs_own_constraint_when_the_group_has_one() -> None:
+    pyproject = _parse('[dependency-groups]\nrepoutils = ["repoutils>=0.6"]\ndev = ["repoutils<1", "pytest"]\n')
+    assert expected(pyproject, "9.9.9") == (
+        '[dependency-groups]\nrepoutils = ["repoutils>=0.6"]\ndev = [\n'
+        '    { include-group = "repoutils" },\n    "repoutils<1",\n    "pytest",\n]'
+    )

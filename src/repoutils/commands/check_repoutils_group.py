@@ -52,7 +52,16 @@ def _is_repoutils(entry: object) -> bool:
 
 
 def _includes_group(entry: object) -> bool:
-    return entry == INCLUDE
+    """Whether entry includes the repoutils group (PEP 735 compares group names normalized)."""
+    if not isinstance(entry, dict) or len(entry) != 1:
+        return False
+    name = entry.get("include-group")
+    return isinstance(name, str) and normalize_package_name(name) == GROUP
+
+
+def _group(groups: dict[str, Any], name: str) -> object:
+    """The group whose normalized name is name, or None."""
+    return next((value for key, value in groups.items() if normalize_package_name(key) == name), None)
 
 
 def problems(pyproject: dict[str, Any]) -> list[str]:
@@ -63,7 +72,7 @@ def problems(pyproject: dict[str, Any]) -> list[str]:
     if not isinstance(groups, dict):
         return ["`[dependency-groups]` isn't a table."]
     found: list[str] = []
-    group = groups.get(GROUP)
+    group = _group(groups, GROUP)
     if group is None:
         found.append(f"`[dependency-groups] {GROUP}` is missing.")
     elif not isinstance(group, list):
@@ -81,7 +90,7 @@ def problems(pyproject: dict[str, Any]) -> list[str]:
                 f"`[dependency-groups] {GROUP}` must hold only `{PACKAGE}`, as CI jobs that hold"
                 f" write-capable tokens install only it, but it also has {listed}."
             )
-    dev = groups.get(DEV)
+    dev = _group(groups, DEV)
     if dev is None:
         found.append(f'`[dependency-groups] {DEV}` is missing; it must include `{{ include-group = "{GROUP}" }}`.')
     elif not isinstance(dev, list):
@@ -111,17 +120,16 @@ def expected(pyproject: dict[str, Any], installed: str | None) -> str:
     Without one, the requirement's minimum is the installed version, if known."""
     groups = pyproject.get("dependency-groups")
     groups = groups if isinstance(groups, dict) else {}
-    lists = [value for value in (groups.get(GROUP), groups.get(DEV)) if isinstance(value, list)]
-    requirement = next(
-        (entry for entries in lists for entry in entries if _is_repoutils(entry)),
-        f"{PACKAGE}>={installed}" if installed else PACKAGE,
-    )
-    dev = groups.get(DEV)
-    rest = (
-        [entry for entry in dev if not _is_repoutils(entry) and not _includes_group(entry)]
-        if isinstance(dev, list)
-        else []
-    )
+    group = _group(groups, GROUP)
+    dev = _group(groups, DEV)
+    group = group if isinstance(group, list) else []
+    dev = dev if isinstance(dev, list) else []
+    own = next((entry for entry in group if _is_repoutils(entry)), None)
+    moved = None if own is not None else next((entry for entry in dev if _is_repoutils(entry)), None)
+    requirement = own or moved or (f"{PACKAGE}>={installed}" if installed else PACKAGE)
+    # A requirement on repoutils moves from dev to the group, but dev keeps
+    # any of its own beside the group's, so the fix changes no constraint.
+    rest = [entry for entry in dev if entry is not moved and not _includes_group(entry)]
     lines = ["[dependency-groups]", f"{GROUP} = [{_toml(requirement)}]", f"{DEV} = ["]
     lines += [f"    {_toml(entry)}," for entry in [INCLUDE, *rest]]
     lines.append("]")
@@ -147,7 +155,7 @@ def main(exit_zero: bool = False, root: Path = Path(), installed: str | None = N
     print(f"`{config.PYPROJECT}` has dependency-group problems:")
     for problem in found:
         print(f"- {problem}")
-    print("\nIt needs these dependency groups (with any other groups it has):\n")
+    print("\nMerge these groups into [dependency-groups], keeping its other groups, then run `uv lock`:\n")
     print(expected(pyproject, installed or build_info.read().version))
     print(f"\nSee {DOCS}.")
     return 0 if exit_zero else 1

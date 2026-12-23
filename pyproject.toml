@@ -198,7 +198,7 @@ allowed-branches = ["main"]
 allowed-tags = []
 
 # Only main can deploy to downstream either, which holds DOWNSTREAM_TOKEN for
-# bump-downstream.yml. It's apart from the others, as DOWNSTREAM_TOKEN can
+# bump-downstream.yml and upgrade-issues.yml. It's apart from the others, as DOWNSTREAM_TOKEN can
 # write to other repositories.
 [tool.repoutils.environments.downstream]
 deployment-branches = "selected"

@@ -1,0 +1,84 @@
+name: Downstream upgrade issues
+description: >-
+  Makes sure that each downstream repository has an open upgrade issue for
+  this package, with `repoutils downstream upgrade-issues`, creating the
+  label and the issue where they are missing. With list set to true, it
+  creates nothing, and reports each downstream's open upgrade issues, or that
+  it has none. Writes the report to the step summary, and uploads the step
+  summary as the artifact step-summaries-<job>.
+
+# The job of an Upgrade issues workflow (see docs/downstream.md), in an
+# environment that only main can deploy to, which holds the token. It runs
+# repoutils from this action's own commit, with the runner's python3, and
+# runs no code from the downstreams. It needs no checkout.
+inputs:
+  repositories:
+    description: The downstream repositories, as space-separated owner/name, such as vars.DOWNSTREAM_REPOS.
+    required: true
+  token:
+    description: >-
+      A token with Issues write on each downstream, which creates the label
+      and the issue (with list, Issues read).
+    required: true
+  list:
+    description: Whether to create nothing, and only list the open upgrade issues ("true" or "false").
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the token is set
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error::The token input is empty: is the secret set in the job's environment?"
+          exit 1
+        fi
+
+    - name: Make sure each downstream has an upgrade issue
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        LIST: ${{ inputs.list }}
+        REPOSITORIES: ${{ inputs.repositories }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/upgrade-issues.md"' EXIT
+        args=()
+        case "$LIST" in
+          true) args+=(--list) ;;
+          false) ;;
+          *)
+            echo "::error::The list input is \"$LIST\", not true or false."
+            exit 1
+            ;;
+        esac
+        output="$RUNNER_TEMP/upgrade-issues.txt"
+        status=0
+        # The shell has pipefail on, so status is repoutils' exit status.
+        python3 -m repoutils downstream upgrade-issues --repositories "$REPOSITORIES" "${args[@]}" \
+          | tee "$output" || status=$?
+        {
+          echo "## Upgrade issues"
+          echo
+          sed 's/^/- /' "$output"
+          if [ "$status" -ne 0 ]; then
+            echo
+            echo "Failed for at least one repository: see the log."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+
+    # GitHub's API doesn't serve step summaries, so this keeps the one the
+    # step above copied as an artifact.
+    - name: Upload the step summaries
+      if: always()
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: step-summaries-${{ github.job }}
+        path: ${{ runner.temp }}/step-summaries/
+        if-no-files-found: ignore

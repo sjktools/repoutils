@@ -181,6 +181,14 @@ WORKFLOWS: tuple[Workflow, ...] = (
         jobs=("plan", "bump", "push", "finish"),
     ),
     Workflow(
+        "upgrade-issues.yml",
+        "Upgrade issues",
+        ("downstream-upgrade-issues",),
+        DOWNSTREAMS,
+        source=DOWNSTREAMS_SOURCE,
+        jobs=("upgrade-issues",),
+    ),
+    Workflow(
         "bump-github-releases.yml",
         "Bump GitHub releases",
         ("github-releases-bump",),

@@ -54,7 +54,9 @@ name: Bump downstream
 #   repoutils, with the runner's python3.
 #
 # DOWNSTREAM_TOKEN needs Contents and Pull requests write on each downstream,
-# Actions write to re-run failed jobs, and Workflows write on each where the
+# Actions write to re-run failed jobs, Issues write for upgrade-issues.yml,
+# which shares it, and, on private downstreams, Commit statuses and Checks
+# read to read the checks, and Workflows write on each where the
 # PR changes a file in .github/workflows, such as a workflow or actions.lock
 # that uses this repository's actions.
 # It's a token rather than the GITHUB_TOKEN, which can't write to another

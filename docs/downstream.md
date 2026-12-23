@@ -191,6 +191,21 @@ With `--list`, the command creates nothing, and for each repository prints the U
 If a repository has no such issue, the command prints that, and adds that the repository lacks the label if it does.
 A repository with no open upgrade issue is not an error, so the command exits `0` if it reads every repository, and `1` if a request fails.
 
+### Creating upgrade issues from a workflow
+
+The `upgrade-issues.yml` workflow, named `Upgrade issues`, runs `downstream upgrade-issues` from the default branch, when someone starts it by hand.
+It is for a session that can start a workflow but cannot read the Actions variables or reach the downstream repositories, such as a Claude Code on the web session.
+The workflow does the following:
+
+- It runs the `downstream-upgrade-issues` action in the `downstream` environment.
+  The action passes the `DOWNSTREAM_REPOS` variable to the command as `--repositories`, and the `DOWNSTREAM_TOKEN` secret as the token.
+- With the `list` input set to `true`, it passes `--list`, so it creates nothing.
+- It writes the lines that the command prints to the step summary, as a list.
+- It uploads the step summary as the artifact `step-summaries-upgrade-issues`, because the GitHub API does not serve step summaries.
+  The artifact holds the file `upgrade-issues.md`.
+
+A session that can read the artifacts of a run, but not its step summary, reads the result from that artifact.
+
 ## Adopting the workflow
 
 Another package can bump its own downstream projects in the same way, with its own copy of `bump-downstream.yml`.
@@ -213,6 +228,7 @@ To set up the workflow for another package:
    Remove the test run too, unless that workflow makes dev versions in the same way.
 2. Add `downstreams` to the `features` setting of `[tool.repoutils]`, next to `pypi-publication`.
    `check-workflows` then requires `bump-downstream.yml`, named `Bump downstream`, with the `downstream-plan`, `downstream-bump`, `downstream-push` and `downstream-finish` actions.
+   It also requires `upgrade-issues.yml`, named `Upgrade issues`, with the `downstream-upgrade-issues` action (see [Creating upgrade issues from a workflow](#creating-upgrade-issues-from-a-workflow)).
    `variables check` and `variables check-workflows` require `DOWNSTREAM_REPOS` in the `actions` list of `[tool.repoutils.variables]`.
 3. Copy [`bump-downstream.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/bump-downstream.yml) from `repoutils`, and change the copy:
    - Replace each `uses: $/.github/actions/<action>` with `uses: sjktools/repoutils/.github/actions/<action>@<tag>`.
@@ -221,14 +237,19 @@ To set up the workflow for another package:
      The actions run `repoutils` from their own commit, and need only that file of the upstream project.
      Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
    - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
-4. Set the `DOWNSTREAM_REPOS` variable, and list it in the `actions` list of `[tool.repoutils.variables]`.
-5. Create a `downstream` environment that only the default branch can deploy to, and store the `DOWNSTREAM_TOKEN` secret in it.
+4. Copy [`upgrade-issues.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/upgrade-issues.yml) from `repoutils`, and change the copy:
+   - Replace `uses: $/.github/actions/downstream-upgrade-issues` with `uses: sjktools/repoutils/.github/actions/downstream-upgrade-issues@<tag>`.
+   - Remove the `Checkout repoutils' source` step, because the action needs no checkout.
+   - If the default branch of the package is not `main`, change `refs/heads/main` in the `if` of the job to that branch.
+5. Set the `DOWNSTREAM_REPOS` variable, and list it in the `actions` list of `[tool.repoutils.variables]`.
+6. Create a `downstream` environment that only the default branch can deploy to, and store the `DOWNSTREAM_TOKEN` secret in it.
    `repoutils environments` and `repoutils secrets` can check both, if `[tool.repoutils.environments]` and `[tool.repoutils.secrets]` list them (see [Environments](github-settings.md#environments) and [Secrets](secrets.md#secrets)).
    The token needs the Contents `write` and Pull requests `write` permissions on each downstream repository.
    It also needs the Actions `write` permission, so that `downstream finish` can re-run failed jobs.
    On a private downstream repository, it also needs the Commit statuses `read` and Checks `read` permissions, so that `downstream finish` can read the checks.
-   It also needs the Issues `read` permission on a private downstream repository, so that `downstream bump` can find the upgrade issues.
+   It also needs the Issues `write` permission on each downstream repository, so that `upgrade-issues.yml` can create the upgrade issues and their label.
+   That permission also lets `downstream bump` find the upgrade issues of a private downstream repository.
    It also needs the Workflows `write` permission on each downstream repository where the pull request changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses the actions of the package.
    A fine-grained token has one resource owner, so downstream repositories of a second owner need a second token.
    For each owner, use a copy of the workflow with its own variable, environment and token.
-6. In each downstream project, tell Dependabot to ignore the package, so that only the workflow bumps it.
+7. In each downstream project, tell Dependabot to ignore the package, so that only the workflow bumps it.

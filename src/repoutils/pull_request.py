@@ -35,19 +35,30 @@ def git(root: Path, *args: str) -> str:
     return git_output(root, *args).strip()
 
 
-def open_pull(repo: str, branch: str, token: str) -> dict[str, Any] | None:
-    """The open pull request from branch, as GitHub's API gives it, if there is one."""
+def open_pull(repo: str, branch: str, token: str, base: str | None = None) -> dict[str, Any] | None:
+    """The open pull request from branch, into base if given, as GitHub's API gives it, if there is one."""
     owner = repo.split("/", 1)[0]
     head = urllib.parse.quote(f"{owner}:{branch}", safe="")
     url = f"{github.API_URL}/repos/{repo}/pulls?state=open&head={head}"
+    if base:
+        url += f"&base={urllib.parse.quote(base, safe='')}"
     pulls: list[dict[str, Any]] = github.request("GET", url, token)
     return pulls[0] if pulls else None
 
 
-def open_pr(repo: str, branch: str, token: str) -> str | None:
-    """The URL of the open pull request from branch, if there is one."""
-    pull = open_pull(repo, branch, token)
+def open_pr(repo: str, branch: str, token: str, base: str | None = None) -> str | None:
+    """The URL of the open pull request from branch, into base if given, if there is one."""
+    pull = open_pull(repo, branch, token, base)
     return str(pull["html_url"]) if pull else None
+
+
+def current_branch(root: Path) -> str | None:
+    """The branch the checkout in root is on, which `--pr` opens its pull
+    request into, or None if HEAD isn't on a branch (which prepare refuses).
+    A pull request from the same branch into another base doesn't count as
+    already open, so prepare then refuses the branch, rather than the
+    command reporting that it has nothing to do."""
+    return git(root, "branch", "--show-current") or None
 
 
 def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:

@@ -494,7 +494,8 @@ Do not run it in pull request CI, because a new release of just would then make 
 It fails if a version of uv or just that `check-pins` checks is wrong before the bump, and it never lowers the version.
 `--version` bumps to the version that you give without asking GitHub for the releases of just, and then a patch release counts too.
 With `--pr`, `bump` commits the change to a new branch, `just-<version>`, pushes the branch to `origin`, and opens a pull request into the current branch.
-If a pull request from that branch is already open, it changes nothing.
+If a pull request from that branch into the current branch is already open, it changes nothing.
+A pull request from that branch into another branch does not count, so `bump` then fails, as the branch already exists.
 
 CI pins the `minimum-version` of the justfile, so CI tests the oldest just that the justfile accepts.
 After you merge a bump, upgrade your local just, such as with `brew upgrade just`, because the justfile refuses an older version.

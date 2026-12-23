@@ -69,7 +69,7 @@ class FakeGitHub:
     def request(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
         assert token == "tok"
         if url.startswith(f"{PULLS}?state=open&head="):
-            assert url.endswith("head=o%3Ajust-1.60.1")
+            assert url.endswith("head=o%3Ajust-1.60.1&base=main")
             return self.open_pulls
         if (method, url) == ("POST", PULLS):
             self.created.append(json_body)
@@ -305,3 +305,15 @@ def test_bump_pr_already_open(
     assert capsys.readouterr().out == "Pull request https://github.com/o/r/pull/4 already bumps just to 1.60.1\n"
     assert not fake.created
     assert not _git(project, "status", "--porcelain")
+
+
+def test_bump_pr_open_into_another_base_does_not_count(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # GitHub filters by base, so a pull request from just-1.60.1 into another branch isn't listed; its branch
+    # is on origin, so the bump refuses it rather than reporting the version as already bumped.
+    fake = _install(monkeypatch, FakeGitHub(RELEASES_LIST))
+    _git(project, "push", "--quiet", "origin", "main:just-1.60.1")
+    assert just_version.run(["bump", "--pr", "--repo", "o/r"]) == 1
+    assert "Branch just-1.60.1 already exists" in capsys.readouterr().err
+    assert not fake.created

@@ -135,11 +135,11 @@ It handles the pull requests that it finds as follows:
   It force-pushes the branch of that pull request with a lease, and updates its body.
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
   In every case for the same version, the command opens no new pull request, and handles each earlier pull request.
-  It also adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
+  It also adds a paragraph that links each earlier pull request that stays open to its body, if the body lacks that paragraph.
   For a release, it does the same for each open upgrade issue.
 - If the pull request for the same version has lost its marker, the command finds it by its branch alone.
   The command never rebuilds that pull request, but it handles each earlier pull request in the same way.
-  It adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
+  It adds a paragraph that links each earlier pull request that stays open to its body, if the body lacks that paragraph.
   For a release, it does the same for each open upgrade issue.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
 - A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.

@@ -112,7 +112,7 @@ def _wheel_filename(package_name: str, wheel: dict[str, Any]) -> str:
 
 def _disallowed_wheels(lock: dict[str, Any], platforms: Platforms = Platforms()) -> list[tuple[str, str, str]]:
     """``(package, wheel filename, platform tag)`` for each of *lock*'s wheels for an UNSUPPORTED platform."""
-    disallowed = []
+    disallowed: list[tuple[str, str, str]] = []
     packages: list[dict[str, Any]] = lock.get("package", [])
     for package in packages:
         wheels: list[dict[str, Any]] = package.get("wheels", [])

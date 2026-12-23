@@ -171,7 +171,8 @@ def _reformat(report: str) -> tuple[str, list[str], Totals | None]:
     summary = []
     counts = []
     for name in ("Total", "Missing", "Coverage"):
-        m = lines.match(_SUMMARY_RE, lambda m, name=name: m["name"] == name)
+        # match runs the lambda before the loop moves on, so name is this line's.
+        m = lines.match(_SUMMARY_RE, lambda m: m["name"] == name)  # noqa: B023
         if m is None:
             lines.fail(f"'- **{name}**: ...'")
         if name != "Coverage":

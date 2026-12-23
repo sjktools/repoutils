@@ -171,6 +171,8 @@ def test_exit_zero_still_fails_on_an_error(calls: Calls, failing: set[str]) -> N
     _write()
     failing.update({"environments"})
     assert github_settings.main(["check", "--repo", "o/r", "--exit-zero"]) == 1
+    # Every command was given --exit-zero, so the failure isn't one the option forgives.
+    assert calls == [(name, ["check", "--repo", "o/r", "--exit-zero"], "tok") for name in ALL]
 
 
 def test_ensure_skips_secrets_and_variables(calls: Calls, capsys: pytest.CaptureFixture[str]) -> None:

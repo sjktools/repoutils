@@ -241,11 +241,18 @@ def test_failing_to_list_the_times_again_deletes_the_artifacts(fake: FakeGitHub,
     assert deleted == [f"{API}/repos/o/r/actions/artifacts/3", f"{API}/repos/o/r/actions/artifacts/2"]
 
 
-def test_secret_added_during_the_run_passes(fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_secret_added_during_the_run_passes(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     # An environment secret added meanwhile can't have been exported as an inherited one by mistake.
     monkeypatch.setattr(subprocess, "run", _fake_age([]))
     times = iter([{"release/A": "t1"}, {"release/A": "t1", "release/NEW": "t2"}])
     assert _remote(secret_times=lambda: next(times)) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "[ENVIRONMENTS.RELEASE]\n\n[ACTIONS]\n"
+    deleted = [url for method, url in fake.calls if method == "DELETE"]
+    assert deleted == [f"{API}/repos/o/r/actions/artifacts/3", f"{API}/repos/o/r/actions/artifacts/2"]
+    assert "Deleted secrets-release, secrets-repository from run 7" in captured.err
 
 
 def _names(environments: dict[str, list[str]]) -> dict[str, str]:

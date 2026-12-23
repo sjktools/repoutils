@@ -115,7 +115,8 @@ def input_indexes(step: list[str]) -> list[int]:
     lines = [line for _, line in numbered]
     for i, (indent, key) in enumerate(_keys(lines)):
         if _WITH_RE.match(key):
-            mapping = list(itertools.takewhile(lambda body, indent=indent: _depth(body[1]) > indent, numbered[i + 1 :]))
+            # takewhile runs the lambda before the loop moves on, so indent is this key's.
+            mapping = list(itertools.takewhile(lambda body: _depth(body[1]) > indent, numbered[i + 1 :]))  # noqa: B023
             return [n for n, key in mapping if _depth(key) == _depth(mapping[0][1])]
     return []
 

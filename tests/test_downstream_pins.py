@@ -222,7 +222,9 @@ def test_stale_refuses_a_bound_the_version_crosses(tmp_path: Path, requirement: 
 
 def test_stale_leaves_unreadable_clauses_to_uv(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["rep-utils>=0.3, <1, ~=0.3, !=0.3.*"]\n')
-    assert len(downstream_pins.stale(tmp_path, "rep-utils", "0.4")) == 1
+    assert downstream_pins.stale(tmp_path, "rep-utils", "0.4") == [
+        downstream_pins.Pin("project.dependencies", "rep-utils>=0.3, <1, ~=0.3, !=0.3.*", ">=", "0.3")
+    ]
 
 
 def test_move_keeps_crlf_and_escapes(tmp_path: Path) -> None:

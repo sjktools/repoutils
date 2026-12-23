@@ -412,6 +412,11 @@ def _shell(*parts: object) -> list[object]:
         (_shell("(uv run repoutils git-config-setup)"), {}, True),
         (_shell("uvx repoutils git-config-setup --frozen"), {}, False),
         (_shell("uv tool run repoutils git-config-setup"), {}, False),
+        (_shell("env uv run repoutils git-config-setup"), {}, True),
+        (_shell("env -u X Y=1 uv run repoutils git-config-setup"), {}, True),
+        (_shell("command uv run --frozen repoutils git-config-setup"), {}, False),
+        (_shell("env"), {}, False),
+        (_shell("time -p /usr/bin/uv run repoutils git-config-setup"), {}, True),
         (_shell("uv --directory d run repoutils git-config-setup"), {}, True),
         (_shell("uv --quiet"), {}, False),
         (_shell("uv tool install x; uv run --frozen repoutils git-config-setup"), {}, False),
@@ -442,7 +447,8 @@ def test_updates_lock_stops_on_huge_text() -> None:
     values: dict[str, object] = {
         f"v{n}": ["concatenate", ["variable", f"v{n + 1}"], ["variable", f"v{n + 1}"]] for n in range(60)
     }
-    values["v60"] = "uv run x; "
+    values["v60"] = "uv run --frozen x; "
+    # It can't read it all, so a `uv run` past the part it read could update the lock.
     assert updates_lock(_shell(["variable", "v0"], " repoutils git-config-setup"), values) is True
 
 

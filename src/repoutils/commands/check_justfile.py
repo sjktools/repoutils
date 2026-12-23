@@ -149,6 +149,8 @@ _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
 # The options that stop `uv run` updating uv.lock, each with the option that undoes it, if any.
 _NO_LOCK_UPDATE = {"--frozen": "--no-frozen", "--locked": "--no-locked", "--no-project": None, "--no-sync": None}
+# The commands that run the command that follows them.
+_WRAPPERS = frozenset({"command", "env", "exec", "nice", "nohup", "time"})
 # The characters that end a shell command, for shlex, which also splits on them.
 _COMMAND_ENDS = "();<>|&\n"
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
@@ -192,7 +194,8 @@ _MAX_TEXT = 65536
 def _text(expression: Any, values: dict[str, Any], seen: frozenset[str] = frozenset()) -> str:
     """The text of expression, with each variable's value, and a space for each part it can't tell.
 
-    It stops once the text is longer than _MAX_TEXT characters.
+    It stops once the text is longer than _MAX_TEXT characters, which
+    updates_lock counts as a command that can update the lock.
     """
     if isinstance(expression, str):
         return expression
@@ -220,12 +223,16 @@ def updates_lock(value: Any, values: dict[str, Any]) -> bool:
     that runs ``uv run`` can update it, unless
     one of its words after ``uv`` is ``--frozen``, ``--locked``,
     ``--no-project`` or ``--no-sync``, and no later ``--no-frozen`` or
-    ``--no-locked`` undoes it. A command it can't split counts as running no
-    ``uv run``.
+    ``--no-locked`` undoes it. A command may start with variables it sets and
+    with ``env`` or another command that runs it. A command it can't split
+    counts as running no ``uv run``, and one too long to read as running one.
     """
     if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
         return False
-    return any(_run_updates_lock(words) for words in _shell_commands(_text(value[2], values)))
+    command = _text(value[2], values)
+    if len(command) > _MAX_TEXT:
+        return True
+    return any(_run_updates_lock(words) for words in _shell_commands(command))
 
 
 def _shell_commands(text: str) -> list[list[str]]:
@@ -243,6 +250,10 @@ def _shell_commands(text: str) -> list[list[str]]:
     except ValueError:
         return []
     return commands
+
+
+def _is_uv(word: str) -> bool:
+    return word.rsplit("/", 1)[-1] == "uv"
 
 
 def _is_run(words: list[str]) -> bool:
@@ -266,7 +277,10 @@ def _run_updates_lock(words: list[str]) -> bool:
     # Skip the variables the command sets, such as PYTHONPATH=src.
     while words and "=" in words[0] and not words[0].startswith("-"):
         words = words[1:]
-    if not words or words[0].rsplit("/", 1)[-1] != "uv" or not _is_run(words[1:]):
+    # After a command that runs the rest, such as `env -u X`, uv may follow any options.
+    if words and words[0] in _WRAPPERS:
+        words = next((words[i:] for i, word in enumerate(words) if _is_uv(word)), [])
+    if not words or not _is_uv(words[0]) or not _is_run(words[1:]):
         return False
     safe: set[str] = set()
     for word in words[1:]:

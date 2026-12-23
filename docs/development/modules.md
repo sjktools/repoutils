@@ -106,7 +106,8 @@ This page describes what each module of repoutils does, for contributors and cod
   `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
   That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
 - `src/repoutils/pr_conversation.py` reads a PR's comments, reviews and closing issues for `review-pr`.
-  It keeps those from trusted authors and formats them for the prompt.
+  It keeps only the linked issues (and their comments) from trusted authors, and formats it all for the prompt.
+  `review_pr.py` filters the PR's own comments and reviews with `agent_trust.py`.
   `src/repoutils/pr_review_comment.py` is the format of `review-pr`'s marked comment, and the check that `--skip-if-current` makes of it.
   Both are kept apart from the command for length.
 - `src/repoutils/implement_review.py` is `implement-issue --review`, which waits for the checks on the new PR with `pr_checks.settle()` and then runs `review-pr` with the same agent settings, kept apart from the command for length.

@@ -1,4 +1,6 @@
-"""Tests for `repoutils downstream`: `list`, and `bump` without --pr."""
+"""Tests for `repoutils downstream`: `list`, and `bump` with and without --pr.
+
+test_downstream_bump_prs.py has the tests of --pr with earlier bump pull requests."""
 
 import email.message
 import io

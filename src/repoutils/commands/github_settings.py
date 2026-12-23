@@ -11,15 +11,12 @@ deploy key's secret isn't set in an environment whose protection didn't apply.
 Stdlib-only, like every repoutils command."""
 
 import argparse
-import os
-import subprocess
 import sys
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.commands import (
     actions_settings,
     deploy_keys,
@@ -96,20 +93,6 @@ def _selected(mode: str, table: dict[str, Any]) -> list[Command]:
     return selected
 
 
-@contextmanager
-def _token(token: str) -> Generator[None]:
-    """GITHUB_TOKEN set to token while the commands run, so they don't each ask gh for it."""
-    old = os.environ.get("GITHUB_TOKEN")
-    os.environ["GITHUB_TOKEN"] = token
-    try:
-        yield
-    finally:
-        if old is None:
-            os.environ.pop("GITHUB_TOKEN", None)
-        else:
-            os.environ["GITHUB_TOKEN"] = old
-
-
 def _run(commands: list[Command], mode: str, repo: str, *, exit_zero: bool, fail_on_unexpected: bool) -> int:
     failed = []
     for i, command in enumerate(commands):
@@ -139,64 +122,39 @@ def main(argv: list[str]) -> int:
         prog="repoutils github-settings",
         description=summary(__doc__),
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check",
-        help="run the check of every GitHub settings command pyproject.toml configures",
-        description="Run the check of every GitHub settings command pyproject.toml configures.",
-    )
-    subparsers.add_parser(
-        "ensure",
-        help="run the ensure of every GitHub settings command pyproject.toml configures, except secrets and variables",
-        description="Run the ensure of every GitHub settings command pyproject.toml configures, "
+    settings_modes.add_modes(
+        parser,
+        check="run the check of every GitHub settings command pyproject.toml configures",
+        ensure="run the ensure of every GitHub settings command pyproject.toml configures, except secrets and "
+        "variables",
+        ensure_description="Run the ensure of every GitHub settings command pyproject.toml configures, "
         "except secrets and variables, "
         "stopping at the first that fails.",
-    )
-    subparsers.add_parser(
-        "dump",
-        help="run the dump of every GitHub settings command",
-        description="Run the dump of every GitHub settings command.",
-    )
-    for sub in subparsers.choices.values():
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if settings need ensure (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="pass --fail-on-unexpected to the commands that have it",
+        dump="run the dump of every GitHub settings command",
+        dump_description="Run the dump of every GitHub settings command.",
+        exit_zero_when="settings need ensure",
+        fail_on_unexpected="pass --fail-on-unexpected to the commands that have it",
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         table = {} if args.mode == "dump" else config.load()
         commands = _selected(args.mode, table)
         if not commands:
             print("pyproject.toml configures none of the GitHub settings commands.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError) as e:
-        print(e, file=sys.stderr)
-        return 1
-    with _token(token):
+        # Asked for here, so that a failure to get either stops before any command runs. The token is
+        # asked of gh once, and each command reuses it.
+        github.token()
         return _run(
             commands,
             args.mode,
-            repo,
+            github.repo(args.repo),
             exit_zero=getattr(args, "exit_zero", False),
             fail_on_unexpected=getattr(args, "fail_on_unexpected", False),
         )
+
+    return github.guarded("", go)
 
 
 run = main

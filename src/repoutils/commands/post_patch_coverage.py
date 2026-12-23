@@ -15,9 +15,7 @@ can't comment.
 import argparse
 import os
 import re
-import subprocess
 import sys
-import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -349,14 +347,12 @@ def main(argv: list[str]) -> int:
         print(e, file=sys.stderr)
         return 1
 
-    try:
+    def go() -> int:
         token = ""
         repo = ""
         if args.output is None or args.base:
-            token = os.environ.get("GITHUB_TOKEN") or github_comments.gh_output("auth", "token")
-            repo = args.repo or github_comments.gh_output(
-                "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
-            )
+            token = github_comments.token()
+            repo = github_comments.repo(args.repo)
         author = ""
         if args.output is None:
             author = args.author or github_comments.request("GET", f"{github_comments.API_URL}/user", token)["login"]
@@ -380,21 +376,10 @@ def main(argv: list[str]) -> int:
             print(f"Wrote the coverage report to {args.output}.")
             return 0
         github_comments.upsert_comment(repo, pr, author, marker, body, token)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, RuntimeError, ValueError) as e:
-        # OSError: also a failed request or a file that can't be written.
-        # ValueError: the base's status isn't in the format post-coverage-status posts.
-        print(e, file=sys.stderr)
-        return 1
-    print(f"Posted the patch coverage report to PR #{pr}.")
-    return 0
+        print(f"Posted the patch coverage report to PR #{pr}.")
+        return 0
+
+    return github_comments.guarded("", go)
 
 
 run = main

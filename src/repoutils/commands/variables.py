@@ -40,15 +40,12 @@ This shares its table's format, and most of its workings, with
 ``repoutils secrets``. Stdlib-only, like every repoutils command."""
 
 import argparse
-import os
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path
 
-from repoutils import config, github, workflows
+from repoutils import config, github, settings_modes, workflows
 from repoutils.commands import secrets
 from repoutils.docstrings import summary
 from repoutils.workflows_standard import DOWNSTREAMS
@@ -170,14 +167,8 @@ def check_workflows(root: Path = Path()) -> int:
 
 def _variables(url: str, token: str) -> dict[str, str]:
     """The value of every variable the list at url gives, by name."""
-    values: dict[str, str] = {}
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}?per_page={PER_PAGE}&page={page}", token)["variables"]
-        values.update((variable["name"], variable["value"]) for variable in batch)
-        if len(batch) < PER_PAGE:
-            return values
-        page += 1
+    variables = github.paginate(url, token, "variables", per_page=PER_PAGE)
+    return {variable["name"]: variable["value"] for variable in variables}
 
 
 def repo_variables(repo: str, token: str) -> dict[str, str]:
@@ -286,45 +277,29 @@ def main(argv: list[str]) -> int:
         "it needs the Variables read permission, and Actions and Environments read for environment variables. "
         "dump prints names only, never values. Organization variables don't count.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,dump,check-workflows}")
-    check_parser = subparsers.add_parser(
-        "check",
-        help="fail if a variable pyproject.toml lists is missing or empty",
-        description="Fail if the repository lacks a variable, or an environment, pyproject.toml lists, "
+    modes = settings_modes.add_modes(
+        parser,
+        check="fail if a variable pyproject.toml lists is missing or empty",
+        check_description="Fail if the repository lacks a variable, or an environment, pyproject.toml lists, "
         "or a variable's value is empty.",
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's variable names as pyproject.toml settings",
-        description=f"Print the name (never the value) of every variable the repository has as {TABLE}, "
+        ensure=None,
+        dump="print the repository's variable names as pyproject.toml settings",
+        dump_description=f"Print the name (never the value) of every variable the repository has as {TABLE}, "
         "to paste into pyproject.toml.",
+        exit_zero_when="variables are missing or empty",
+        fail_on_unexpected="also fail on variables of a kind pyproject.toml lists that it doesn't name",
+        others=["check-workflows"],
     )
-    subparsers.add_parser(
+    modes.subparsers.add_parser(
         "check-workflows",
         help="fail if the workflows' variables and pyproject.toml's differ (needs no token)",
         description="Fail if a workflow in .github/workflows uses a variable pyproject.toml doesn't list, "
         "or pyproject.toml lists one no workflow uses, "
         "or a job uses an environment's variable without deploying to that environment. Needs no token.",
     )
-    for sub in (check_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if variables are missing or empty (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on variables of a kind pyproject.toml lists that it doesn't name",
-    )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         if args.mode == "check-workflows":
             return check_workflows()
         # dump doesn't read pyproject.toml, so it works before there are any variables there.
@@ -335,22 +310,13 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         return check(repo, token, listed, exit_zero=args.exit_zero, fail_on_unexpected=args.fail_on_unexpected)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

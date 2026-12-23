@@ -20,18 +20,15 @@ paste into pyproject.toml (``check`` then passes) and edit. Stdlib-only, like
 every repoutils command."""
 
 import argparse
-import os
 import re
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.docstrings import summary
 
 TABLE = "[tool.repoutils.environments]"
@@ -209,20 +206,11 @@ def _environment_url(repo: str, name: str) -> str:
     return f"{github.API_URL}/repos/{repo}/environments/{urllib.parse.quote(name, safe='')}"
 
 
-def _pages(url: str, token: str, key: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{url}?per_page={PER_PAGE}&page={page}", token)[key]
-        items += batch
-        if len(batch) < PER_PAGE:
-            return items
-        page += 1
-
-
 def repo_environments(repo: str, token: str) -> list[dict[str, Any]]:
     """Every environment the repository has."""
-    return _pages(f"{github.API_URL}/repos/{repo}/environments", token, "environments")
+    return list(
+        github.paginate(f"{github.API_URL}/repos/{repo}/environments", token, "environments", per_page=PER_PAGE)
+    )
 
 
 def branch_policies(repo: str, token: str, existing: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -232,7 +220,8 @@ def branch_policies(repo: str, token: str, existing: dict[str, Any] | None) -> l
     deployment = existing.get("deployment_branch_policy")
     if not deployment or not deployment.get("custom_branch_policies"):
         return []
-    return _pages(f"{_environment_url(repo, existing['name'])}/deployment-branch-policies", token, "branch_policies")
+    url = f"{_environment_url(repo, existing['name'])}/deployment-branch-policies"
+    return list(github.paginate(url, token, "branch_policies", per_page=PER_PAGE))
 
 
 def plans(repo: str, token: str, environments: Sequence[Environment]) -> tuple[list[Plan], list[dict[str, Any]]]:
@@ -422,47 +411,26 @@ def main(argv: list[str]) -> int:
         epilog="Uses $GITHUB_TOKEN, defaulting to `gh auth token`; ensure needs a token that can administer "
         "the repository, which Actions' GITHUB_TOKEN can't be given.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check", help="fail if ensure would change anything", description="Fail if ensure would change anything."
-    )
-    ensure_parser = subparsers.add_parser(
-        "ensure",
-        help="create and update environments to match",
-        description="Create and update environments to match.",
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's environments as pyproject.toml tables",
-        description=f"Print every environment the repository has as {TABLE} sub-tables, to paste into pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if environments need ensure (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on environments the repository has that pyproject.toml doesn't define "
+    settings_modes.add_modes(
+        parser,
+        ensure="create and update environments to match",
+        dump="print the repository's environments as pyproject.toml tables",
+        dump_description=f"Print every environment the repository has as {TABLE} sub-tables, to paste into "
+        "pyproject.toml.",
+        exit_zero_when="environments need ensure",
+        fail_on_unexpected="also fail on environments the repository has that pyproject.toml doesn't define "
         "(ensure leaves them alone)",
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before there are any environments there.
         environments = [] if args.mode == "dump" else load_environments()
         if not environments and args.mode != "dump":
             print(f"No environments are defined: add {TABLE[:-1]}.<name>] to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         if args.mode == "check":
@@ -470,17 +438,8 @@ def main(argv: list[str]) -> int:
                 repo, token, environments, exit_zero=args.exit_zero, fail_on_unexpected=args.fail_on_unexpected
             )
         return ensure(repo, token, environments)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

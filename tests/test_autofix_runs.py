@@ -14,7 +14,7 @@ JOBS = f"{RUN}/jobs?per_page=100"
 JOB_PAGE = "https://github.com/o/r/actions/runs/7/job/70"
 RELOCKED = "c" * 40
 RELOCK_ARTIFACT = f"fixes-{RELOCKED}"
-PUSH_RUNS = f"{REPO}/actions/workflows/fix-push.yml/runs?per_page=100&created=%3E%3D2026-11-22T06%3A00%3A00Z&page=1"
+PUSH_RUNS = f"{REPO}/actions/workflows/fix-push.yml/runs?created=%3E%3D2026-11-22T06%3A00%3A00Z&per_page=100&page=1"
 ARTIFACTS = f"{RUN}/artifacts?per_page=100&page=1"
 OPEN_PRS = f"{REPO}/pulls?state=open&head=o%3Afeature&per_page=100&page=1"
 

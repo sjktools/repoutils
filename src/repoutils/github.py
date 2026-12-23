@@ -3,6 +3,7 @@ function that never follows a redirect with the token to another host, and
 helpers for the commands that post a PR comment and edit or hide it on later
 runs. Standard library only."""
 
+import functools
 import http.client
 import json
 import os
@@ -11,13 +12,15 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from email.message import Message
 from pathlib import Path
 from time import sleep
 from typing import IO, Any, Literal, get_args, override
 
 API_URL = "https://api.github.com"
+# Items per page of a list (GitHub's most for most lists).
+PER_PAGE = 100
 
 # The waits, in seconds, before each retry of a request that's safe to repeat
 # when the network fails or GitHub answers 502, 503 or 504.
@@ -152,6 +155,69 @@ def gh_output(*args: str, cwd: Path | None = None, env: dict[str, str] | None = 
     return subprocess.run(["gh", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def token(variable: str = "GITHUB_TOKEN") -> str:
+    """The token in the environment variable variable, else gh's (`gh auth
+    token`), which is asked for once per process, so commands run one after
+    another don't each ask."""
+    return os.environ.get(variable) or _gh_token()
+
+
+@functools.cache
+def _gh_token() -> str:
+    return gh_output("auth", "token")
+
+
+def repo(name: str | None, *, cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
+    """name (owner/name), else the repository gh defaults to in cwd (default: the current directory)."""
+    return name or gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner", cwd=cwd, env=env)
+
+
+def _get_unless_404(url: str, token: str) -> tuple[bool, Any]:
+    """Whether GET url found something, and the response if it did."""
+    try:
+        return True, request("GET", url, token)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        e.close()
+        return False, None
+
+
+def get_or_none(url: str, token: str) -> Any:
+    """The response to GET url, or None if GitHub answers 404."""
+    return _get_unless_404(url, token)[1]
+
+
+def exists(url: str, token: str) -> bool:
+    """Whether GET url succeeds, or False if GitHub answers 404, such as for a
+    setting that some endpoints report as off with a 404, and as on with a 204."""
+    return _get_unless_404(url, token)[0]
+
+
+def paginate(
+    url: str, token: str, key: str | None = None, *, per_page: int = PER_PAGE, missing_ok: bool = False
+) -> Iterator[Any]:
+    """Each item of a paginated list at url (under key in each page's
+    response, if given), fetching each page only when it's reached. url may
+    already have a query. If missing_ok, a 404 ends the list, as if it had
+    no more items."""
+    sep = "&" if "?" in url else "?"
+    page = 1
+    while True:
+        page_url = f"{url}{sep}per_page={per_page}&page={page}"
+        if missing_ok:
+            found, response = _get_unless_404(page_url, token)
+            if not found:
+                return
+        else:
+            response = request("GET", page_url, token)
+        batch = response[key] if key else response
+        yield from batch
+        if len(batch) < per_page:
+            return
+        page += 1
+
+
 def pr_head(repo: str, pr: int, token: str) -> str:
     """The PR's current head commit."""
     sha: str = request("GET", f"{API_URL}/repos/{repo}/pulls/{pr}", token)["head"]["sha"]
@@ -205,45 +271,38 @@ def http_detail(e: urllib.error.HTTPError) -> str:
             return f"(couldn't read the response: {read_error!r})"
 
 
-def guarded(error: str, action: Callable[[], int | None]) -> int:
+def guarded(error: str, action: Callable[[], int | None], *, hints: Mapping[int, str] | None = None) -> int:
     """Run action, returning its exit code (0 for None). If it raises an
     error from gh, the API or the network, or a ValueError or RuntimeError,
-    print the error after the prefix error and return 1 instead."""
+    print the error after the prefix error and return 1 instead. hints maps
+    an HTTP status to a note printed after such an error."""
     try:
         return action() or 0
     except subprocess.CalledProcessError as e:
-        print(f"{error}{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
+        stderr = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
+        # A command run without capturing its output (uv lock) has already shown its stderr.
+        print(f"{error}{' '.join(e.cmd)} failed" + (f":\n{stderr}" if stderr else ""), file=sys.stderr)
     except urllib.error.HTTPError as e:
-        print(f"{error}HTTP {e.code} from {e.filename}:\n{http_detail(e)}", file=sys.stderr)
+        hint = f"\n({hints[e.code]})" if hints and e.code in hints else ""
+        print(f"{error}HTTP {e.code} from {e.filename}:\n{http_detail(e)}{hint}", file=sys.stderr)
     except (OSError, ValueError, RuntimeError) as e:
         print(f"{error}{e}", file=sys.stderr)
     return 1
 
 
-def _paginated_get(url: str, token: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = request("GET", f"{url}?per_page=100&page={page}", token)
-        items += batch
-        if len(batch) < 100:
-            return items
-        page += 1
-
-
 def issue_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
     """Every comment on number (an issue or PR), oldest first."""
-    return _paginated_get(f"{API_URL}/repos/{repo}/issues/{number}/comments", token)
+    return list(paginate(f"{API_URL}/repos/{repo}/issues/{number}/comments", token))
 
 
 def pull_request_reviews(repo: str, number: int, token: str) -> list[dict[str, Any]]:
     """Every review submitted on pull request number, oldest first."""
-    return _paginated_get(f"{API_URL}/repos/{repo}/pulls/{number}/reviews", token)
+    return list(paginate(f"{API_URL}/repos/{repo}/pulls/{number}/reviews", token))
 
 
 def pull_request_review_comments(repo: str, number: int, token: str) -> list[dict[str, Any]]:
     """Every inline review comment on pull request number, oldest first."""
-    return _paginated_get(f"{API_URL}/repos/{repo}/pulls/{number}/comments", token)
+    return list(paginate(f"{API_URL}/repos/{repo}/pulls/{number}/comments", token))
 
 
 def marked_comments(repo: str, pr: int, author: str | None, marker: str, token: str) -> list[dict[str, Any]]:

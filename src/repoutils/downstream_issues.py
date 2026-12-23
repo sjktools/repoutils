@@ -10,7 +10,6 @@ the repository has none. A release's `downstream bump --pr` closes those issues,
 new issue. Stdlib-only, like every repoutils module."""
 
 import functools
-import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -40,34 +39,23 @@ def title(upstream: str) -> str:
 def variable(upstream: str, token: str) -> str:
     """The value of upstream's DOWNSTREAM_REPOS Actions variable, raising
     ValueError if upstream has no such variable, or the token can't read it."""
-    try:
-        found: dict[str, Any] = github.request(
-            "GET", f"{github.API_URL}/repos/{upstream}/actions/variables/{VARIABLE}", token
-        )
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        e.close()
+    found: dict[str, Any] | None = github.get_or_none(
+        f"{github.API_URL}/repos/{upstream}/actions/variables/{VARIABLE}", token
+    )
+    if found is None:
         # GitHub also answers 404 when the token can't read the variables.
         raise ValueError(
             f"{upstream} has no {VARIABLE} Actions variable, or the token lacks the Variables read permission "
             "on it, so pass --repositories"
-        ) from e
+        )
     return str(found["value"])
 
 
 def has_label(repo: str, token: str, upstream: str) -> bool:
     """Whether repo has upstream's upgrade label."""
     label = downstream_prs.upgrade_label(upstream)
-    try:
-        # GitHub matches the name without regard to case.
-        github.request("GET", f"{github.API_URL}/repos/{repo}/labels/{urllib.parse.quote(label, safe='')}", token)
-        return True
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        e.close()
-        return False
+    # GitHub matches the name without regard to case.
+    return github.exists(f"{github.API_URL}/repos/{repo}/labels/{urllib.parse.quote(label, safe='')}", token)
 
 
 def ensure_label(repo: str, token: str, upstream: str) -> bool:

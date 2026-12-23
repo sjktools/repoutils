@@ -19,16 +19,13 @@ pyproject.toml (``check`` then passes) and edit. Stdlib-only, like every
 repoutils command."""
 
 import argparse
-import os
-import subprocess
 import sys
-import urllib.error
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, override
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.docstrings import summary
 
 TABLE = "[tool.repoutils.actions-settings]"
@@ -347,24 +344,29 @@ def dump_toml(responses: Mapping[Endpoint, dict[str, Any] | None]) -> tuple[str,
     return "\n".join(sections), [f"{key}: {note}" for key, note in skipped.items()]
 
 
+# Notes guarded() prints after an HTTP error with these statuses.
+_HTTP_HINTS = {
+    404: "GitHub returns 404 for a setting that doesn't apply to the repository, or a repository the token can't see.",
+    409: "GitHub refuses a change an organization policy forbids with 409.",
+}
+
+
 def dump(repo: str, token: str) -> int:
     responses: dict[Endpoint, dict[str, Any] | None] = {}
     unavailable: list[str] = []
     for endpoint in ENDPOINTS:
         if endpoint is SELECTED and not _selected_in_effect(responses.get(PERMISSIONS) or {}):
             continue
-        try:
+        # Some settings don't apply to every repository (to a private one's
+        # forks, say), and GitHub says so with a 404. Every repository has
+        # the first, so a 404 there is a wrong name or no access to the
+        # repository, which is an error.
+        if endpoint is PERMISSIONS:
             responses[endpoint] = github.request("GET", url(repo, endpoint), token)
-        except urllib.error.HTTPError as e:
-            # Some settings don't apply to every repository (to a private
-            # one's forks, say), and GitHub says so with a 404. Every
-            # repository has the first, so a 404 there is a wrong name or
-            # no access to the repository, which is an error.
-            if e.code != 404 or endpoint is PERMISSIONS:
-                raise
-            e.close()
-            responses[endpoint] = None
-            unavailable.append(endpoint.path)
+        else:
+            responses[endpoint] = github.get_or_none(url(repo, endpoint), token)
+            if responses[endpoint] is None:
+                unavailable.append(endpoint.path)
     text, skipped = dump_toml(responses)
     print(text, end="")
     for note in skipped:
@@ -381,61 +383,30 @@ def main(argv: list[str]) -> int:
         epilog="Uses $GITHUB_TOKEN, defaulting to `gh auth token`. It needs the Administration permission, "
         "and Actions for the oidc settings (write for ensure); Actions' GITHUB_TOKEN can't be given Administration.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check", help="fail if ensure would change anything", description="Fail if ensure would change anything."
-    )
-    ensure_parser = subparsers.add_parser(
-        "ensure", help="change settings to match", description="Change settings to match."
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's Actions settings as a pyproject.toml table",
-        description=f"Print every Actions setting the repository has as {TABLE}, to paste into pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if settings need ensure (still exit 1 on an error, unlike `|| true`)",
+    settings_modes.add_modes(
+        parser,
+        ensure="change settings to match",
+        dump="print the repository's Actions settings as a pyproject.toml table",
+        dump_description=f"Print every Actions setting the repository has as {TABLE}, to paste into pyproject.toml.",
+        exit_zero_when="settings need ensure",
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before the table is there.
         settings = {} if args.mode == "dump" else load_settings()
         if not settings and args.mode != "dump":
             print(f"No Actions settings are defined: add {TABLE} to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         if args.mode == "check":
             return check(repo, token, settings, exit_zero=args.exit_zero)
         return ensure(repo, token, settings)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        hints = {
-            404: "GitHub returns 404 for a setting that doesn't apply to the repository, "
-            "or a repository the token can't see.",
-            409: "GitHub refuses a change an organization policy forbids with 409.",
-        }
-        hint = f"\n({hints[e.code]})" if e.code in hints else ""
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}{hint}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go, hints=_HTTP_HINTS)
 
 
 run = main

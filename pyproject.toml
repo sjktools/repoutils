@@ -81,7 +81,7 @@ limit = 500
 # `just duplicate-code-check` fails on a block of more than this many lines
 # that's in two places. Lower it as the duplicates go, so new copies can't come back.
 [tool.repoutils.duplicate-code]
-min-similarity-lines = 20
+min-similarity-lines = 13
 
 # The strings `repoutils added-strings` points out when a PR adds them, as
 # coding agents often add them where they aren't needed. Regexes, so that a

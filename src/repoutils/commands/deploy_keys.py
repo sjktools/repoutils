@@ -41,7 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.commands import environments as environments_command
 from repoutils.docstrings import summary
 
@@ -127,26 +127,13 @@ def load_deploy_keys(root: Path = Path()) -> list[DeployKey] | None:
 
 def repo_keys(repo: str, token: str) -> list[dict[str, Any]]:
     """Every deploy key the repository has."""
-    keys: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{github.API_URL}/repos/{repo}/keys?per_page={PER_PAGE}&page={page}", token)
-        keys += batch
-        if len(batch) < PER_PAGE:
-            return keys
-        page += 1
+    return list(github.paginate(f"{github.API_URL}/repos/{repo}/keys", token, per_page=PER_PAGE))
 
 
 def _secret_updated(repo: str, token: str, secret: Secret) -> datetime | None:
     """When secret was last set, or None if it's missing."""
-    try:
-        found = github.request("GET", secret.url(repo), token)
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        e.close()
-        return None
-    return datetime.fromisoformat(found["updated_at"])
+    found = github.get_or_none(secret.url(repo), token)
+    return None if found is None else datetime.fromisoformat(found["updated_at"])
 
 
 def _access(write: bool) -> str:
@@ -443,41 +430,22 @@ def main(argv: list[str]) -> int:
         "(write for ensure). A repository secret needs Secrets (write for ensure); an environment's secret "
         "needs Environments (write for ensure) and Actions read.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check",
-        help="fail if a declared key or its secret is missing, or there's an undeclared write key",
-        description="Fail if a declared deploy key is missing or has the wrong access, if its secret is missing "
-        "or older than the key, or if the repository has a write key pyproject.toml doesn't declare.",
-    )
-    ensure_parser = subparsers.add_parser(
-        "ensure",
-        help="create missing keys, setting their secrets, and fix their access",
-        description="Create each missing deploy key, setting its secret to the private half, "
+    modes = settings_modes.add_modes(
+        parser,
+        check="fail if a declared key or its secret is missing, or there's an undeclared write key",
+        check_description="Fail if a declared deploy key is missing or has the wrong access, if its secret is "
+        "missing or older than the key, or if the repository has a write key pyproject.toml doesn't declare.",
+        ensure="create missing keys, setting their secrets, and fix their access",
+        ensure_description="Create each missing deploy key, setting its secret to the private half, "
         "and fix each key's access. Needs ssh-keygen and gh to create a key.",
+        dump="print the repository's deploy keys as pyproject.toml tables",
+        dump_description=f"Print every deploy key the repository has as {TABLE} sub-tables, to paste into "
+        "pyproject.toml.",
+        exit_zero_when="keys need ensure",
+        fail_on_unexpected="also fail on undeclared read-only keys (undeclared write keys always fail)",
     )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's deploy keys as pyproject.toml tables",
-        description=f"Print every deploy key the repository has as {TABLE} sub-tables, to paste into pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if keys need ensure (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on undeclared read-only keys (undeclared write keys always fail)",
-    )
-    ensure_parser.add_argument(
+    assert modes.ensure
+    modes.ensure.add_argument(
         "--rotate",
         action="append",
         default=[],
@@ -486,30 +454,21 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before there are any keys there.
         keys = [] if args.mode == "dump" else load_deploy_keys()
         if keys is None:
             print(f"No deploy keys are declared: add {TABLE[:-1]}.<title>] to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         if args.mode == "check":
             return check(repo, token, keys, exit_zero=args.exit_zero, fail_on_unexpected=args.fail_on_unexpected)
         return ensure(repo, token, keys, args.rotate)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

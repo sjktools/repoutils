@@ -51,7 +51,8 @@ def failing() -> set[str]:
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing: set[str]) -> Calls:
-    """Replaces every command with one that records its arguments and GITHUB_TOKEN, and fails if it's in failing."""
+    """Replaces every command with one that records its arguments and the token it would use, and fails if it's in
+    failing."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
@@ -59,7 +60,9 @@ def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing: set[str]) ->
 
     def fake(name: str) -> Callable[[list[str]], int]:
         def main(args: list[str]) -> int:
-            recorded.append((name, args, os.environ.get("GITHUB_TOKEN")))
+            # Recorded before the token is asked for, so that a command reached when gh fails is recorded too.
+            recorded.append((name, args, None))
+            recorded[-1] = (name, args, github.token())
             return 1 if name in failing else 0
 
         return main
@@ -213,21 +216,16 @@ def test_looks_up_token_and_repo_once(calls: Calls, monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv("GITHUB_TOKEN")
     lookups: list[tuple[str, ...]] = []
 
-    def gh_output(*args: str) -> str:
+    def gh_output(*args: str, **kwargs: object) -> str:
         lookups.append(args)
         return "gh-token" if args[0] == "auth" else "gh/repo"
 
     monkeypatch.setattr(github, "gh_output", gh_output)
     assert github_settings.main(["dump"]) == 0
+    # Once each, though every command asks for the token.
     assert len(lookups) == 2
-    assert calls[0] == ("labels", ["dump", "--repo", "gh/repo"], "gh-token")
+    assert calls == [(name, ["dump", "--repo", "gh/repo"], "gh-token") for name in ALL]
     assert "GITHUB_TOKEN" not in os.environ
-
-
-def test_restores_existing_token(calls: Calls) -> None:
-    os.environ["GITHUB_TOKEN"] = "mine"
-    assert github_settings.main(["dump", "--repo", "o/r"]) == 0
-    assert os.environ["GITHUB_TOKEN"] == "mine"
 
 
 def test_gh_failure_fails(calls: Calls, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

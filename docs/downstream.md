@@ -131,11 +131,16 @@ Close any such pull request by hand.
 It handles the pull requests that it finds as follows:
 
 - If one of them is for a newer version, the command changes nothing.
+- If the pull request for the same version targets another branch than the one that the checkout is on, the command fails without changing anything.
 - If one of them is for the same version and is behind its base branch, the command rebuilds it from the current base if it is untouched.
   It force-pushes the branch of that pull request with a lease, and updates its body.
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
   In every case for the same version, the command opens no new pull request, and handles each earlier pull request.
-  It also adds a link to each earlier pull request that stays open to its body, if the body has no link to it yet.
+  It also adds a paragraph that links each earlier pull request that stays open to its body, if the body lacks that paragraph.
+  For a release, it does the same for each open upgrade issue.
+- If the pull request for the same version has lost its marker, the command finds it by its branch alone.
+  The command never rebuilds that pull request, but it handles each earlier pull request in the same way.
+  It adds a paragraph that links each earlier pull request that stays open to its body, if the body lacks that paragraph.
   For a release, it does the same for each open upgrade issue.
 - Otherwise, the command opens the new pull request first, and then handles each earlier pull request.
 - A pull request is untouched if `downstream bump` made each of its commits, apart from merges that the Update branch button of GitHub made.
@@ -143,7 +148,7 @@ It handles the pull requests that it finds as follows:
   A commit that someone amended or rebased keeps the trailer, but gets a new committer or commit time, so it counts as another commit.
   This includes a rebase by the Update branch button, because an amended commit looks the same after that rebase.
   It reads the commits and not the changes, because a merge or a re-lock also changes `uv.lock`.
-- The command deletes the branch of an untouched pull request, closes the pull request, and comments "Superseded by #N".
+- The command deletes the branch of an untouched pull request, comments "Superseded by #N", and then closes the pull request.
   If the branch changed after the command read its commits, the command does not delete it, and leaves the pull request open.
 - The command does not close a pull request that has other commits, for example from `/autofix` or a person.
   It comments that the new pull request bumps the package, and that the changes of the earlier pull request probably need to move across.

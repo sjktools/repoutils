@@ -158,6 +158,8 @@ environments.release = ["GH_ACTIONS_TOKEN", "RELEASE_DEPLOY_KEY"]
 environments.autofix = ["AUTOFIX_TOKEN"]
 # bump-uv.yml opens its PR, which changes workflows, with this.
 environments.uv-bump = ["UV_BUMP_TOKEN"]
+# bump-just.yml opens its PR with this.
+environments.just-bump = ["JUST_BUMP_TOKEN"]
 # bump-downstream.yml opens its PRs in the downstream repositories with this.
 environments.downstream = ["DOWNSTREAM_TOKEN"]
 # dependabot-merge.yml syncs and merges Dependabot's PRs, which change
@@ -193,6 +195,14 @@ allowed-tags = []
 # Only main can deploy to uv-bump either, which holds UV_BUMP_TOKEN for
 # bump-uv.yml. It's apart from autofix, as UV_BUMP_TOKEN can change workflows.
 [tool.repoutils.environments.uv-bump]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+
+# Only main can deploy to just-bump either, which holds JUST_BUMP_TOKEN for
+# bump-just.yml. It's apart from uv-bump, so each token can be replaced or
+# revoked without stopping the other workflow.
+[tool.repoutils.environments.just-bump]
 deployment-branches = "selected"
 allowed-branches = ["main"]
 allowed-tags = []

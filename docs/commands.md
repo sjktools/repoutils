@@ -31,6 +31,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | --- | --- |
 | <a id="actions-lock"></a>`actions-lock` | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, verifies the result with `gh actions-lock --verify`, and falls back to `gh actions-lock --relock` if verification fails, or if the plain run fails and says to relock. It restores the previous lock file if `--relock` moves an already-locked action to another commit, unless you pass `--allow-moved`. |
 | <a id="check-pins"></a>`check-pins` | Fails unless every `setup-uv` and `setup-just` workflow step pins the versions required by `pyproject.toml` and the justfile (see [Pinning uv and just](checks.md#pinning-uv-and-just)), every remote `uses:` reference to actions in the same repository across workflows and local composite actions uses the same ref (see [One ref per action](checks.md#one-ref-per-action)), the actions that the project uses from the repository of a locked package that is installed come from the commit of that package (or only from the tag of its version if the package does not record its commit), and pinned composite-action references in Markdown files match `uv.lock` (see [Checking actions against a locked package](checks.md#checking-actions-against-a-locked-package)). With `--fix`, updates outdated Markdown action references to match `uv.lock`, moves outdated version refs in local composite actions to the newest version ref (leaving workflow files untouched), and regenerates `actions.lock`, if it exists, when a composite action changes. |
+| <a id="just-version"></a>`just-version` | `check` fails if `just` has a release past its cooldown whose minor or major version is newer than the `minimum-version` of the justfile, and `bump` moves the `minimum-version` and every pin of `just` that `check-pins` checks to that release (with `--pr`, in a new pull request, unless one for that version is already open). A release counts only if it is not a draft or a prerelease and was published at least `--cooldown-days` days ago (default `7`). `bump` never lowers the version (see [Bumping just](checks.md#bumping-just)). |
 | <a id="check-checkout-credentials"></a>`check-checkout-credentials` | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
 | <a id="autofix"></a>`autofix` | Starts the PR Fixes workflow on a pull request, waits for the workflow that pushes its fixes, and prints the new head commit of the branch. `autofix resolve`, `autofix check-branch` and `autofix merge` are the subcommands of the two workflows (see [Running PR Fixes with a command](autofix.md#running-pr-fixes-with-a-command)). |
 | <a id="testpypi"></a>`testpypi` | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI, and prints the link to the run (see [Starting a TestPyPI release with a command](releasing.md#starting-a-testpypi-release-with-a-command)). |
@@ -326,7 +327,7 @@ Check `uvx microsandbox list` for leftover VMs after each run.
 These commands require a GitHub token:
 
 - any command that posts to an issue or a pull request, and `find-comment` and `post-coverage-status`
-- the `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `secrets`, `variables`, `deploy-keys`, `security-settings`, `dependabot-uv`, `dependabot-merge`, `github-releases`, `autofix` and `testpypi` commands
+- the `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `secrets`, `variables`, `deploy-keys`, `security-settings`, `dependabot-uv`, `dependabot-merge`, `github-releases`, `just-version`, `autofix` and `testpypi` commands
 - `bump-version --pr`, `downstream bump --pr` and `downstream upgrade-issues`
 - `release-tag release`
 
@@ -335,8 +336,8 @@ These commands read the token from `$GITHUB_TOKEN`, or run `gh auth token` when 
 `wait-for-base-coverage` sends `$GITHUB_TOKEN` when it is set, and does not run `gh auth token`.
 Of the `secrets` and `variables` subcommands, only `check`, `dump`, `secrets inspect-remote` and `secrets export-remote` use the token.
 `autofix merge` needs no token.
-`dependabot-uv bump --version <version>` uses the token only with `--pr`.
-With `--pr`, `bump-version`, `dependabot-uv bump`, `github-releases bump` and `downstream bump` also need the token to have the Pull requests `write` permission.
+`dependabot-uv bump --version <version>` and `just-version bump --version <version>` use the token only with `--pr`.
+With `--pr`, `bump-version`, `dependabot-uv bump`, `github-releases bump`, `just-version bump` and `downstream bump` also need the token to have the Pull requests `write` permission.
 `downstream bump --pr` also needs the Contents `read` permission, to compare a pull request with its base branch.
 On each private downstream repository, it also needs the Issues `read` permission, to find the upgrade issues that a release's pull request closes.
 `downstream upgrade-issues` needs the Issues `write` permission on each downstream repository (with `--list`, the Issues `read` permission), and the Variables `read` permission on the upstream repository, unless you pass `--repositories`.

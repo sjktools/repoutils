@@ -45,7 +45,7 @@ Read the document for a topic before you change what it describes.
   Read it before you change a workflow or a composite action in `.github/`.
 - [Releases](docs/development/releases.md) describes how a release is tagged and published, and how `bump-downstream.yml` brings it to the downstream projects.
 - [Comment commands](docs/development/comment-commands.md) describes `/testpypi` and `/autofix`, and the workflows behind them.
-- [Dependency updates](docs/development/dependencies.md) describes the Dependabot jobs, Bump uv and `dependabot-merge.yml`.
+- [Dependency updates](docs/development/dependencies.md) describes the Dependabot jobs, Bump uv, Bump just and `dependabot-merge.yml`.
 
 Codex loads at most 32 KiB of instructions, this file first and then any nested `AGENTS.md`, so `just check-agents-md` fails if this file alone is larger.
 Keep it to 12 to 16 KiB, to leave room for growth, and put detail that only some changes need in a topic document, linked from the list above with a note on when to read it.

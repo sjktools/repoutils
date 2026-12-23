@@ -1,0 +1,55 @@
+name: Bump just
+description: >-
+  Checks out the default branch with the token, and opens a pull request that
+  bumps the project's just to its newest minor release past a seven-day
+  cooldown, with `repoutils just-version bump --pr`, unless the justfile
+  already has that minor version or that pull request is already open.
+
+# The one job of a Bump just workflow (see docs/checks.md), in an environment
+# that only the default branch can deploy to, which holds the token. It runs
+# only repoutils, from this action's own commit, with the runner's python3,
+# installing nothing. `bump` edits the justfile and the workflows as text and
+# runs no code from the project or from just, so, unlike Bump uv, one job is
+# enough. It doesn't check the branch of the run, so the job's `if` must. It checks out the default branch into the workspace with the token, so
+# make it the job's only step.
+inputs:
+  token:
+    description: >-
+      A token with Contents and Pull requests write, which pushes the branch
+      and opens the pull request. If a workflow in .github/workflows pins
+      just, it also needs Workflows write. Not the GITHUB_TOKEN, as a pull
+      request that the GITHUB_TOKEN opens starts no CI.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the token is set
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::error::The token input is empty: is the secret set in the job's environment?"
+          exit 1
+        fi
+
+    # The default branch, which the pull request goes into. The stored token
+    # is what `bump --pr` pushes with.
+    - name: Check out the default branch
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        token: ${{ inputs.token }}
+        persist-credentials: true
+
+    - name: Open the pull request
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        python3 -m repoutils just-version bump --pr

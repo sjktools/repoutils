@@ -16,7 +16,7 @@ This page describes this repository's CI workflow and the rules that every workf
 - `check-and-build`, which waits for the Linux tests and then runs `just check`, the build and a smoke test of the wheel.
   `check-and-build` runs even when a test job fails, and then fails too, as GitHub counts a skipped job as passing a required check.
   So `main`'s ruleset names `check-and-build` and the macOS job's check `test (macos-latest, 3.15)`, and not each Linux test job.
-  A change to the test matrix then needs no ruleset change.
+  A change to the Linux test matrix then needs no ruleset change, unless it moves the macOS job to a newer Python version, which renames that job's check.
 - Coverage, which doesn't wait for the tests.
 
 On a Dependabot pull request, the test jobs, `check-and-build` and `coverage` wait for `dependabot-fix`.

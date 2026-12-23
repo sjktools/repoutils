@@ -111,6 +111,7 @@ def test_repoutils_own_ruleset_requires_check_and_build_and_test_macos() -> None
     assert build["if"] == "${{ !cancelled() && needs.dependabot-push.result != 'success' }}"
     assert "test-macos" not in build["needs"]
     assert build["steps"][0]["if"] == "${{ needs.test.result != 'success' }}"
+    assert build["steps"][0]["run"].rstrip().endswith("exit 1")
     rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]
     required = [check["context"] for check in rules["required-status-checks"]["required-status-checks"]]
     assert [context for context in required if context.startswith("test (")] == [macos["name"]]

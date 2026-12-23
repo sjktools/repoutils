@@ -38,7 +38,7 @@ patch-coverage base='origin/main': coverage (diff-cover base)
 
 # Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
 diff-cover base='origin/main' *args:
-    uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}
+    uv run --group dev diff-cover coverage.xml --compare-branch={{ quote(base) }} --branch-coverage {{ args }}
 
 # The posting recipes run with a write-capable token in CI, so they use
 # the repoutils variable above, installing nothing.

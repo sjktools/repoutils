@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_trust, github, implement_review, issue_agent, pull_request
+from repoutils import agent_trust, agy_agent, github, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
 
@@ -193,7 +193,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         pull_request, "create", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not open"))
     )
 
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"] == MSB_0_7_14))
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"] == MSB_0_7_14))
     argv = [URL, "--isolate", "--branch-prefix", "fix/", "--memory", "8G", "--microsandbox-version", "0.7.14"]
     assert implement_issue.main([*argv, "--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -520,7 +520,7 @@ def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys
         "Finished."
     )
     monkeypatch.setattr(issue_agent, "run_agent", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: None)
 
     assert implement_issue.main([URL, "--isolate", "--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -555,7 +555,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
     monkeypatch.setattr(github, "post_marked_comment", fake_post)
 
     volumes: list[list[str]] = []
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
 
     calls: list[dict[str, Any]] = []
 
@@ -842,7 +842,7 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     def unexpected_volume(**kwargs: Any) -> None:
         pytest.fail("Codex must not initialize agy-auth")
 
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", unexpected_volume)
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", unexpected_volume)
     assert implement_issue.main([URL, location, "--harness", harness, "--plan", "--dry-run"]) == 0
     assert all(call["isolate"] == (location == "--isolate") for call in calls)
     if location == "--isolate":

@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from repoutils import agent_comments, agent_output, agent_trust, checkout, config, github, issue_agent
+from repoutils import agent_comments, agent_harness, agent_output, agent_trust, checkout, config, github, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
@@ -124,8 +124,8 @@ def format_review_comment(
     review_md: str,
     *,
     context: ReviewContext,
-    model: issue_agent.AgentModel | None = None,
-    harness: str = issue_agent.DEFAULT_HARNESS,
+    model: agent_harness.AgentModel | None = None,
+    harness: str = agent_harness.DEFAULT_HARNESS,
 ) -> str:
     """Format a review comment body with its marker, recorded commit SHA and ``context``,
     and a footer naming ``model``."""
@@ -425,7 +425,7 @@ def build_prompt(
     base_ref: str,
     merge_base: str,
     dev_env_installed: bool = False,
-    harness: str = issue_agent.DEFAULT_HARNESS,
+    harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
 ) -> str:
     """Build the headless agent code review prompt, with ``harness``'s sandbox note, if it has one."""
@@ -438,7 +438,7 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    if note := issue_agent.sandbox_note(harness, read_only=True, isolate=isolate):
+    if note := agent_harness.sandbox_note(harness, read_only=True, isolate=isolate):
         env_note += f"{note} Don't take such a failure as a problem with the pull request."
     return (
         "You are tasked with reviewing the GitHub pull request below in the repository in the "
@@ -521,7 +521,7 @@ def validate_untrusted(args: argparse.Namespace) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
-    issue_agent.validate_harness(args)
+    agent_harness.validate_harness(args)
     repo, number = issue_agent.parse_pr_url(args.pr_url)
     validate_untrusted(args)
     if args.isolate and args.agy_cmd is not None:
@@ -602,7 +602,7 @@ def _run(args: argparse.Namespace) -> int:
                 return 0
 
     if args.isolate:
-        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
+        agent_harness.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
         repo_dir = Path(tmp) / "repo"
@@ -634,7 +634,7 @@ def _run(args: argparse.Namespace) -> int:
             harness=args.harness,
         )
 
-        issue_agent.log_run(args)
+        agent_harness.log_run(args)
         agent_run = issue_agent.run_agent_result(
             repo_dir,
             prompt,
@@ -659,7 +659,7 @@ def _run(args: argparse.Namespace) -> int:
         review_md = agent_output.rewrite_file_links(extract_pr_review(agent_run.response), work_dirs).strip()
     if not review_md:
         # Posting it would hide the earlier reviews, and --skip-if-current would then skip this head.
-        raise RuntimeError(f"{issue_agent.agent_name(args.harness)}'s review of {repo}#{number} is empty.")
+        raise RuntimeError(f"{agent_harness.agent_name(args.harness)}'s review of {repo}#{number} is empty.")
 
     if args.dry_run:
         print(review_md)
@@ -688,7 +688,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads the pull request and posts comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
-    issue_agent.add_harness_argument(parser)
+    agent_harness.add_harness_argument(parser)
     parser.add_argument("pr_url", help="URL to the GitHub pull request")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument(
@@ -706,7 +706,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--effort",
-        choices=issue_agent.EFFORT_CHOICES,
+        choices=agent_harness.EFFORT_CHOICES,
         help="Reasoning effort (agy defaults to medium, Codex and Claude Code use their own defaults, Codex lacks max)",
     )
     parser.add_argument(
@@ -767,7 +767,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the generated review to stdout instead of posting to GitHub",
     )
-    return issue_agent.parse_agent_args(parser, argv)
+    return agent_harness.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from repoutils import issue_agent
+from repoutils import agent_harness, issue_agent
 
 # Stand in for microsandbox, recording each invocation and mapping the guest's
 # prompt onto a temporary file. Run the actual guest shell redirection.
@@ -296,7 +296,7 @@ def test_guest_defaults(tmp_path: Path) -> None:
         isolate=True,
         msb_cmd=[sys.executable, str(script)],
     )
-    assert result.model == issue_agent.AgentModel("guest-model", effort="high")
+    assert result.model == agent_harness.AgentModel("guest-model", effort="high")
     calls = _calls(tmp_path)
     assert "model_reasoning_effort" not in str(calls)
     assert "project_doc_max_bytes" not in str(calls)

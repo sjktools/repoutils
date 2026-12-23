@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import github, issue_agent, pr_checks, sandbox_volume
+from repoutils import agent_harness, github, issue_agent, pr_checks, sandbox_volume
 from repoutils.commands import agy_sandbox
 
 
@@ -26,7 +26,7 @@ def _locks_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Temp
     monkeypatch.setattr(sandbox_volume, "lock_path", lambda volume: locks / f"{volume}.lock")
 
 
-PLAN_MODEL = issue_agent.AgentModel("gemini-test", "Gemini Test")
+PLAN_MODEL = agent_harness.AgentModel("gemini-test", "Gemini Test")
 
 
 @pytest.fixture
@@ -39,13 +39,13 @@ def plan_model_asks(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     original_result = issue_agent.run_agent_result
     asks: list[bool] = []
 
-    def result(repo_dir: Path, prompt: str, *, ask_model: bool = True, **kw: Any) -> issue_agent.AgentRun:
+    def result(repo_dir: Path, prompt: str, *, ask_model: bool = True, **kw: Any) -> agent_harness.AgentRun:
         asks.append(ask_model)
         if issue_agent.run_agent is original_run:
             # Unpatched: run the real code, which would otherwise call back into this function.
             return original_result(repo_dir, prompt, ask_model=ask_model, **kw)
         response = issue_agent.run_agent(repo_dir, prompt, **kw)
-        return issue_agent.AgentRun(response, PLAN_MODEL if ask_model else None)
+        return agent_harness.AgentRun(response, PLAN_MODEL if ask_model else None)
 
     monkeypatch.setattr(issue_agent, "run_agent_result", result)
     return asks

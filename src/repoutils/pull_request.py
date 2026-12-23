@@ -20,7 +20,6 @@ from repoutils import checkout, github
 
 # The remote that `bump --pr` pushes its branch to.
 REMOTE = "origin"
-_DETACHED = "HEAD isn't on a branch, so --pr has no base branch for the pull request"
 
 
 def git_output(root: Path, *args: str) -> str:
@@ -60,7 +59,7 @@ def current_branch(root: Path) -> str:
     open, so prepare then refuses the branch, rather than the command
     reporting that it has nothing to do."""
     if not (branch := git(root, "branch", "--show-current")):
-        raise RuntimeError(_DETACHED)
+        raise RuntimeError("HEAD isn't on a branch, so --pr has no base branch for the pull request")
     return branch
 
 
@@ -75,9 +74,7 @@ def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:
         raise RuntimeError(f"{branch} isn't a valid Git branch name")
     if git(root, "status", "--porcelain"):
         raise RuntimeError("The working tree has changes, so commit or stash them before --pr")
-    base = git(root, "branch", "--show-current")
-    if not base:
-        raise RuntimeError(_DETACHED)
+    base = current_branch(root)
     if not allow_existing and (
         git(root, "branch", "--list", branch) or git(root, "ls-remote", "--heads", REMOTE, f"refs/heads/{branch}")
     ):

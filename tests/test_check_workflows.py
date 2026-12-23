@@ -83,18 +83,25 @@ def test_repoutils_own_workflows_have_the_standard_jobs() -> None:
     found: dict[str, list[str]] = {}
     for job in workflow_jobs(ROOT):
         found.setdefault(job.file, []).append(job.id)
+    found["ci.yml"].remove("test-macos")
     assert found == {workflow.file: list(workflow.standard_jobs(settings.features)) for workflow in settings.standard()}
-    assert extras(ROOT, settings) == []
+    assert extras(ROOT, settings) == ["`.github/workflows/ci.yml` (CI) has more jobs than the standard: `test-macos`"]
 
 
 def test_repoutils_own_ruleset_requires_each_test_job() -> None:
-    """main's ruleset names every job of ci.yml's test matrix, and macOS tests the latest Python only."""
+    """main's ruleset names every job of ci.yml's test matrix, and test-macos, which tests the latest Python only."""
     workflow: Any = block_yaml.parse((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
     versions = matrix["python-version"]
-    assert matrix["include"] == [{"os": "macos-latest", "python-version": versions[-1]}]
     jobs = [f"test ({os}, {version})" for os in matrix["os"] for version in versions]
-    jobs.append(f"test (macos-latest, {versions[-1]})")
+    macos = workflow["jobs"]["test-macos"]
+    jobs.append(macos["name"])
+    assert macos["name"] == f"test (macos-latest, {versions[-1]})"
+    assert macos["if"] == "vars.MACOS_CI != 'false'"
+    python_versions = [
+        step["with"]["python-version"] for step in macos["steps"] if "python-version" in step.get("with", {})
+    ]
+    assert python_versions == [versions[-1]]
     rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]
     required = [check["context"] for check in rules["required-status-checks"]["required-status-checks"]]
     assert [context for context in required if context.startswith("test (")] == jobs

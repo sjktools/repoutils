@@ -9,6 +9,10 @@ This page describes this repository's CI workflow and the rules that every workf
 
 - The tests, on Linux for each supported Python version, and on macOS for the latest one only.
   An account below GitHub Enterprise runs at most 5 macOS jobs at once, and a macOS job often waits for a runner, so testing every version on macOS held up CI.
+  Set the `MACOS_CI` Actions variable to `false` (in any case, as GitHub compares strings without regard to case) to skip the macOS job while GitHub's macOS runners are too scarce.
+  Set it to `true` to run the job again instead of deleting it, as `repoutils variables check` fails without it.
+  The macOS job is `test-macos` and not part of `test`'s matrix, as GitHub counts a skipped job as passing the check that `main`'s ruleset requires, but a matrix entry left out reports no check at all.
+  `check-and-build` waits for the Linux tests only.
 - Once the tests pass, `just check`, the build and a smoke test of the wheel.
 - Coverage, which doesn't wait for the tests.
 - The coverage report (patch, project and the change from the PR's base) and the long files report, posted as PR comments on PRs from this repository that aren't Dependabot's.

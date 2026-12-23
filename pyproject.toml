@@ -167,9 +167,10 @@ environments.dependabot-merge = ["DEPENDABOT_MERGE_TOKEN"]
 # SECRETS_EXPORT_KEY is the key export-secrets.yml encrypts to (and ci.yml's
 # secrets-export job checks), as USER/SHA256:fingerprint. DOWNSTREAM_REPOS
 # lists the repositories bump-downstream.yml bumps, as space-separated
-# owner/name.
+# owner/name. MACOS_CI set to `false`, in any case, skips ci.yml's macOS
+# tests, and any other value runs them.
 [tool.repoutils.variables]
-actions = ["DOWNSTREAM_REPOS", "SECRETS_EXPORT_KEY"]
+actions = ["DOWNSTREAM_REPOS", "MACOS_CI", "SECRETS_EXPORT_KEY"]
 
 # The deployment environments `repoutils environments` checks or creates.
 # Only main can deploy to release, which holds the secrets that can tag a

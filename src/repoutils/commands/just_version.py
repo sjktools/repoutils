@@ -25,6 +25,7 @@ from repoutils.docstrings import summary
 
 JUST_REPO = "casey/just"
 DEFAULT_COOLDOWN_DAYS = 7
+MAX_COOLDOWN_DAYS = 36500
 # `bump --pr` pushes its commit to BRANCH_PREFIX + the new version.
 BRANCH_PREFIX = "just-"
 PER_PAGE = 100
@@ -102,8 +103,8 @@ def check(token: str, now: datetime, cooldown_days: int, *, root: Path = Path(),
 def move(root: Path, old: str, new: str) -> list[Path]:
     """Move the justfile's minimum-version, and every pin of just that
     check-pins checks, from just old to just new, and return the paths it
-    changed. It changes nothing unless check-pins passes first, and puts
-    every file back if check-pins then fails."""
+    changed. It changes nothing unless check-pins' uv and just pins pass
+    first, and puts every file back if they then fail."""
     found, _ = check_pins.problems(root)
     if found:
         raise RuntimeError("check-pins fails, so fix these first:\n" + "\n".join(found))
@@ -222,8 +223,8 @@ def run(argv: list[str]) -> int:
         help="bump the project's just to its newest minor release past its cooldown",
         description="Bump the project's just to the newest release of just past its cooldown, if its minor (or "
         "major) version is newer than the justfile's minimum-version: the minimum-version and every pin of just "
-        "that check-pins checks. It does nothing if there's no such release, and fails if check-pins fails "
-        "before the bump.",
+        "that check-pins checks. It does nothing if there's no such release, and fails if a version of uv or "
+        "just that check-pins checks is wrong before the bump.",
     )
     bump_parser.add_argument(
         "--version",
@@ -255,8 +256,9 @@ def run(argv: list[str]) -> int:
         help="exit 0 even if there's a newer minor release (still exit 1 on an error, unlike `|| true`)",
     )
     args = parser.parse_args(argv)
-    if args.cooldown_days < 0:
-        parser.error("--cooldown-days must be 0 or more")
+    # timedelta can't reach back past the year 1.
+    if not 0 <= args.cooldown_days <= MAX_COOLDOWN_DAYS:
+        parser.error(f"--cooldown-days must be from 0 to {MAX_COOLDOWN_DAYS}")
 
     def go() -> int:
         # Read the justfile first, so a bad one fails before anything asks GitHub.

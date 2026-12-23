@@ -186,10 +186,11 @@ def test_bad_justfile_asks_nothing(
     assert error in capsys.readouterr().err
 
 
-def test_negative_cooldown(capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("days", ["-1", "36501"])
+def test_cooldown_out_of_range(capsys: pytest.CaptureFixture[str], days: str) -> None:
     with pytest.raises(SystemExit):
-        just_version.run(["check", "--cooldown-days", "-1"])
-    assert "--cooldown-days must be 0 or more" in capsys.readouterr().err
+        just_version.run(["check", "--cooldown-days", days])
+    assert "--cooldown-days must be from 0 to 36500" in capsys.readouterr().err
 
 
 def test_bump_to_given_version_asks_github_nothing(
@@ -214,9 +215,15 @@ def test_bump_to_given_version_asks_github_nothing(
 
 def test_bump_keeps_crlf(project: Path) -> None:
     justfile = project / "justfile"
-    justfile.write_bytes(b'set minimum-version := "1.58.0"\r\n\r\n# caf\xc3\xa9\r\ndefault:\r\n')
+    justfile.write_text('set minimum-version := "1.58.0"\n\ndefault:\n')
+    paths = [justfile, project / ".github/workflows/ci.yml", project / ".github/actions/setup/action.yml"]
+    for path in paths:
+        # A non-ASCII comment, so a locale encoding other than UTF-8 would fail or change it.
+        path.write_bytes((path.read_text(encoding="utf-8") + "# café\n").replace("\n", "\r\n").encode())
+    before = {path: path.read_bytes() for path in paths}
     assert just_version.run(["bump", "--version", "1.60.0"]) == 0
-    assert justfile.read_bytes() == b'set minimum-version := "1.60.0"\r\n\r\n# caf\xc3\xa9\r\ndefault:\r\n'
+    for path in paths:
+        assert path.read_bytes() == before[path].replace(b"1.58.0", b"1.60.0")
 
 
 @pytest.mark.parametrize(

@@ -491,7 +491,7 @@ It looks for the newest release of just that meets all of these conditions:
 Do not run it in pull request CI, because a new release of just would then make unrelated pull requests fail.
 
 `just-version bump` moves the `minimum-version` of the justfile and every pin of just that `check-pins` checks to that release.
-It fails if `check-pins` fails before the bump, and it never lowers the version.
+It fails if a version of uv or just that `check-pins` checks is wrong before the bump, and it never lowers the version.
 `--version` bumps to the version that you give, without asking GitHub, and then a patch release counts too.
 With `--pr`, `bump` commits the change to a new branch, `just-<version>`, pushes the branch to `origin`, and opens a pull request into the current branch.
 If a pull request from that branch is already open, it changes nothing.

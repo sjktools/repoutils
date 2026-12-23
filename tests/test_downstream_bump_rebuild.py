@@ -74,8 +74,8 @@ def test_bump_pr_rebuilds_an_untouched_stale_pr(
     assert fakes.created == []
     assert [(method, path) for method, path, _ in fakes.changes] == [
         ("PATCH", "/pulls/4"),
-        ("PATCH", "/pulls/3"),
         ("POST", "/issues/3/comments"),
+        ("PATCH", "/pulls/3"),
         ("POST", "/issues/2/comments"),
     ]
     body = fakes.changes[0][2]["body"]
@@ -145,20 +145,38 @@ def test_bump_pr_rebuild_fails_if_branch_moved_on(
     assert not git(down, "status", "--porcelain")
 
 
-def test_bump_pr_refuses_to_rebuild_onto_another_base(
-    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+# Behind and untouched, so it would be rebuilt; behind with other commits; a rerun's; or one that lost its marker.
+@pytest.mark.parametrize(
+    ("commits", "behind", "body"),
+    [
+        ([BUMP_COMMIT], True, MARKER),
+        ([commit("Fix")], True, MARKER),
+        ([BUMP_COMMIT], False, MARKER),
+        ([BUMP_COMMIT], False, "Edited."),
+    ],
+)
+def test_bump_pr_leaves_a_pr_onto_another_base(
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    commits: list[dict[str, object]],
+    behind: bool,
+    body: str,
 ) -> None:
+    sha = push_old(upstream)
+    # An earlier one that it would otherwise supersede.
     fakes = Fakes(
         monkeypatch,
-        [pull(4, BRANCH, base="other")],
-        {4: [BUMP_COMMIT]},
-        behind={"a" * 40: 1},
+        [pull(3, OLD, sha=sha), pull(4, BRANCH, base="other", body=body)],
+        {3: [BUMP_COMMIT], 4: commits},
+        behind={"a" * 40: 1} if behind else {},
     )
     assert downstream.run(PR_ARGS) == 1
     assert capsys.readouterr().err == (
-        "Pull request https://github.com/d/down/pull/4 targets other, not main, so it won't be rebuilt\n"
+        "Pull request https://github.com/d/down/pull/4 targets other, not main, so it's left as it is\n"
     )
     assert fakes.changes == []
+    assert f"refs/heads/{OLD}" in remote_branches(upstream)
     assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
 
 

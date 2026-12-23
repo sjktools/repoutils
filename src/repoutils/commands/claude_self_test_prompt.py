@@ -75,8 +75,12 @@ names no action in the repository.
 Don't review the PR's code and don't change any files. Instead, check that your
 environment {intends}:
 
-1. Read the PR's copy of .github/workflows/{workflow}.
-2. List the tools you have. For each Bash command pattern the workflow allows,
+1. Read the PR's copy of .github/workflows/{workflow}. The Bash commands Claude
+   may run are set in the claude-code action it uses: read the PR's copy of
+   .github/actions/claude-code/action.yml too if the repository has one. If it
+   hasn't, the action allows `Bash(git diff:*)`, `Bash(git log:*)` and
+   `Bash(git show:*)`.
+2. List the tools you have. For each Bash command pattern the action allows,
    try one harmless command, e.g. `git diff --stat origin/{base_ref}...HEAD`,
    `git log -3 --oneline` and `git show --stat HEAD`, and say whether it worked.
    Run each as a single command: the allowlist checks each part of a compound

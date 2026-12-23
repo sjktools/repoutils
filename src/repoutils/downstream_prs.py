@@ -312,14 +312,14 @@ def report_stale(repo: str, token: str, current: Bump, version: str, marker: str
     return 0
 
 
-def add_notes(repo: str, token: str, current: Bump, notes: list[str]) -> int:
-    """Add each paragraph in notes that current's body lacks to its end, as an
-    earlier pull request may have gained other commits, or an upgrade issue
-    been opened, since the run that opened current. Returns 1 if that failed,
-    after reporting it."""
+def add_notes(repo: str, token: str, number: int, html_url: str, notes: list[str]) -> int:
+    """Add each paragraph in notes that the body of pull request number, at
+    html_url, lacks to its end, as an earlier pull request may have gained
+    other commits, or an upgrade issue been opened, since the run that opened
+    it. Returns 1 if that failed, after reporting it."""
     if not notes:
         return 0
-    url = f"{github.API_URL}/repos/{repo}/pulls/{current.number}"
+    url = f"{github.API_URL}/repos/{repo}/pulls/{number}"
     try:
         # Read again, as someone may have edited it since it was listed, and PATCH replaces it all.
         body: str = github.request("GET", url, token).get("body") or ""
@@ -328,10 +328,10 @@ def add_notes(repo: str, token: str, current: Bump, notes: list[str]) -> int:
     except urllib.error.HTTPError as e:
         with e:
             detail = e.read().decode(errors="replace")
-        print(f"Adding notes to the body of {current.url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
+        print(f"Adding notes to the body of {html_url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
         return 1
     except (OSError, RuntimeError, ValueError) as e:
-        print(f"Adding notes to the body of {current.url} failed: {e}", file=sys.stderr)
+        print(f"Adding notes to the body of {html_url} failed: {e}", file=sys.stderr)
         return 1
     return 0
 

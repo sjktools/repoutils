@@ -225,6 +225,33 @@ def test_bump_pr_rerun_finishes_earlier_prs(
     assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
 
 
+def test_bump_pr_finishes_earlier_prs_when_its_pr_lost_its_marker(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sha = push_old(upstream)
+    # Only its branch shows #5 is this bump, and an upgrade issue was opened since it was.
+    fakes = Fakes(
+        monkeypatch,
+        [pull(3, OLD, sha=sha), pull(4, "downstream/pkg-0.3.6"), pull(5, BRANCH, body="Edited.")],
+        {3: [BUMP_COMMIT], 4: [commit("Fix")]},
+        issues=[issue(10, "upgrade:up")],
+    )
+    assert downstream.run(PR_ARGS) == 0
+    out = capsys.readouterr().out
+    assert "Pull request https://github.com/d/down/pull/5 already bumps pkg to 0.4.0\n" in out
+    assert "Closed https://github.com/d/down/pull/3, which #5 supersedes" in out
+    assert "Left https://github.com/d/down/pull/4 open, as it has other commits, and commented that #5" in out
+    assert [(method, path) for method, path, _ in fakes.changes] == [
+        ("PATCH", "/pulls/5"),
+        ("PATCH", "/pulls/3"),
+        ("POST", "/issues/3/comments"),
+        ("POST", "/issues/4/comments"),
+    ]
+    assert fakes.changes[0][2] == {"body": f"Edited.\n\n{LINK_4}\n\n{closes(10)}"}
+    assert remote_branches(upstream) == []
+    assert (upstream / "down/pyproject.toml").read_text() == DOWNSTREAM
+
+
 def test_bump_pr_keeps_a_branch_that_moved_on(
     upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

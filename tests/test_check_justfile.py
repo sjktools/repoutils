@@ -17,8 +17,9 @@ from repoutils.commands.check_justfile import (
     runs_actions_lock,
     runs_setup,
     setup_problems,
+    updates_lock,
 )
-from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP
+from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP, SETUP_COMMENT
 
 ROOT = Path(__file__).resolve().parent.parent
 ALL_FEATURES = Settings(features=frozenset({*config.FEATURES, config.GITHUB_RELEASES}))
@@ -110,7 +111,8 @@ def test_repoutils_justfile_has_the_standard_text() -> None:
 
 def test_repoutils_justfile_has_the_standard_setup() -> None:
     text = (ROOT / "justfile").read_text(encoding="utf-8")
-    assert f"\n\n{SETUP}\n" in text
+    # repoutils has no repoutils group, so it runs the repoutils variable, which uses --no-project.
+    assert f"\n\n{SETUP_COMMENT}eager _ := shell(repoutils + ' git-config-setup')\n\n" in text
     justfile = read_justfile("just", str(ROOT / "justfile"))
     assert setup_problems(justfile, Settings.from_config(ROOT)) == ([], False)
 
@@ -366,6 +368,55 @@ def test_missing_variable() -> None:
 )
 def test_runs_setup(value: object, runs: bool) -> None:
     assert runs_setup(value) is runs
+
+
+def _shell(*parts: object) -> list[object]:
+    expression = parts[0]
+    for part in parts[1:]:
+        expression = ["concatenate", expression, part]
+    return ["call", "shell", expression]
+
+
+@pytest.mark.parametrize(
+    ("value", "values", "updates"),
+    [
+        (_shell("uv run repoutils git-config-setup"), {}, True),
+        (_shell("uv  run --only-group repoutils repoutils git-config-setup"), {}, True),
+        (_shell("uv run --frozen --only-group repoutils repoutils git-config-setup"), {}, False),
+        (_shell("uv run --locked repoutils git-config-setup"), {}, False),
+        (_shell("uv run --no-sync repoutils git-config-setup"), {}, False),
+        (_shell("uv run --no-project python -m repoutils git-config-setup"), {}, False),
+        # An option must be a word of its own.
+        (_shell("uv run --frozen-x repoutils git-config-setup"), {}, True),
+        (_shell("uv run repoutils git-config-setup --no-frozen"), {}, True),
+        (_shell("repoutils git-config-setup"), {}, False),
+        (_shell("uvx run repoutils git-config-setup"), {}, False),
+        # Through the repoutils variable, and a variable that it uses.
+        (SETUP_VALUE, {"repoutils": "uv run --only-group repoutils repoutils"}, True),
+        (SETUP_VALUE, {"repoutils": "uv run --frozen --only-group repoutils repoutils"}, False),
+        (SETUP_VALUE, {"repoutils": "PYTHONPATH=src uv run --no-project python -m repoutils"}, False),
+        (SETUP_VALUE, {"repoutils": ["concatenate", ["variable", "uv"], " repoutils"], "uv": "uv run"}, True),
+        (_shell("uv run ", ["variable", "flags"], " repoutils git-config-setup"), {"flags": "--frozen"}, False),
+        # A part it can't tell is a space, so it neither joins nor adds words.
+        (SETUP_VALUE, {}, False),
+        (_shell("uv", ["call", "env", "X"], "run repoutils git-config-setup"), {}, True),
+        (SETUP_VALUE, {"repoutils": ["variable", "repoutils"]}, False),
+        (_shell(["variable", 3], " uv run repoutils git-config-setup"), {}, True),
+        (["call", "env", "uv run repoutils git-config-setup"], {}, False),
+        ("uv run repoutils git-config-setup", {}, False),
+    ],
+)
+def test_updates_lock(value: object, values: dict[str, object], updates: bool) -> None:
+    assert updates_lock(value, values) is updates
+
+
+def test_the_standard_setup_never_updates_the_lock(tmp_path: Path) -> None:
+    # The standard assignment, as just gives it, with a repoutils variable that would update the lock.
+    (tmp_path / "justfile").write_text(f'repoutils := "uv run repoutils"\n\n{SETUP}', encoding="utf-8")
+    (tmp_path / ".git-blame-ignore-revs").write_text("", encoding="utf-8")
+    justfile = read_justfile("just", str(tmp_path / "justfile"))
+    assert setup_problems(justfile, Settings()) == ([], False)
+    assert justfile.values["repoutils"] == "uv run repoutils"
 
 
 @pytest.mark.parametrize(
@@ -642,6 +693,25 @@ def test_main_reports_and_prints_missing_text(
     assert "\n# Sync dependencies (including dev group)\nsync:\n    uv sync --group dev\n" in out
     assert "omit-dependencies" in out
     assert "eager" not in out
+
+
+def test_main_prints_the_setup_for_one_that_updates_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    text = dump(standard_recipes())
+    data = json.loads(text)
+    data["assignments"]["repoutils"]["value"] = "uv run --only-group repoutils repoutils"
+    (tmp_path / "dump.json").write_text(json.dumps(data))
+    assert main(fake_just(tmp_path, f"cat {tmp_path / 'dump.json'}")) == 1
+    out = capsys.readouterr().out
+    assert (
+        "- The `eager` assignment that runs `repoutils git-config-setup` runs `uv run` without `--frozen`,"
+        " `--locked`, `--no-project` or `--no-sync`, so it can update a stale `uv.lock`"
+        " before `just lock-check` checks it.\n"
+    ) in out
+    assert "no `eager` assignment" not in out
+    assert f"\nThe standard eager assignment, to paste into the justfile:\n\n{SETUP}\nList " in out
 
 
 def test_main_prints_the_missing_setup(

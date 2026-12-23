@@ -2,10 +2,12 @@
 
 Idempotent, and prints (to stderr) only when it changes a setting, so a
 justfile can run it on every recipe, e.g. with
-``eager _ := shell('uv run repoutils git-config-setup')``. Outside a Git
-checkout (e.g. a ``git archive`` copy) it does nothing, rather than failing.
-If it can't write the config, as in a checkout mounted read-only, it warns
-and carries on, so the recipe still runs.
+``eager _ := shell('uv run --frozen --only-group repoutils repoutils git-config-setup')``,
+where ``--frozen`` stops ``uv run`` updating a stale ``uv.lock`` before
+``just lock-check`` checks it. Outside a Git checkout (e.g. a ``git archive``
+copy) it does nothing, rather than failing. If it can't write the config, as
+in a checkout mounted read-only, it warns and carries on, so the recipe still
+runs.
 
 Currently it sets only ``blame.ignoreRevsFile`` to ``.git-blame-ignore-revs``,
 so ``git blame`` skips the commits listed there. Git 2.52 added the

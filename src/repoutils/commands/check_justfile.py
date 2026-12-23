@@ -15,6 +15,10 @@ always come from the current directory's ``pyproject.toml``, even with
 - a ``repoutils`` variable exists, whatever its value.
 - an ``eager`` assignment runs ``repoutils git-config-setup`` with ``shell()``,
   so every recipe run sets up the repository's local Git config.
+- no such assignment runs ``uv run`` without ``--frozen``, ``--locked``,
+  ``--no-project`` or ``--no-sync``, through the ``repoutils`` variable or
+  not, as just evaluates it before any recipe, and ``uv run`` would update a
+  stale ``uv.lock`` before ``lock-check`` checks it.
 - ``.git-blame-ignore-revs`` exists next to the justfile, as
   ``git-config-setup`` points ``git blame`` at it and the
   ``blame-ignore-revs-check`` recipe checks it.
@@ -25,7 +29,7 @@ It doesn't compare any other recipe's body or doc comment with the standard
 one, as a project may have a reason to change them. For each missing recipe,
 and for an ``actions-lock`` that doesn't run ``repoutils actions-lock``, it
 prints the standard text, ready to paste, and the same for a missing eager
-assignment.
+assignment or one that can update ``uv.lock``.
 
 Which recipes are standard depends on the features in ``[tool.repoutils]
 features``: ``pypi-publication`` adds ``build``, ``check-attestations``,
@@ -86,7 +90,7 @@ class Justfile:
     A module's recipes are under their path, such as ``tools::list``, with
     their dependencies given by path too. eager is the value of each
     ``eager`` assignment, as an expression in the dump's JSON, and path is
-    the justfile's own path.
+    the justfile's own path. values is each assignment's value, by name.
     """
 
     recipes: dict[str, tuple[str, ...]]
@@ -97,6 +101,7 @@ class Justfile:
     bodies: dict[str, Any] = field(default_factory=dict)
     # The aliases of modules, by path (such as ``tools::d``), each with its target's path.
     module_aliases: dict[str, str] = field(default_factory=dict)
+    values: dict[str, Any] = field(default_factory=dict)
 
     def resolve(self, name: str) -> frozenset[str]:
         """The recipes that name may be, as a recipe or an alias, which is none if it's neither.
@@ -141,6 +146,9 @@ class Justfile:
 # and a string that runs it all by itself.
 _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
+# `uv run`, and the options that stop it updating uv.lock.
+_UV_RUN_RE = re.compile(r"\buv\s+run(\s|$)")
+_NO_LOCK_UPDATE_RE = re.compile(r"(?<!\S)--(frozen|locked|no-project|no-sync)(?!\S)")
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
 _ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
 # A recipe line that is a shell comment, after any of just's `@` and `-` prefixes.
@@ -173,6 +181,33 @@ def runs_setup(value: Any) -> bool:
     if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
         return False
     return _runs_command(_parts(value[2]), _SETUP_COMMAND_RE, _SETUP_ARGS_RE)
+
+
+def _text(expression: Any, values: dict[str, Any], seen: frozenset[str] = frozenset()) -> str:
+    """The text of expression, with each variable's value, and a space for each part it can't tell."""
+    if isinstance(expression, str):
+        return expression
+    if isinstance(expression, list) and len(expression) == 2 and expression[0] == "variable":
+        name = expression[1]
+        if isinstance(name, str) and name in values and name not in seen:
+            return _text(values[name], values, seen | {name})
+        return " "
+    parts = _parts(expression)
+    if len(parts) > 1:
+        return "".join(_text(part, values, seen) for part in parts)
+    return " "
+
+
+def updates_lock(value: Any, values: dict[str, Any]) -> bool:
+    """Whether an assignment's value that runs ``shell()`` runs ``uv run`` in a way that can update ``uv.lock``.
+
+    It can unless ``--frozen``, ``--locked``, ``--no-project`` or ``--no-sync``
+    is in the command, as text or in the value of a variable it uses.
+    """
+    if not (isinstance(value, list) and len(value) >= 3 and value[:2] == ["call", "shell"]):
+        return False
+    command = _text(value[2], values)
+    return bool(_UV_RUN_RE.search(command)) and not _NO_LOCK_UPDATE_RE.search(command)
 
 
 def runs_actions_lock(body: Any) -> bool:
@@ -267,10 +302,11 @@ def parse_dump(text: str) -> Justfile:
         for assignment in assignments.values()
         if isinstance(assignment, dict) and assignment.get("eager") is True
     )
+    values = {name: assignment.get("value") for name, assignment in assignments.items() if isinstance(assignment, dict)}
     source = dump.get("source")
     if not isinstance(source, str):
         raise ValueError("'source' isn't a string")
-    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source), bodies, module_aliases)
+    return Justfile(recipes, aliases, frozenset(assignments), eager, Path(source), bodies, module_aliases, values)
 
 
 def read_justfile(just: str, path: str | None = None) -> Justfile:
@@ -394,22 +430,31 @@ def problems(justfile: Justfile, settings: Settings) -> tuple[list[str], list[Re
 
 
 def setup_problems(justfile: Justfile, settings: Settings) -> tuple[list[str], bool]:
-    """What in the justfile's Git setup breaks the standard, and whether it lacks the eager assignment.
+    """What in the justfile's Git setup breaks the standard, and whether to print the standard eager assignment,
+    as the justfile lacks one or has one that can update ``uv.lock``.
 
     Both checks are skipped if the project omits ``blame-ignore-revs-check``.
     """
     if "blame-ignore-revs-check" in settings.omit:
         return [], False
     found: list[str] = []
-    no_setup = not any(runs_setup(value) for value in justfile.eager)
-    if no_setup:
+    setups = [value for value in justfile.eager if runs_setup(value)]
+    if not setups:
         found.append(f"There's no `eager` assignment that runs `{VARIABLE} git-config-setup`.")
+    updating = any(updates_lock(value, justfile.values) for value in setups)
+    if updating:
+        found.append(
+            f"The `eager` assignment that runs `{VARIABLE} git-config-setup` runs `uv run` without `--frozen`,"
+            " `--locked`, `--no-project` or `--no-sync`, so it can update a stale `uv.lock`"
+            " before `just lock-check` checks it."
+        )
+    print_setup = not setups or updating
     if not (justfile.path.parent / IGNORE_REVS).is_file():
         found.append(
             f"There's no `{IGNORE_REVS}` next to the justfile: create an empty one,"
             " which `check-blame-ignore-revs` accepts."
         )
-    return found, no_setup
+    return found, print_setup
 
 
 def extras(justfile: Justfile, settings: Settings) -> list[str]:
@@ -468,7 +513,7 @@ def main(
         print(f"repoutils check-justfile: {error}", file=sys.stderr)
         return 1
     found, missing = problems(justfile, settings)
-    more, no_setup = setup_problems(justfile, settings)
+    more, print_setup = setup_problems(justfile, settings)
     found += more
     if not found:
         print("The justfile has the standard recipes, dependencies and Git setup.")
@@ -482,7 +527,7 @@ def main(
         print("\nThe standard text of the missing or outdated recipes, to paste into the justfile:")
         for recipe in missing:
             print(f"\n{settings.text(recipe)}", end="")
-    if no_setup:
+    if print_setup:
         print(f"\nThe standard eager assignment, to paste into the justfile:\n\n{SETUP}", end="")
     print(
         f"\nList a standard recipe the project leaves out on purpose in {WHERE} omit,"

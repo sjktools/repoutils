@@ -187,6 +187,7 @@ The command fails in these cases:
   The pairs are `fmt` and `fmt-check`, `just-fmt` and `just-fmt-check`, `lint-fix` and `lint`, `actions-lock` and `actions-lock-check`, `requirements-fix` and `requirements-check`, `doubled-spaces-fix` and `doubled-spaces-check`, `pins-fix` and `check-pins`, and `templates-fmt` and `templates-fmt-check`.
 - The justfile has no `repoutils` variable.
 - No `eager` assignment in the justfile runs `repoutils git-config-setup` with `shell()`.
+- The `eager` assignment that runs `repoutils git-config-setup` runs `uv run` in a way that can update `uv.lock` (see [The eager assignment and `uv.lock`](#the-eager-assignment-and-uvlock)).
 - The directory of the justfile has no `.git-blame-ignore-revs` file.
   Create an empty one, which `repoutils check-blame-ignore-revs` accepts.
 - The `actions-lock` recipe does not run `repoutils actions-lock`, directly or through another recipe (unless `omit` lists `actions-lock`).
@@ -205,10 +206,27 @@ The output of `just` gives the target of an alias without the path of its module
 The list then gives each of those recipes, and names the alias that may point to it.
 The list is for information, so it never changes the exit code.
 For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
-The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`.
+The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`, or has one that can update `uv.lock`.
 The command matches that assignment loosely, because projects run `repoutils` in different ways.
 The command accepts the `repoutils` variable followed by a string that starts with ` git-config-setup`, or a single string that runs `repoutils git-config-setup`.
 The command accepts an assignment of any name, though the standard name is `_`.
+
+### The eager assignment and `uv.lock`
+
+`just` evaluates an `eager` assignment before it runs any recipe, even `lock-check`.
+`uv run` without `--frozen` or `--locked` updates a `uv.lock` that does not match `pyproject.toml`.
+So if the assignment runs `uv run` without those options, `uv lock --check` sees the updated lock, and `just lock-check` passes on a stale lock.
+The standard assignment runs `uv run --frozen --only-group repoutils repoutils git-config-setup`, which never writes the lock:
+
+```just
+eager _ := shell('uv run --frozen --only-group repoutils repoutils git-config-setup')
+```
+
+It does not run the `repoutils` variable, because adding `--frozen` to that variable would also change the recipes that use it after they update the lock, such as `requirements-fix`.
+
+The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` and its command has none of `--frozen`, `--locked`, `--no-project` and `--no-sync`.
+The command reads the command with the value of each variable that it uses, such as `repoutils`.
+`--no-project` and `--no-sync` also stop `uv run` from updating the lock, so a `repoutils` variable with `uv run --no-project`, as in the justfile of repoutils itself, passes.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
 The `screenshots` feature adds the standard recipes `screenshots`, `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).

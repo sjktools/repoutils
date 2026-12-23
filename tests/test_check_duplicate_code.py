@@ -12,7 +12,7 @@ from repoutils.commands import check_duplicate_code
 # $FAKE_PYLINT_STDOUT and exits $FAKE_PYLINT_EXIT.
 FAKE_PYLINT = f"""#!{sys.executable}
 import os, sys
-with open(os.environ["FAKE_PYLINT_ARGS"], "w") as f:
+with open(os.environ["FAKE_PYLINT_ARGS"], "w", encoding="utf-8") as f:
     f.write("\\n".join([os.getcwd(), *sys.argv[1:]]))
 sys.stdout.write(os.environ["FAKE_PYLINT_STDOUT"])
 sys.exit(int(os.environ["FAKE_PYLINT_EXIT"]))

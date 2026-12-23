@@ -1,8 +1,10 @@
 import contextlib
 import io
+import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import override
 from unittest import TestCase, mock
 
 from repoutils.commands import check_blame_ignore_revs
@@ -10,6 +12,14 @@ from repoutils.commands.check_blame_ignore_revs import main as blame_ignore_revs
 
 
 class CheckBlameIgnoreRevsTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        # CI sets GITHUB_BASE_REF on a pull request, which would change the default target.
+        environ = {k: v for k, v in os.environ.items() if k not in {"GITHUB_BASE_REF", "BLAME_IGNORE_REVS_TARGET"}}
+        patcher = mock.patch.dict(os.environ, environ, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _git(self, cwd: Path, *args: str) -> str:
         return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -19,7 +29,14 @@ class CheckBlameIgnoreRevsTests(TestCase):
         self._git(cwd, "commit", "-qm", message)
         return self._git(cwd, "rev-parse", "HEAD")
 
-    def _run(self, lines: list[str], *, checkout: str | None = None, target: str | None = None) -> tuple[int, str]:
+    def _run(
+        self,
+        lines: list[str],
+        *,
+        checkout: str | None = None,
+        target: str | None = None,
+        environ: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             self._git(path, "init", "-q")
@@ -47,8 +64,13 @@ class CheckBlameIgnoreRevsTests(TestCase):
                 + "\n",
                 encoding="utf-8",
             )
+            variables = {name: value.format(main=branch) for name, value in (environ or {}).items()}
             stdout = io.StringIO()
-            with contextlib.chdir(path), contextlib.redirect_stdout(stdout):
+            with (
+                contextlib.chdir(path),
+                contextlib.redirect_stdout(stdout),
+                mock.patch.dict(os.environ, variables),
+            ):
                 code = blame_ignore_revs_main() if target is None else blame_ignore_revs_main(target)
         return code, stdout.getvalue()
 
@@ -86,6 +108,26 @@ class CheckBlameIgnoreRevsTests(TestCase):
         self.assertRegex(stdout, r"is not an ancestor of \S+")
         code, stdout = self._run(["{ancestor}"], checkout="side", target="main")
         self.assertEqual(code, 0)
+
+    def test_target_defaults_to_the_variable_then_the_pr_base_then_head(self) -> None:
+        # The side branch's own commit is an ancestor of HEAD but not of the base branch.
+        code, stdout = self._run(["{side}"], checkout="side", environ={"BLAME_IGNORE_REVS_TARGET": "{main}"})
+        self.assertEqual(code, 1)
+        self.assertRegex(stdout, r"is not an ancestor of (main|master)\n")
+        # With no remote, origin/<base> names no commit, which shows the target was the PR's base.
+        code, stdout = self._run(["{side}"], checkout="side", environ={"GITHUB_BASE_REF": "{main}"})
+        self.assertEqual(code, 1)
+        self.assertRegex(stdout, r"couldn't check whether \S+ is an ancestor of origin/(main|master) ")
+        # The variable wins over the PR's base.
+        environ = {"BLAME_IGNORE_REVS_TARGET": "HEAD", "GITHUB_BASE_REF": "{main}"}
+        code, stdout = self._run(["{side}"], checkout="side", environ=environ)
+        self.assertEqual(code, 0)
+        # An empty variable counts as unset.
+        code, stdout = self._run(
+            ["{side}"], checkout="side", environ={"BLAME_IGNORE_REVS_TARGET": "", "GITHUB_BASE_REF": ""}
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("ancestors of HEAD", stdout)
 
     def test_ancestor_check_error_fails(self) -> None:
         real_git = check_blame_ignore_revs._git

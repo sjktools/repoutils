@@ -22,70 +22,52 @@ GitHub Actions warning and exits 0, as the base's CI failing (e.g. the default
 branch is broken and this PR fixes it) mustn't fail the PR's own required
 check. The comparison then says the base has no figure.
 
-Its requests send ``$GITHUB_TOKEN`` (it needs ``checks: read`` and
-``statuses: read``), so it never follows a redirect with it.
+Its requests send ``$GITHUB_TOKEN`` if it's set (it needs ``checks: read``
+and ``statuses: read``), and never send it on a redirect to another host.
 """
 
 import argparse
-import http.client
-import json
 import os
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 
-from repoutils import coverage_status
+from repoutils import coverage_status, github
 from repoutils.docstrings import summary
-from repoutils.github import finished, no_redirect_opener
+from repoutils.workflow_summaries import positive
 
-GITHUB_API = "https://api.github.com"
 DEFAULT_CHECK_NAME = "post-coverage-status"
 
-
-def _get_json(url: str, token: str | None, timeout: float) -> tuple[int, object]:
-    """GET ``url`` from GitHub's API, returning its status and JSON body
-    (``None`` if not JSON). A redirect is reported as its status rather than
-    followed, as urlopen would follow it with the token, even to another host."""
-    headers = {"Accept": "application/json", "X-GitHub-Api-Version": "2022-11-28"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        with no_redirect_opener.open(request, timeout=timeout) as response:
-            status, raw = response.status, response.read()
-    except urllib.error.HTTPError as e:
-        with e:
-            status, raw = e.code, e.read()
-    try:
-        return status, json.loads(raw)
-    except ValueError:
-        return status, None
+# What a request, or reading its response, can raise. The command treats any
+# of them as "keep waiting", as it must never fail the job: OSError for the
+# network or an HTTP error, RuntimeError for too many redirects, ValueError
+# for a body that isn't JSON, and the rest for JSON of an unexpected shape.
+_FAILURES = (OSError, RuntimeError, ValueError, LookupError, TypeError, AttributeError)
 
 
-def base_status(repo: str, sha: str, name: str, token: str | None, timeout: float) -> tuple[bool, str]:
+def _failure(e: Exception) -> str:
+    """Why a request failed, closing an HTTP error's response."""
+    if isinstance(e, urllib.error.HTTPError):
+        e.close()
+        return f"HTTP {e.code}"
+    if isinstance(e, OSError):
+        return f"request failed: {getattr(e, 'reason', e)}"
+    return f"unexpected response: {e!r}"
+
+
+def base_status(repo: str, sha: str, name: str, token: str, timeout: float) -> tuple[bool, str]:
     """Whether ``sha`` has a status called ``name``, and its description or why not."""
-    page = 1
-    while True:
-        url = f"{GITHUB_API}/repos/{repo}/commits/{sha}/status?per_page=100&page={page}"
-        try:
-            status, body = _get_json(url, token, timeout)
-        except (OSError, http.client.HTTPException) as e:
-            return False, f"request failed: {getattr(e, 'reason', e)}"
-        statuses = body.get("statuses") if status == 200 and isinstance(body, dict) else None
-        if not isinstance(statuses, list):
-            return False, f"HTTP {status}"
-        # The combined status holds only the latest status for each name, which GitHub matches ignoring case.
-        for item in statuses:
-            if isinstance(item, dict) and str(item.get("context", "")).casefold() == name.casefold():
-                return True, str(item.get("description") or "")
-        if len(statuses) < 100:
-            return False, f"no {name} status yet"
-        page += 1
+    try:
+        status = coverage_status.latest_status(repo, sha, name, token, timeout)
+    except _FAILURES as e:
+        return False, _failure(e)
+    if status is None:
+        return False, f"no {name} status yet"
+    return True, str(status.get("description") or "")
 
 
-def base_ci_state(repo: str, sha: str, check_name: str, token: str | None, timeout: float) -> tuple[str, str]:
+def base_ci_state(repo: str, sha: str, check_name: str, token: str, timeout: float) -> tuple[str, str]:
     """The state of ``sha``'s latest ``check_name`` check run, and a description.
 
     The state is ``running`` (also when it can't be fetched, or there's no such
@@ -93,28 +75,18 @@ def base_ci_state(repo: str, sha: str, check_name: str, token: str | None, timeo
     finished) or ``finished``.
     """
     query = urllib.parse.urlencode({"check_name": check_name, "filter": "latest"})
-    url = f"{GITHUB_API}/repos/{repo}/commits/{sha}/check-runs?{query}"
+    url = f"{github.API_URL}/repos/{repo}/commits/{sha}/check-runs?{query}"
     try:
-        status, body = _get_json(url, token, timeout)
-    except (OSError, http.client.HTTPException) as e:
-        return "running", f"request failed: {getattr(e, 'reason', e)}"
-    runs = body.get("check_runs") if status == 200 and isinstance(body, dict) else None
-    if not isinstance(runs, list):
-        return "running", f"HTTP {status}"
-    if not runs:
-        return "running", f"no {check_name} check run yet"
-    # filter=latest keeps one run per name; take the newest in case of more.
-    run = max(runs, key=lambda r: r.get("id", 0))
-    if not finished(run):
+        runs = github.request("GET", url, token, timeout=timeout)["check_runs"]
+        if not runs:
+            return "running", f"no {check_name} check run yet"
+        # filter=latest keeps one run per name; take the newest in case of more.
+        run = max(runs, key=lambda r: r.get("id", 0))
+    except _FAILURES as e:
+        return "running", _failure(e)
+    if not github.finished(run):
         return "running", f"{check_name} {run.get('status')}"
     return "finished", f"{check_name} {run.get('conclusion')}"
-
-
-def _positive(value: str) -> float:
-    seconds = float(value)
-    if not seconds > 0:
-        raise argparse.ArgumentTypeError(f"must be positive, not {value}")
-    return seconds
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -128,19 +100,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--timeout",
-        type=float,
+        type=positive,
         default=600,
         help="seconds to wait in all (default: %(default)s)",
     )
     parser.add_argument(
         "--interval",
-        type=_positive,
+        type=positive,
         default=10,
         help="seconds between attempts (default: %(default)s)",
     )
     parser.add_argument(
         "--request-timeout",
-        type=float,
+        type=positive,
         default=30,
         help="seconds to wait for one response (default: %(default)s)",
     )
@@ -156,7 +128,8 @@ def main(
     args = _parse_args(argv)
     # ConfigError reaches cli.main(), which prints it and exits 1: a bad setting isn't the base's CI failing.
     name, _ = coverage_status.status_names()
-    token = os.environ.get("GITHUB_TOKEN") or None
+    # Only $GITHUB_TOKEN, and not gh's: without one, it reads a public repository unauthenticated.
+    token = os.environ.get("GITHUB_TOKEN", "")
 
     deadline = clock() + args.timeout
 

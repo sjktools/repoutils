@@ -95,6 +95,7 @@ Run `repoutils wait-for-base-coverage <owner/repo> <base>` before `post-patch-co
 This command polls the `coverage/project` commit status on the base commit and exits as soon as that status exists.
 While the status is absent, the command checks the `post-coverage-status` check run (`--check-name`) on that commit, exiting when that check run finishes.
 The command also stops after 10 minutes (`--timeout`).
+A failed request counts as an absent status, and the command tries again at the next poll.
 If the check run finishes or the wait times out without a status, the command prints a warning and exits with code `0`.
 A broken base commit therefore does not fail the checks on the pull request.
 This command requires the `checks: read` and `statuses: read` permissions.

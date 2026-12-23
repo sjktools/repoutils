@@ -1,19 +1,16 @@
 import contextlib
 import http.client
-import http.server
 import io
 import json
 import tempfile
-import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from email.message import Message
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 from unittest import TestCase, mock
 
-from repoutils.commands import wait_for_base_coverage
 from repoutils.commands.wait_for_base_coverage import base_ci_state, base_status
 from repoutils.commands.wait_for_base_coverage import main as wait_for_base_coverage_main
 from tests.test_github import NO_REDIRECT_OPEN
@@ -25,28 +22,35 @@ class WaitForBaseCoverageTests(TestCase):
     REPO = "owner/repo"
     SHA = "abc123"
 
-    def _response(self, status: int, payload: bytes) -> mock.MagicMock:
+    def _response(self, payload: bytes) -> mock.MagicMock:
         response = mock.MagicMock()
-        response.__enter__.return_value.status = status
         response.__enter__.return_value.read.return_value = payload
         return response
 
     def _http_error(self, status: int, payload: bytes) -> urllib.error.HTTPError:
         return urllib.error.HTTPError("https://example/", status, "Error", Message(), io.BytesIO(payload))
 
-    def _call(self, func: Callable[..., Any], result: object, *args: Any) -> tuple[Any, urllib.request.Request]:
-        kwargs: dict[str, Any] = {"side_effect" if isinstance(result, Exception) else "return_value": result}
-        with mock.patch(NO_REDIRECT_OPEN, **kwargs) as urlopen:
+    def _call(
+        self, func: Callable[..., Any], result: object, *args: Any
+    ) -> tuple[Any, urllib.request.Request, mock.MagicMock]:
+        """Call func with each response from GitHub in turn (result, or the
+        responses it lists), not sleeping between retries."""
+        responses = result if isinstance(result, list) else [result]
+        with (
+            mock.patch(NO_REDIRECT_OPEN, side_effect=responses) as urlopen,
+            mock.patch("repoutils.github.sleep") as sleep,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             outcome = func(self.REPO, self.SHA, *args, 7)
         self.assertEqual(urlopen.call_args.kwargs, {"timeout": 7})
-        return outcome, urlopen.call_args.args[0]
+        return outcome, urlopen.call_args.args[0], sleep
 
     def _statuses(self, *contexts: str) -> mock.MagicMock:
         statuses = [{"context": c, "description": f"{c} says {DESCRIPTION}"} for c in contexts]
-        return self._response(200, json.dumps({"state": "success", "statuses": statuses}).encode())
+        return self._response(json.dumps({"state": "success", "statuses": statuses}).encode())
 
     def test_base_status_found(self) -> None:
-        outcome, request = self._call(
+        outcome, request, _ = self._call(
             base_status, self._statuses("lint", "Coverage/Project"), "coverage/project", "t0k"
         )
         self.assertEqual(outcome, (True, f"Coverage/Project says {DESCRIPTION}"))
@@ -56,38 +60,45 @@ class WaitForBaseCoverageTests(TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer t0k")
 
     def test_base_status_missing(self) -> None:
-        outcome, request = self._call(base_status, self._statuses("lint"), "coverage/project", None)
+        outcome, request, _ = self._call(base_status, self._statuses("lint"), "coverage/project", "")
         self.assertEqual(outcome, (False, "no coverage/project status yet"))
         self.assertFalse(request.has_header("Authorization"))
 
     def test_base_status_pages(self) -> None:
         pages = [self._statuses(*(f"s{i}" for i in range(100))), self._statuses("coverage/project")]
-        with mock.patch(NO_REDIRECT_OPEN, side_effect=pages) as urlopen:
-            found, _ = base_status(self.REPO, self.SHA, "coverage/project", None, 7)
+        (found, _), request, _ = self._call(base_status, pages, "coverage/project", "")
         self.assertTrue(found)
-        self.assertTrue(urlopen.call_args.args[0].full_url.endswith("&page=2"))
+        self.assertTrue(request.full_url.endswith("&page=2"))
 
     def test_base_status_errors(self) -> None:
         self.assertEqual(
-            self._call(base_status, self._http_error(404, b'{"message": "No commit"}'), "coverage/project", None)[0],
+            self._call(base_status, self._http_error(404, b'{"message": "No commit"}'), "coverage/project", "")[0],
             (False, "HTTP 404"),
         )
+        outcome = self._call(base_status, self._response(b"<html>"), "coverage/project", "")[0]
+        self.assertEqual(outcome[0], False)
+        self.assertTrue(outcome[1].startswith("unexpected response: JSONDecodeError("), outcome[1])
         self.assertEqual(
-            self._call(base_status, self._response(200, b"<html>"), "coverage/project", None)[0],
-            (False, "HTTP 200"),
-        )
-        self.assertEqual(
-            self._call(base_status, urllib.error.URLError("timed out"), "coverage/project", None)[0],
-            (False, "request failed: timed out"),
+            self._call(base_status, self._response(b'{"message": "odd"}'), "coverage/project", "")[0],
+            (False, "unexpected response: KeyError('statuses')"),
         )
 
-    def _check_runs(
-        self, *runs: dict[str, Any], token: str | None = None
-    ) -> tuple[tuple[str, str], urllib.request.Request]:
+    def test_base_status_retries(self) -> None:
+        outcome, _, sleep = self._call(
+            base_status,
+            [urllib.error.URLError("timed out"), self._http_error(502, b""), self._statuses("coverage/project")],
+            "coverage/project",
+            "",
+        )
+        self.assertEqual(outcome, (True, f"coverage/project says {DESCRIPTION}"))
+        self.assertEqual(sleep.call_count, 2)
+        outcome, _, _ = self._call(base_status, [urllib.error.URLError("timed out")] * 4, "coverage/project", "")
+        self.assertEqual(outcome, (False, "request failed: timed out"))
+
+    def _check_runs(self, *runs: dict[str, Any], token: str = "") -> tuple[tuple[str, str], urllib.request.Request]:
         body = json.dumps({"total_count": len(runs), "check_runs": list(runs)}).encode()
-        with mock.patch(NO_REDIRECT_OPEN, return_value=self._response(200, body)) as urlopen:
-            outcome = base_ci_state(self.REPO, self.SHA, "post", token, 7)
-        return outcome, urlopen.call_args.args[0]
+        outcome, request, _ = self._call(base_ci_state, self._response(body), "post", token)
+        return outcome, request
 
     def test_base_ci_running(self) -> None:
         outcome, request = self._check_runs({"id": 1, "status": "in_progress", "conclusion": None})
@@ -123,50 +134,20 @@ class WaitForBaseCoverageTests(TestCase):
 
     def test_base_ci_errors(self) -> None:
         self.assertEqual(
-            self._call(base_ci_state, self._http_error(403, b'{"message": "no"}'), "post", None)[0],
+            self._call(base_ci_state, self._http_error(403, b'{"message": "no"}'), "post", "")[0],
             ("running", "HTTP 403"),
         )
         self.assertEqual(
-            self._call(base_ci_state, http.client.IncompleteRead(b""), "post", None)[0],
-            ("running", "request failed: IncompleteRead(0 bytes read)"),
+            self._call(base_ci_state, [http.client.IncompleteRead(b"")] * 4, "post", "")[0],
+            (
+                "running",
+                "request failed: GET https://api.github.com/repos/owner/repo/commits/abc123/check-runs"
+                "?check_name=post&filter=latest: IncompleteRead(0 bytes read)",
+            ),
         )
-
-    def test_redirect_not_followed(self) -> None:
-        # A real server, as it's urllib's own redirect handling (which would
-        # send the token on to another host) that mustn't run.
-        seen: list[tuple[str, str | None]] = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                seen.append((self.path, self.headers.get("Authorization")))
-                self.send_response(302)
-                assert isinstance(self.server, http.server.HTTPServer)
-                self.send_header("Location", f"http://localhost:{self.server.server_port}/elsewhere")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            @override
-            def log_message(self, format: str, *args: Any) -> None:
-                pass
-
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                with mock.patch.object(wait_for_base_coverage, "GITHUB_API", f"http://127.0.0.1:{server.server_port}"):
-                    ci = base_ci_state(self.REPO, self.SHA, "post", "t0k", 7)
-                    status = base_status(self.REPO, self.SHA, "coverage/project", "t0k", 7)
-            finally:
-                server.shutdown()
-                thread.join()
-        self.assertEqual(ci, ("running", "HTTP 302"))
-        self.assertEqual(status, (False, "HTTP 302"))
         self.assertEqual(
-            seen,
-            [
-                ("/repos/owner/repo/commits/abc123/check-runs?check_name=post&filter=latest", "Bearer t0k"),
-                ("/repos/owner/repo/commits/abc123/status?per_page=100&page=1", "Bearer t0k"),
-            ],
+            self._call(base_ci_state, self._response(b'{"check_runs": [1]}'), "post", "")[0],
+            ("running", "unexpected response: AttributeError(\"'int' object has no attribute 'get'\")"),
         )
 
     def _main(
@@ -296,9 +277,10 @@ class WaitForBaseCoverageTests(TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(timeouts, [15, 15, 11, 7, 2, 1])
 
-    def test_rejects_a_non_positive_interval(self) -> None:
-        for interval in ("0", "-1"):
-            with self.subTest(interval=interval), contextlib.redirect_stderr(io.StringIO()) as err:
-                with self.assertRaises(SystemExit):
-                    wait_for_base_coverage_main([self.REPO, self.SHA, "--interval", interval])
-                self.assertIn("must be positive", err.getvalue())
+    def test_rejects_non_positive_times(self) -> None:
+        for option in ("--interval", "--timeout", "--request-timeout"):
+            for value in ("0", "-1", "nan"):
+                with self.subTest(option=option, value=value), contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit):
+                        wait_for_base_coverage_main([self.REPO, self.SHA, option, value])
+                    self.assertIn("must be a number more than 0", err.getvalue())

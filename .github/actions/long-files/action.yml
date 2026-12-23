@@ -19,10 +19,12 @@ inputs:
   post:
     description: >-
       Whether to post the list to the pull request, as `true` or `false`. By
-      default, only on a pull request from the same repository that isn't
-      Dependabot's, as GITHUB_TOKEN is read-only on the others.
+      default, only on a pull_request run for a pull request from the same
+      repository, when neither the pull request's author, the actor nor the
+      triggering actor is Dependabot, as GITHUB_TOKEN is read-only on the
+      others.
     required: false
-    default: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    default: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]' }}
   pr:
     description: The pull request's number, to post to.
     required: false
@@ -63,6 +65,10 @@ runs:
         POST: ${{ inputs.post }}
         PR: ${{ inputs.pr }}
       run: |
+        case "$POST" in
+          true | false) ;;
+          *) echo "::error::post must be true or false, not '$POST'."; exit 1 ;;
+        esac
         if [ "$POST" = true ] && [ -z "$PR" ]; then
           echo "::error::pr is empty: give the pull request's number, or run the action on a pull_request event."
           exit 1

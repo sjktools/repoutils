@@ -115,6 +115,16 @@ Each action reads the reports from artifacts that a job without write permission
 
 The `patch-artifact` and `coverage-artifact` inputs of `post-patch-coverage`, and the `artifact` input of `post-coverage-status`, change the names of the artifacts.
 By default, the actions read the pull request number and its head and base commits from the `pull_request` event.
+Each action posts only when its `post` input is `true`, and does nothing when it is `false`.
+By default, `post` is `true` in these cases:
+
+- In `post-patch-coverage`, on a `pull_request` run for a pull request from the same repository.
+- In `post-coverage-status`, on a run for any other event, and on a `pull_request` run for a pull request from the same repository.
+
+In both actions, `post` is also `false` by default when the author of the pull request, `github.actor` or `github.triggering_actor` is `dependabot[bot]`.
+On a run for a fork, or a run that Dependabot started, `GITHUB_TOKEN` is read-only.
+The default skips the other runs that involve Dependabot as well, so that one rule covers all of them.
+The `if` of a posting job can still skip the job on those runs, to save starting a runner, but a different `if` does not change whether the action posts.
 On a push, `post-coverage-status` posts on the pushed commit, and compares it with the first parent of that commit.
 Before either action, check out the base commit of the pull request, or the pushed commit on a push.
 The commands read `[tool.repoutils.coverage]` from the `pyproject.toml` of that checkout.
@@ -177,8 +187,9 @@ The action posts nothing in these cases:
 - The commit is no longer the head of the pull request.
 - The list is empty, and the pull request has no earlier comment.
 
-By default, `post` is `true` only on a `pull_request` run for a pull request from the same repository, when `github.actor` (the user that started the run) is not `dependabot[bot]`.
-On the other runs, `GITHUB_TOKEN` is read-only.
+By default, `post` is `true` only on a `pull_request` run for a pull request from the same repository.
+It is also `false` by default when the author of the pull request, `github.actor` (the user whose event started the run) or `github.triggering_actor` (the user that started or re-ran the run) is `dependabot[bot]`.
+The reasons are the same as for the coverage actions.
 By default, the actions read the pull request number, its head commit and its base branch from the `pull_request` event.
 On a push, `long-files` reports on the pushed commit, and compares no files with a base branch.
 `added-strings` needs a pull request, or the `commit` and `base` inputs.
@@ -257,10 +268,11 @@ The project's `screenshots` recipe passes `SCREENSHOTS_COMMIT_ID` on to whatever
 The action's `dir` input must match the screenshots directory if `[tool.repoutils.screenshots]` sets `dir`.
 
 A second job posts that artifact with the `post-screenshots` action, which runs `repoutils` from the action's own commit and installs nothing.
-The action fails when its `screenshots-token` input is empty.
 By default, it reads the pull request number and head commit from the `pull_request` event.
+The action posts only when its `post` input is `true`, with the same default as in `post-patch-coverage`.
+When `post` is `true`, the action fails if its `screenshots-token` input is empty.
 Queue the posting job for each pull request, so two runs cannot both post a new comment.
-Skip it for forks and Dependabot, whose runs get none of the repository's Actions secrets.
+The `if` of the job below skips it on runs for forks and runs that Dependabot started, which get none of the repository's Actions secrets, to save starting a runner.
 For example:
 
 ```yaml

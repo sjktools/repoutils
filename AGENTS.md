@@ -94,8 +94,6 @@ Before opening a PR, run `just patch-coverage` too, which reports the changed li
 mutmut copies only `src/`, `tests/`, `pyproject.toml` and `uv.lock`, so a test that reads any other file of the repository needs that file in `[tool.mutmut] also_copy`, or it fails under mutmut.
 
 The justfile runs repoutils' own checks (`whitespace-check`, `check-pins` and so on) from this checkout, so CI dogfoods them.
-Recipes that CI runs with a write-capable token or on a Dependabot branch use the justfile's `repoutils` variable.
-It runs `python -m repoutils` from `src/` with `uv run --no-project`, installing nothing (not even the project, whose build backend would otherwise run alongside the token).
 
 `just prose-check` runs `check-prose`, which fails if the prose in this file, `README.md` or a file in `docs/` is over a limit.
 Its limits are ceilings and not targets, so reword the sentences it lists and leave the rest alone.
@@ -146,7 +144,6 @@ These rules hold for every workflow, and [CI and workflows](docs/development/ci.
 - A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:` and `permissions: {}` at the top level, and gives each job its own `permissions:`, which `check-workflows` checks.
 - A job that runs a branch's code never references a token that can push to the repository, as code from an earlier step could read it from a later one.
   It hands its commits, as a Git bundle artifact, to a separate push job that runs nothing from the branch.
-- The jobs that post to a PR run no `justfile` and install nothing, as their `GITHUB_TOKEN` can write.
 - A secret or an Actions variable that a workflow uses is listed in `[tool.repoutils.secrets]` or `[tool.repoutils.variables]`, which `just secrets-workflows-check` and `just variables-workflows-check` check.
 - A step that writes to `$GITHUB_STEP_SUMMARY` copies it in a `trap`, and the job uploads the copies, as GitHub's API doesn't serve step summaries (see [Step summaries](docs/development/ci.md#step-summaries)).
 - A composite action in `.github/actions/` finds repoutils' source and its other files relative to `${{ github.action_path }}`, and never with `uses: ./`, as other projects use the actions too.

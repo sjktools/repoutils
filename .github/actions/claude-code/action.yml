@@ -1,0 +1,97 @@
+name: Claude Code
+description: >-
+  Runs anthropics/claude-code-action with the options that repoutils' standard
+  Claude workflows share, so a repoutils upgrade brings their changes.
+
+# The standard options live here rather than in each project's copy of
+# claude.yml and claude-code-review.yml, so the copies can't drift from them,
+# and Dependabot bumps claude-code-action in this one place.
+#
+# The calling job checks out the repository with persist-credentials false (the
+# action sets up its own git credentials) and fetch-depth 0, and grants the
+# permissions the action needs, including id-token write and actions read.
+inputs:
+  claude-code-oauth-token:
+    description: The Claude Code OAuth token, usually secrets.CLAUDE_CODE_OAUTH_TOKEN.
+    required: true
+  prompt:
+    description: >-
+      The prompt, or empty for Claude to do what the comment that tagged it
+      asks.
+    required: false
+    default: ""
+  append-system-prompt:
+    description: Text to append to Claude Code's system prompt, such as the project's own instructions, or empty for none.
+    required: false
+    default: ""
+
+outputs:
+  conclusion:
+    description: claude-code-action's conclusion, `success` or `failure`.
+    value: ${{ steps.claude.outputs.conclusion }}
+  execution_file:
+    description: The path of the file holding Claude Code's execution output.
+    value: ${{ steps.claude.outputs.execution_file }}
+
+runs:
+  using: composite
+  steps:
+    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, set on the step below, isolates
+    # Claude's commands with bubblewrap, which needs these packages and
+    # unprivileged user namespaces. Without them Claude has no Bash at all.
+    # Mirrors the step the action runs itself when allowed_non_write_users is
+    # set.
+    - name: Install subprocess isolation dependencies
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends bubblewrap socat
+        if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+
+    # The action's default tools can't diff, only commit and push. No just: the
+    # action puts its write-capable token in .git/config, where the pull
+    # request's own recipes and tests could read it. CI runs them instead, and
+    # Claude can read the results. See
+    # https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
+    # or https://code.claude.com/docs/en/cli-reference for available options.
+    #
+    # The system prompt goes in a file, as claude-code-action drops each line
+    # of claude_args that starts with "#", such as a Markdown heading.
+    - name: Write the options
+      id: options
+      shell: bash
+      env:
+        APPEND_SYSTEM_PROMPT: ${{ inputs.append-system-prompt }}
+      run: |
+        args='--allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)"'
+        if [ -n "$APPEND_SYSTEM_PROMPT" ]; then
+          file="$RUNNER_TEMP/claude-code-append-system-prompt.md"
+          printf '%s\n' "$APPEND_SYSTEM_PROMPT" > "$file"
+          # Single quotes, for claude-code-action's shell-style parsing of
+          # claude_args, with any single quote in the path written as '\''.
+          quoted=$(printf '%s' "$file" | sed "s/'/'\\\\''/g")
+          args="$args --append-system-prompt-file '$quoted'"
+        fi
+        delimiter="EOF_$(openssl rand -hex 16)"
+        printf 'claude-args<<%s\n%s\n%s\n' "$delimiter" "$args" "$delimiter" >> "$GITHUB_OUTPUT"
+
+    - name: Run Claude Code
+      id: claude
+      uses: anthropics/claude-code-action@v1.0.298
+      env:
+        # A best-effort scrub of secrets (including the OAuth token) from the
+        # environment of commands Claude runs, as the issue or pull request it
+        # reads may contain a prompt injection.
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+      with:
+        claude_code_oauth_token: ${{ inputs.claude-code-oauth-token }}
+        # A self-test's workflow differs from main's, so the Claude app refuses
+        # to give it a token; use the job's own token for those runs only.
+        github_token: ${{ github.event_name == 'pull_request' && github.token || '' }}
+        # Lets Claude read CI results on pull requests.
+        additional_permissions: |
+          actions: read
+        prompt: ${{ inputs.prompt }}
+        claude_args: ${{ steps.options.outputs.claude-args }}

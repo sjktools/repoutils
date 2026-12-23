@@ -1,17 +1,16 @@
 set minimum-version := '1.58.0'
 
-# Runs repoutils from this checkout's source with nothing installed (it needs
-# only the standard library), for recipes CI runs with a write-capable token or
-# on an untrusted Dependabot branch: `uv run` without --no-project would build
-# and install the project, running its build backend, alongside the token.
-repoutils := "PYTHONPATH=src uv run --no-project python -m repoutils"
+# Runs repoutils from this checkout. repoutils has no repoutils dependency
+# group, so this runs the project itself, without the dev group, which the
+# standard recipes that CI runs outside the test jobs don't need.
+repoutils := "uv run --no-dev repoutils"
 
 # Dummy assignment, so every recipe run sets up the repo's local Git config
 # (see `repoutils git-config-setup`). `eager` makes just evaluate it even though
 # nothing uses it, whether or not `set lazy` is on (casey/just#3759). It runs
 # before any recipe, so its `uv run` must not update a stale uv.lock (`--frozen`
 # and `--no-project` stop it), which `just lock-check` would then miss.
-eager _ := shell(repoutils + ' git-config-setup')
+eager _ := shell('uv run --frozen --no-dev repoutils git-config-setup')
 
 # List available recipes
 default:
@@ -39,9 +38,6 @@ patch-coverage base='origin/main': coverage (diff-cover base)
 # Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
 diff-cover base='origin/main' *args:
     uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}
-
-# The posting recipes run with a write-capable token in CI, so they use
-# the repoutils variable above, installing nothing.
 
 # Post a patch coverage report (default patch-coverage.md) to a PR as a comment, or update the existing one (--output <file> writes it there instead)
 [positional-arguments]
@@ -73,8 +69,7 @@ build:
     uv build
 
 # The publish jobs run this between attest-action and uv publish, which would
-# otherwise upload a file without its attestation. It installs nothing, as
-# they run it with id-token: write.
+# otherwise upload a file without its attestation.
 
 # Check that every distribution in dist/ (or the directory given) has a PEP 740 publish attestation
 [positional-arguments]
@@ -160,9 +155,9 @@ doubled-spaces-fix:
 prose-check:
     uv run repoutils check-prose
 
-# Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else HEAD; CI passes a PR's base, as a PR's own commits are lost when it's squash-merged)
-blame-ignore-revs-check target=env("BLAME_IGNORE_REVS_TARGET", "HEAD"):
-    uv run repoutils check-blame-ignore-revs {{ quote(target) }}
+# Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else a PR's base, as a PR's own commits are lost when it's squash-merged, else HEAD)
+blame-ignore-revs-check target="":
+    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
 
 # Check uv and just pins, action-ref consistency across workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:

@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -30,6 +31,16 @@ def test_reads_settings(tmp_path: Path) -> None:
     table = config.section("sentence-per-line", tmp_path)
     assert config.string_list(table, "files", [], "where") == ["A.md"]
     assert config.string_list(table, "missing", ["d"], "where") == ["d"]
+
+
+def test_pull_request_base_and_compare_base(tmp_path: Path) -> None:
+    _write(tmp_path, '[tool.repoutils]\ndefault-branch = "master"\n')
+    with mock.patch.dict("os.environ", {"GITHUB_BASE_REF": "release"}):
+        assert config.pull_request_base() == "origin/release"
+        assert config.compare_base(tmp_path) == "origin/release"
+    with mock.patch.dict("os.environ", {"GITHUB_BASE_REF": ""}):
+        assert config.pull_request_base() is None
+        assert config.compare_base(tmp_path) == "origin/master"
 
 
 def test_numbers(tmp_path: Path) -> None:

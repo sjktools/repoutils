@@ -66,6 +66,9 @@ workflows:
         - 'extractions/setup-just@v4.0.0'
     '.github/workflows/testpypi-comment.yml':
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/upgrade-issues.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'

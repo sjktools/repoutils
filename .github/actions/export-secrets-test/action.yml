@@ -21,9 +21,12 @@ inputs:
     description: >-
       `true` to fail if export-key is empty, as in a run that gets the
       repository's variables, or `false` to warn instead, as in a fork's run,
-      which doesn't get them.
+      which doesn't get them. By default, `true` on a run for any event but
+      pull_request, and on a pull_request run for a pull request from the same
+      repository, when neither the pull request's author, the actor nor the
+      triggering actor is Dependabot.
     required: false
-    default: "true"
+    default: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]' }}
 
 runs:
   using: composite

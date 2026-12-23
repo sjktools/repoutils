@@ -22,7 +22,8 @@ repoutils = ["repoutils>=0.1.0"]
 dev = [{ include-group = "repoutils" }, "pytest>=9"]
 ```
 
-[`check-repoutils-group`](docs/commands.md#check-repoutils-group) fails unless `pyproject.toml` has this layout, which the standard justfile and workflows need, in any project except `repoutils` itself.
+[`check-repoutils-group`](docs/commands.md#check-repoutils-group) fails unless `pyproject.toml` has this layout, in any project except `repoutils` itself.
+The standard justfile needs the group, because its eager `git-config-setup` line runs `repoutils` from the group before every recipe, including in workflows.
 
 Run a command with `uv run repoutils <command>`.
 In a CI job with a write-capable token, run `uv run --only-group repoutils repoutils <command>` instead.

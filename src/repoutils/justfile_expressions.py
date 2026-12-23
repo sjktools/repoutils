@@ -11,8 +11,10 @@ from typing import Any
 
 # The options that stop `uv run` updating uv.lock, each with the option that undoes it, if any.
 _NO_LOCK_UPDATE = {"--frozen": "--no-frozen", "--locked": "--no-locked", "--no-project": None, "--no-sync": None}
-# The commands that run the command that follows them.
-_WRAPPERS = frozenset({"command", "env", "exec", "nice", "nohup", "time"})
+# The commands and shell keywords that run the command that follows them.
+_WRAPPERS = frozenset(
+    {"command", "env", "exec", "nice", "nohup", "time", "!", "{", "if", "then", "else", "elif", "do", "while", "until"}
+)
 # The characters that end a shell command, for shlex, which also splits on them.
 _COMMAND_ENDS = "();<>|&\n"
 
@@ -73,7 +75,11 @@ def updates_lock(value: Any, values: dict[str, Any]) -> bool:
 
 
 def _shell_commands(text: str) -> list[list[str]]:
-    """The words of each shell command in text, as the shell splits it, or none if it can't be split."""
+    """The words of each shell command in text, split like the shell's words, or none if it can't be split.
+
+    It ends a command at each of the characters in _COMMAND_ENDS, and reads
+    no command substitution, such as ``$(...)`` in double quotes.
+    """
     lexer = shlex.shlex(text, posix=True, punctuation_chars=_COMMAND_ENDS)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True

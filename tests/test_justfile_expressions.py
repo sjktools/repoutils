@@ -57,6 +57,8 @@ def _shell(*parts: object) -> list[object]:
         (_shell("env -u X Y=1 uv run repoutils git-config-setup"), {}, True),
         (_shell("command uv run --frozen repoutils git-config-setup"), {}, False),
         (_shell("env"), {}, False),
+        (_shell("if true; then uv run repoutils git-config-setup; fi"), {}, True),
+        (_shell("if true; then uv run --frozen repoutils git-config-setup; fi"), {}, False),
         (_shell("time -p /usr/bin/uv run repoutils git-config-setup"), {}, True),
         (_shell("uv --directory d run repoutils git-config-setup"), {}, True),
         (_shell("uv --quiet"), {}, False),

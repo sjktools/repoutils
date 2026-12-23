@@ -139,7 +139,8 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/justfile_expressions.py` reads the expressions in the output of `just --dump --dump-format json`, and tells `check-justfile` whether the eager `git-config-setup` assignment runs a `uv run` that can update `uv.lock`.
-  It splits the command into words and shell commands with `shlex`, as the shell would.
+  It splits the command into words with `shlex`, and into shell commands at `;`, `&`, `|`, parentheses, redirections and line breaks.
+  It is a guard against mistakes, not against a justfile written to get past it, so it reads no command substitution.
 - `src/repoutils/workflows_standard.py` is the standard workflows that `check-workflows` checks for: each one's file name, `name` and the composite actions it uses.
   It also holds the standard `.github/jactionlint.yaml`, which `check-workflows` requires too.
   It also gives each one's job IDs, which `check-workflows` requires, and which `--extras` reads to list the jobs beyond them.

@@ -22,6 +22,9 @@ repoutils = ["repoutils>=0.1.0"]
 dev = [{ include-group = "repoutils" }, "pytest>=9"]
 ```
 
+[`check-repoutils-group`](docs/commands.md#check-repoutils-group) fails unless `pyproject.toml` has this layout, in any project except `repoutils` itself.
+The standard justfile needs the group, because its eager `git-config-setup` line runs `repoutils` from the group before every recipe, including in workflows.
+
 Run a command with `uv run repoutils <command>`.
 In a CI job with a write-capable token, run `uv run --only-group repoutils repoutils <command>` instead.
 That command installs only `repoutils`, verifies its hashes against `uv.lock`, and does not install the project or other dependencies.
@@ -46,6 +49,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-justfile`](docs/commands.md#check-justfile) | Fails unless the justfile has the standard recipes for the features of the project, and their dependencies. |
 | [`check-workflows`](docs/commands.md#check-workflows) | Fails unless the project has the standard GitHub Actions workflows for its features, with their names, their jobs and the `repoutils` actions that they use, and the standard jactionlint config. |
 | [`check-build-hooks`](docs/commands.md#check-build-hooks) | Fails unless `pyproject.toml` enables and configures the hatchling build hooks of `repoutils`. |
+| [`check-repoutils-group`](docs/commands.md#check-repoutils-group) | Fails unless `pyproject.toml` has a `repoutils` dependency group that holds exactly one requirement on `repoutils` and nothing else, and that `dev` includes. |
 | [`check-labels`](docs/commands.md#check-labels) | Fails unless `pyproject.toml` defines the labels that a project that uses `repoutils` needs. |
 | [`check-agents-md`](docs/commands.md#check-agents-md) | Fails if the root `AGENTS.md` is larger than the 32 KiB that Codex reads. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |

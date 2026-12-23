@@ -151,6 +151,26 @@ def test_sync_adds_check_agents_md_to_check(tmp_path: Path) -> None:
     _assert_just_fmt_clean(tmp_path / "justfile")
 
 
+def test_sync_adds_check_repoutils_group_to_check(tmp_path: Path) -> None:
+    """A downstream bump brings in check-repoutils-group, after check-build-hooks."""
+    check_line = next(line for line in _standard_justfile().splitlines() if line.startswith("check:"))
+    text = _standard_justfile(
+        drop={"check-repoutils-group"},
+        override={"check": "# Run all checks\n" + check_line.replace(" check-repoutils-group", "") + "\n"},
+    )
+    _make_project(tmp_path, text)
+    assert "check-repoutils-group" not in text
+
+    result = downstream_justfile.sync(tmp_path, "repoutils")
+    assert "- `justfile`: add `check-repoutils-group` recipe" in result.changes
+    assert "- `justfile`: add `check-repoutils-group` to `check`" in result.changes
+    assert result.remaining == ()
+    updated = (tmp_path / "justfile").read_text(encoding="utf-8")
+    assert "check-repoutils-group:\n    uv run repoutils check-repoutils-group\n" in updated
+    assert updated.index("check-build-hooks:") < updated.index("check-repoutils-group:")
+    _assert_just_fmt_clean(tmp_path / "justfile")
+
+
 def test_sync_respects_features_omit_omit_dependencies_and_default_branch(tmp_path: Path) -> None:
     pyproject = """\
 [project]

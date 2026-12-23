@@ -138,6 +138,46 @@ When `downstream bump` brings a project up to a version of `repoutils` with this
 It does so only where it syncs the justfile at all (see [Bumping downstream projects](downstream.md)).
 The bump pull request then fails until the `AGENTS.md` of the project is small enough.
 
+## repoutils dependency group
+
+The standard `eager` assignment of the justfile runs `repoutils` with `uv run --frozen --only-group repoutils`, and `just` evaluates it before it runs any recipe.
+`uv` fails if the project has no `repoutils` dependency group, so `just` fails, and so does every workflow that runs `just`.
+`repoutils check-repoutils-group` fails unless `pyproject.toml` has the group, laid out like this:
+
+```toml
+[dependency-groups]
+repoutils = ["repoutils>=0.6.5"]
+dev = [
+    { include-group = "repoutils" },
+    "pytest>=9",
+]
+```
+
+The command verifies these rules:
+
+- `[dependency-groups] repoutils` has exactly one entry, which is a requirement on the `repoutils` package.
+  The requirement can have any version specifier.
+  `downstream bump` moves only a `>=` minimum, so a project that uses `downstream bump` should give the requirement a `>=` minimum.
+- The `repoutils` group has nothing else, because CI jobs that hold write-capable tokens install only that group.
+- `[dependency-groups] dev` includes the `repoutils` group with `{ include-group = "repoutils" }`.
+
+The command compares the names of groups after it normalizes them, as uv does, so `RepoUtils` is the same group as `repoutils`.
+
+When a rule fails, the command prints the `[dependency-groups]` TOML that it expects, ready to paste.
+That TOML keeps the requirement on `repoutils` and the other entries of `dev` from `pyproject.toml`, where they exist.
+It holds only the `repoutils` and `dev` groups, so merge it into the existing `[dependency-groups]` table, in place of those two groups, and keep the other groups of the table.
+Then run `uv lock`, because `just lock-check` fails until `uv.lock` matches `pyproject.toml`.
+The command passes without checking anything in `repoutils` itself (`[project] name = "repoutils"`), because `repoutils` runs from `src/` and has no such group.
+
+With `--exit-zero`, the command prints any problems that it finds and exits with `0`.
+It still exits with `1` if it cannot read or parse `pyproject.toml`.
+
+The standard `check-repoutils-group` justfile recipe runs the command as part of `just check`.
+Without the group, `just` fails at the `eager` assignment before the recipe can run.
+In that case, run the command without `just`, such as with `uvx repoutils check-repoutils-group`, to print the TOML that it expects.
+When `downstream bump` brings a project up to a version of `repoutils` with this recipe, it adds the recipe to the justfile of the project.
+It does so only where it syncs the justfile at all (see [Bumping downstream projects](downstream.md)).
+
 ## Duplicate code
 
 `repoutils check-duplicate-code` fails if the code has a block of copy-pasted lines.

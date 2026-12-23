@@ -468,6 +468,14 @@ check-build-hooks:
 """,
     ),
     _recipe(
+        "check-repoutils-group",
+        """
+# Check that pyproject.toml has a repoutils dependency group, holding only repoutils, that dev includes
+check-repoutils-group:
+    uv run repoutils check-repoutils-group
+""",
+    ),
+    _recipe(
         "check-labels",
         """
 # Check that pyproject.toml defines the labels that a repoutils project needs
@@ -577,7 +585,7 @@ requirements-fix:
         "lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks"
-        " check-labels check-agents-md lock-platforms-check"
+        " check-repoutils-group check-labels check-agents-md lock-platforms-check"
         " requirements-check screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(

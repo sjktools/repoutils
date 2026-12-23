@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repoutils import github, pull_request
+from repoutils import github, pull_request, text_files
 from repoutils.commands.requirements_min_versions import normalize_package_name
 from repoutils.config import PYPROJECT, ConfigError, read_pyproject
 from repoutils.docstrings import summary
@@ -55,17 +55,6 @@ def dev_version(version: str, level: str, number: int) -> str:
     if number < 0:
         raise ValueError(f"A dev version's number can't be negative, but it's {number}")
     return f"{bumped(version, level)}.dev{number}"
-
-
-def _read(path: Path) -> str:
-    # newline="" keeps the file's line endings when it's written back.
-    with path.open(encoding="utf-8", newline="") as f:
-        return f.read()
-
-
-def _write(path: Path, text: str) -> None:
-    with path.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
 
 
 def _replace_one(text: str, old: str, new: str, expected: dict[str, Any], what: str) -> str:
@@ -125,7 +114,7 @@ def bump(root: Path, level: str, dev: int | None = None) -> tuple[str, str, list
     relative to root. It writes nothing unless it can change them all, and
     puts both back if writing either fails."""
     path = root / PYPROJECT
-    text = _read(path)
+    text = text_files.read(path)
     pyproject = read_pyproject(path)
     name, old = name_and_version(pyproject, path)
     new = bumped(old, level) if dev is None else dev_version(old, level, dev)
@@ -134,17 +123,17 @@ def bump(root: Path, level: str, dev: int | None = None) -> tuple[str, str, list
     texts = {path: _replace_one(text, old, new, pyproject, f"{path}'s [project] version")}
     lockfile = root / LOCK_FILE
     if lockfile.is_file():
-        originals[lockfile] = _read(lockfile)
+        originals[lockfile] = text_files.read(lockfile)
         texts[lockfile] = _lock_text(originals[lockfile], name, old, new, lockfile)
     try:
         for changed, new_text in texts.items():
-            _write(changed, new_text)
+            text_files.write(changed, new_text)
     except BaseException:
         # So a failed write leaves the two files as they were, and in step.
         # Each is put back even if another can't be, and the write's own error is the one raised.
         for changed, original in originals.items():
             try:
-                _write(changed, original)
+                text_files.write(changed, original)
             except OSError as e:
                 print(f"{github.annotation('warning')}Couldn't put back {changed}: {e}", file=sys.stderr)
         raise

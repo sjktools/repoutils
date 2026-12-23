@@ -294,7 +294,7 @@ def dockerfile_problems(root: Path, uv: str) -> list[str]:
     dockerfile = root / "Dockerfile"
     if not dockerfile.is_file():
         return []
-    tags = [m["version"] for m in DOCKER_UV_RE.finditer(dockerfile.read_text())]
+    tags = [m["version"] for m in DOCKER_UV_RE.finditer(dockerfile.read_text(encoding="utf-8"))]
     if not tags:
         return ["Dockerfile has no FROM ghcr.io/astral-sh/uv:<version> stage"]
     return [f"Dockerfile: FROM ghcr.io/astral-sh/uv:{tag}, not {uv}" for tag in tags if tag != uv]
@@ -330,7 +330,7 @@ def problems(root: Path) -> tuple[list[str], dict[tuple[str, str], int]]:
     want = minimums(root)
     found: list[str] = []
     counts = dict.fromkeys(want, 0)
-    files = {path: path.read_text() for path in workflow_files(root)}
+    files = {path: path.read_text(encoding="utf-8") for path in workflow_files(root)}
     overrides = {tool: local_inputs(root, files, tool) for tool in want}
     for path, text in files.items():
         where = path.relative_to(root).as_posix()

@@ -20,6 +20,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from repoutils import text_files
 from repoutils.docstrings import summary
 
 LOCK_PATH = Path("uv.lock")
@@ -58,7 +59,7 @@ def _git(*args: str) -> str:
 
 
 def main(base_ref: str) -> int:
-    branch_lock = LOCK_PATH.read_text(encoding="utf-8")
+    branch_lock = text_files.read(LOCK_PATH)
     merge_base = _git("merge-base", "HEAD", base_ref).strip()
     base_lock = _git("show", f"{merge_base}:{LOCK_PATH}")
     target = locked_versions(branch_lock)
@@ -68,7 +69,7 @@ def main(base_ref: str) -> int:
     try:
         subprocess.run(["uv", "lock", *uv_args], check=True)
     except BaseException:
-        LOCK_PATH.write_text(branch_lock, encoding="utf-8")
+        text_files.write(LOCK_PATH, branch_lock)
         raise
 
     relocked = locked_versions(LOCK_PATH.read_text(encoding="utf-8"))
@@ -79,7 +80,7 @@ def main(base_ref: str) -> int:
                     f"{name}: Dependabot locked {target.get(name)}, re-locking gave {relocked.get(name)}",
                     file=sys.stderr,
                 )
-        LOCK_PATH.write_text(branch_lock, encoding="utf-8")
+        text_files.write(LOCK_PATH, branch_lock)
         print("Re-locked versions differ; left Dependabot's uv.lock", file=sys.stderr)
         return 1
     return 0

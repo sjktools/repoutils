@@ -79,7 +79,7 @@ def locked(volume: str) -> Generator[None]:
     and a guest could write settings, such as hooks, that a VM running alongside it loads."""
     path = lock_path(volume)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
+    with path.open("a", encoding="utf-8") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

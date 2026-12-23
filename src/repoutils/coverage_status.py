@@ -137,7 +137,7 @@ def read_patch_report(path: Path) -> Totals:
     """The changed lines' totals in a diff-cover JSON report, raising OSError
     if it can't be read and ValueError if it isn't such a report."""
     try:
-        report = json.loads(path.read_text())
+        report = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ValueError(f"{path}: not valid JSON ({error})") from None
     lines = report.get("total_num_lines") if isinstance(report, dict) else None

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from repoutils import action_refs, config
+from repoutils import action_refs, config, text_files
 from repoutils.commands import check_pins
 
 
@@ -95,12 +95,12 @@ def bump(root: Path, old: str, new: str, lock_file: Path | None = None) -> tuple
         raise RuntimeError("check-pins fails, so fix these first:\n" + "\n".join(found))
     pyproject = root / config.PYPROJECT
     _check_allowed(str(config.read_pyproject(pyproject)["tool"]["uv"]["required-version"]), new)
-    texts = {pyproject: pyproject.read_text()}
-    for path in action_refs.workflow_files(root):
-        texts[path] = path.read_text()
     dockerfile = root / "Dockerfile"
-    if dockerfile.is_file():
-        texts[dockerfile] = dockerfile.read_text()
+    paths = [pyproject, *action_refs.workflow_files(root), *([dockerfile] if dockerfile.is_file() else [])]
+    # The bytes, to put each file back as it was, and the text, with its own
+    # line endings, so a file written back keeps them.
+    originals = {path: path.read_bytes() for path in paths}
+    texts = {path: data.decode("utf-8") for path, data in originals.items()}
 
     workflows = {path: text for path, text in texts.items() if path not in (pyproject, dockerfile)}
     uv_pins = check_pins.PINS[check_pins.UV] + check_pins.local_inputs(root, workflows, check_pins.UV)
@@ -120,7 +120,7 @@ def bump(root: Path, old: str, new: str, lock_file: Path | None = None) -> tuple
     locked = lockfile.read_bytes() if lockfile.is_file() else None
     try:
         for path, text in changed.items():
-            path.write_text(text)
+            text_files.write(path, text)
         problems, _ = check_pins.problems(root)
         minimum = check_pins.uv_minimum(root)
         if problems or minimum != new:
@@ -135,7 +135,7 @@ def bump(root: Path, old: str, new: str, lock_file: Path | None = None) -> tuple
             relocked = new_lock != locked
     except BaseException:
         for path in changed:
-            path.write_text(texts[path])
+            path.write_bytes(originals[path])
         if locked is not None:
             lockfile.write_bytes(locked)
         raise

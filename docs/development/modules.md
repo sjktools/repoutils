@@ -103,6 +103,8 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
 - `src/repoutils/release_versions.py` reads release versions (X.Y.Z) and dev versions (X.Y.Z.devN), for `downstream bump`, `check-pins` and `check-build-hooks`.
   It imports nothing from repoutils, so any module can use it without making an import cycle.
+- `src/repoutils/text_files.py` reads and writes the text files that commands edit, as UTF-8 with `newline=""`, so a file written back keeps its own line endings.
+  It imports nothing from repoutils, so any module can use it without making an import cycle.
 - `src/repoutils/block_yaml.py` reads a small YAML file, such as `.github/dependabot.yml`, for `check-dependabot`, without a YAML parser.
   It reads only block mappings and sequences, one-line flow collections and plain or quoted scalars, and refuses anything else, such as an anchor, with a `YamlError`.
 - `src/repoutils/markdown.py` holds the Markdown reading that `check-sentence-per-line`, `check-doubled-spaces`, `check-links` and `check-prose` share.

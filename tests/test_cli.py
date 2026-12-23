@@ -293,6 +293,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-duplicate-code", "--exit-zero"],
+            "[tool.repoutils.duplicate-code]\nmin-similarity-lines = 0\n",
+            "[tool.repoutils.duplicate-code] min-similarity-lines must be a whole number, 1 or more",
+            False,
+        ),
+        (
             ["check-lock-platforms"],
             "[tool.repoutils.lock-platforms]\nsupported = 3\n",
             "[tool.repoutils.lock-platforms] supported must be a list of strings",
@@ -484,7 +490,7 @@ def test_this_repos_variables_match_its_workflows(
     monkeypatch.chdir(ROOT)
     assert cli.main(["variables", "check-workflows"]) == 0
     assert "The workflows use exactly the" in capsys.readouterr().out
-    assert load_variables(ROOT).lists == {"actions": ["DOWNSTREAM_REPOS", "SECRETS_EXPORT_KEY"]}
+    assert load_variables(ROOT).lists == {"actions": ["DOWNSTREAM_REPOS", "MACOS_CI", "SECRETS_EXPORT_KEY"]}
 
 
 def test_environments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

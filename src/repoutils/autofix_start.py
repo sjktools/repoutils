@@ -25,6 +25,18 @@ GITHUB_ACTIONS_BOT = "github-actions[bot]"
 REPORT_JOB = "report"
 
 
+def fix_inputs(head_sha: str, pr: int) -> dict[str, str]:
+    """The inputs to start fix.yml with on pr's branch at head_sha: the head
+    commit makes the run fail if the branch moves on before it starts, and the
+    number goes into its name, where fix-push.yml reads it."""
+    return {"head-sha": head_sha, "pr-number": str(pr)}
+
+
+def push_inputs(run_id: int) -> dict[str, str]:
+    """The inputs to start fix-push.yml with, to push the fixes of fix run (or relock run) run_id."""
+    return {"run-id": str(run_id)}
+
+
 @dataclass
 class Progress:
     """How far autofix() got, for the report a workflow posts when it fails,
@@ -199,7 +211,7 @@ def start_push(
     default_branch = workflow_summaries.default_branch(repo, token)
     if monotonic() >= deadline:
         raise TimeoutError(f"Gave up before starting {push_workflow} for run {fix_run_id}")
-    return dispatch(repo, push_workflow, default_branch, token, {"run-id": str(fix_run_id)}, progress)
+    return dispatch(repo, push_workflow, default_branch, token, push_inputs(fix_run_id), progress)
 
 
 def wait_for_push(
@@ -243,7 +255,7 @@ def push_relock(
         )
         return
     default_branch = workflow_summaries.default_branch(repo, token)
-    push_run_id = dispatch(repo, push_workflow, default_branch, token, {"run-id": str(relock_run)}, progress)
+    push_run_id = dispatch(repo, push_workflow, default_branch, token, push_inputs(relock_run), progress)
     progress.relock_push_url = _run_page(repo, push_run_id)
     print(f"Waiting for {push_workflow} to push the relocked actions.lock: {progress.relock_push_url}", file=sys.stderr)
     push_run = wait_for_push(repo, push_run_id, token, interval=interval, deadline=deadline, progress=progress)
@@ -296,9 +308,7 @@ def autofix(
         )
         if progress.relock_push_url is not None:
             branch, head_sha = check_pr(repo, pr, token)
-    # The head commit makes the run fail if the branch moves on before it
-    # starts, and the number goes into its name, where fix-push.yml reads it.
-    inputs = {"head-sha": head_sha, "pr-number": str(pr)}
+    inputs = fix_inputs(head_sha, pr)
     try:
         fix_run_id = dispatch(repo, workflow, branch, token, inputs, progress)
     except LockfileRefused:

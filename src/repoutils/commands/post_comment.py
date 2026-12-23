@@ -27,7 +27,7 @@ from repoutils.docstrings import summary
 
 def _post(args: argparse.Namespace, marker: str) -> str:
     """Posts the comment, returning what it did."""
-    body = f"{marker}\n{args.body.read_text()}"
+    body = f"{marker}\n{args.body.read_text(encoding='utf-8')}"
     token = github_comments.token()
     repo = github_comments.repo(args.repo)
     if args.commit:

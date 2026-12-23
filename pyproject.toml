@@ -55,6 +55,7 @@ dev = [
     "hatchling>=1.33.0",
     "jactionlint>=2.7.2",
     "mypy>=2.4.1",
+    "pylint>=4.2.1",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -76,6 +77,11 @@ features = ["pypi-publication", "downstreams"]
 [tool.repoutils.long-files]
 include = ["*.py"]
 limit = 500
+
+# `just duplicate-code-check` fails on a block of more than this many lines
+# that's in two places. Lower it as the duplicates go, so new copies can't come back.
+[tool.repoutils.duplicate-code]
+min-similarity-lines = 13
 
 # The strings `repoutils added-strings` points out when a PR adds them, as
 # coding agents often add them where they aren't needed. Regexes, so that a
@@ -161,9 +167,10 @@ environments.dependabot-merge = ["DEPENDABOT_MERGE_TOKEN"]
 # SECRETS_EXPORT_KEY is the key export-secrets.yml encrypts to (and ci.yml's
 # secrets-export job checks), as USER/SHA256:fingerprint. DOWNSTREAM_REPOS
 # lists the repositories bump-downstream.yml bumps, as space-separated
-# owner/name.
+# owner/name. MACOS_CI set to `false`, in any case, skips ci.yml's macOS
+# tests, and any other value runs them.
 [tool.repoutils.variables]
-actions = ["DOWNSTREAM_REPOS", "SECRETS_EXPORT_KEY"]
+actions = ["DOWNSTREAM_REPOS", "MACOS_CI", "SECRETS_EXPORT_KEY"]
 
 # The deployment environments `repoutils environments` checks or creates.
 # Only main can deploy to release, which holds the secrets that can tag a
@@ -382,7 +389,11 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "PGH004", "PLC0415", "RUF100", "RUF102"]
+select = ["E", "F", "W", "I", "UP", "PGH004", "PLC0415", "PLW1514", "RUF100", "RUF102"]
+# PLW1514 (`open` and `Path.read_text` without an `encoding`) is in preview.
+# explicit-preview-rules keeps preview to the rules selected by their full code.
+preview = true
+explicit-preview-rules = true
 
 [tool.ruff.lint.per-file-ignores]
 # Its recipe texts keep the justfile's long lines, as a test compares them with it.

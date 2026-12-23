@@ -67,7 +67,7 @@ def testpypi(
         github.react(repo, comment_id, token)
         reply(repo, pr, f"{started}: {run_url}", token)
     if step_summary is not None:
-        with step_summary.open("a") as f:
+        with step_summary.open("a", encoding="utf-8") as f:
             f.write(f"{started} (PR #{pr}).\n\nPublish run: {run_url}\n")
     return 0
 

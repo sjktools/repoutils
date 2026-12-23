@@ -74,6 +74,9 @@ A command that calls GitHub gets its token and repository with `github.token()` 
 Don't write out these helpers' loops or `except` blocks again.
 `wait-for-base-coverage` still has its own, until #346 moves it to these helpers.
 
+A command that edits a project's file reads and writes it with `repoutils.text_files`, to keep the file's line endings.
+Every other text read or write passes `encoding="utf-8"`, as the locale's encoding isn't UTF-8 on Windows, and ruff's `PLW1514` catches some that don't.
+
 A command that posts a PR comment finds its earlier comment by a hidden marker, `<!-- <comment-prefix>-<name> -->`.
 `comment-prefix` comes from `[tool.repoutils]` (default `repoutils`), so projects that switch from their own scripts keep finding the comments those posted.
 
@@ -111,6 +114,12 @@ This file and the files in `docs/development/` can say "PR".
 
 `just lint` runs `repoutils ruff-check`, which runs ruff without its cache.
 It fails on any warning from ruff, such as an invalid noqa directive, which ruff itself only warns about.
+
+`just duplicate-code-check` runs `repoutils check-duplicate-code` as part of `just check`.
+It fails if pylint finds a block of more than `min-similarity-lines` lines in two places in the configured `paths` (default `src`).
+The threshold in `[tool.repoutils.duplicate-code]` is a ratchet.
+Lower it when a refactor removes duplicates.
+Never raise it to let a new copy in.
 
 `just mypy` type-checks `src` and `tests` in strict mode, so all new code, tests included, needs full type annotations.
 `just pyright`, part of `just check`, type-checks them again with pyright in strict mode, as it catches some mistakes that mypy and ruff miss.

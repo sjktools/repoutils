@@ -25,6 +25,7 @@ By default, `ensure` reports other differences without modifying them:
 
 Pass `--strict` to update those existing labels to match `pyproject.toml`.
 `ensure` never modifies or deletes a label that `pyproject.toml` does not define.
+After its changes, `ensure` reads the labels back and fails if GitHub did not apply a change.
 If a request fails mid-run, earlier label changes remain in place, and you can run `ensure` again to finish the rest.
 
 `repoutils labels check` does not modify the repository.

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, pypi_provenance, release_versions
+from repoutils import config, pypi_provenance, release_versions, text_files
 from repoutils.commands import check_pins
 from repoutils.commands.requirements_min_versions import (
     dependency_groups,
@@ -191,9 +191,7 @@ def move(root: Path, package: str, version: str, moving: list[Pin]) -> None:
     nothing else, and raising RuntimeError, with the file unchanged, if it
     can't."""
     path = root / config.PYPROJECT
-    # newline="" keeps the file's own line endings.
-    with path.open(encoding="utf-8", newline="") as f:
-        text = f.read()
+    text = text_files.read(path)
     before = tomllib.loads(text)
     for pin in moving:
         text, count = replace_dependency(text, pin.requirement, pin.moved(version))
@@ -215,8 +213,7 @@ def move(root: Path, package: str, version: str, moving: list[Pin]) -> None:
                 requirements[i] = found.moved(version)
     if tomllib.loads(text) != expected:
         raise RuntimeError(f"Moving the pins in {path} would change more than them, so bump it by hand")
-    with path.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    text_files.write(path, text)
 
 
 def _uv_table(pyproject: dict[str, Any], path: Path) -> dict[str, Any]:
@@ -333,8 +330,7 @@ def add_source(root: Path, package: str) -> None:
     RuntimeError, with the file unchanged, if it can't. uv applies the source
     to [build-system] requires too."""
     path = root / config.PYPROJECT
-    with path.open(encoding="utf-8", newline="") as f:
-        text = f.read()
+    text = text_files.read(path)
     before = tomllib.loads(text)
     uv = _uv_table(before, path)
     eol = "\r\n" if "\r\n" in text else "\n"
@@ -369,8 +365,7 @@ def add_source(root: Path, package: str) -> None:
         after = None
     if after != expected:
         raise RuntimeError(f"Taking {package} from TestPyPI in {path} would change more than that, so bump it by hand")
-    with path.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    text_files.write(path, text)
 
 
 def locked_versions(text: str, package: str) -> set[str]:

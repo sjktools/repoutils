@@ -148,7 +148,7 @@ def dump(repo: str, token: str, files: list[str]) -> int:
     if files:
         rulesets = []
         for path in files:
-            loaded = json.loads(Path(path).read_text())
+            loaded = json.loads(Path(path).read_text(encoding="utf-8"))
             if not all(isinstance(r, dict) for r in (loaded if isinstance(loaded, list) else [loaded])):
                 raise ValueError(f"{path} must hold a ruleset JSON object, or a list of them")
             rulesets += loaded if isinstance(loaded, list) else [loaded]

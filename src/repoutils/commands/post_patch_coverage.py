@@ -334,7 +334,7 @@ def main(argv: list[str]) -> int:
 
     try:
         marker = config.marker(MARKER_NAME)
-        report = args.report.read_text()
+        report = args.report.read_text(encoding="utf-8")
         # Check the report now, so a bad one fails before anything talks to GitHub.
         _reformat(report)
         status_name, _ = coverage_status.status_names()
@@ -368,7 +368,7 @@ def main(argv: list[str]) -> int:
         for warning in warnings:
             print(f"::warning::{warning}")
         if args.output is not None:
-            with args.output.open("a") as f:
+            with args.output.open("a", encoding="utf-8") as f:
                 f.write(body + "\n")
             print(f"Wrote the coverage report to {args.output}.")
             return 0

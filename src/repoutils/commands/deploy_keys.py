@@ -264,7 +264,7 @@ def generate(title: str, directory: Path) -> tuple[str, bytes]:
         text=True,
         check=True,
     )
-    return path.with_suffix(".pub").read_text().strip(), path.read_bytes()
+    return path.with_suffix(".pub").read_text(encoding="utf-8").strip(), path.read_bytes()
 
 
 def set_secret(repo: str, token: str, secret: Secret, value: bytes) -> None:

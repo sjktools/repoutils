@@ -48,6 +48,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`check-build-hooks`](docs/commands.md#check-build-hooks) | Fails unless `pyproject.toml` enables and configures the hatchling build hooks of `repoutils`. |
 | [`check-agents-md`](docs/commands.md#check-agents-md) | Fails if the root `AGENTS.md` is larger than the 32 KiB that Codex reads. |
 | [`ruff-check`](docs/commands.md#ruff-check) | Runs `ruff check --no-cache`, and fails if `ruff` fails or gives any warning. |
+| [`check-duplicate-code`](docs/commands.md#check-duplicate-code) | Fails if pylint finds a block of code that is in two places. |
 
 ### GitHub Actions workflows
 

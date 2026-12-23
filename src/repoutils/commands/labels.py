@@ -12,7 +12,8 @@ empty on GitHub with the one pyproject.toml gives. A name whose case
 differs, a different color, or a different non-empty description is only
 reported, unless ``--strict`` is given, when ``ensure`` changes it to match
 pyproject.toml. Labels that pyproject.toml
-doesn't define are never changed or deleted.
+doesn't define are never changed or deleted. After its changes, ``ensure``
+reads the labels again and fails if GitHub didn't apply one.
 
 ``check`` fails exactly when ``ensure`` (with the same ``--strict``) would
 change something, and reports the differences ``ensure`` would leave alone
@@ -218,6 +219,30 @@ def check(
     return 0
 
 
+def unapplied(results: Iterable[Plan], existing: Iterable[dict[str, Any]]) -> list[str]:
+    """A line for each label whose fields, as results sent them, existing (read back
+    after the writes) doesn't have. Compares strictly, so a color GitHub ignored
+    on a label created without --strict still counts."""
+    sent = [p for p in results if p.needs_ensure]
+    # A create sends a color even when pyproject.toml gives none, so check the color it sent.
+    expected = [
+        Label(p.label.name, p.fields["color"], p.label.description) if p.existing_name is None else p.label
+        for p in sent
+    ]
+    after = plans(expected, existing, strict=True)
+    problems = []
+    for before, now in zip(sent, after, strict=True):
+        if now.existing_name is None:
+            problems.append(f"{before.label.name}: GitHub didn't create the label")
+            continue
+        # A create sends the name as "name", an update as "new_name".
+        keys = {"new_name" if key == "name" else key for key in before.fields}
+        notes = [note for key, note in zip(now.fields, now.changes, strict=True) if key in keys]
+        if notes:
+            problems.append(f"{before.label.name}: GitHub didn't apply the change: {'; '.join(notes)}")
+    return problems
+
+
 def ensure(repo: str, token: str, labels: list[Label], *, strict: bool) -> int:
     results = plans(labels, repo_labels(repo, token), strict=strict)
     for p in results:
@@ -225,6 +250,13 @@ def ensure(repo: str, token: str, labels: list[Label], *, strict: bool) -> int:
         for line in _report(p, done=True):
             print(line)
     changed = sum(p.needs_ensure for p in results)
+    if changed:
+        # Check what GitHub applied, as the other ensure commands do.
+        problems = unapplied(results, repo_labels(repo, token))
+        for line in problems:
+            print(line, file=sys.stderr)
+        if problems:
+            return 1
     print(f"Created or updated {changed} of {len(labels)} label(s) in {repo}.")
     return 0
 

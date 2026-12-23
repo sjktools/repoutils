@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, github, pull_request, release_pins
+from repoutils import config, github, pull_request, release_pins, text_files
 from repoutils.docstrings import summary
 
 SECTION = "github-releases"
@@ -198,7 +198,7 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
         base = pull_request.prepare(root, branch)
     release_pins.add(found.pins, release.tag, digests)
     upstream.file.parent.mkdir(parents=True, exist_ok=True)
-    upstream.file.write_text(release_pins.render(found.pins))
+    text_files.write(upstream.file, release_pins.render(found.pins))
     change = f"from {previous} to {release.tag}" if previous else f"to {release.tag}"
     print(f"{upstream.name}: bumped {upstream.file} {change}")
     if not pr:

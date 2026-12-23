@@ -96,7 +96,7 @@ class BuildInfoHook(BuildHookInterface[Any]):
         else:
             self._temporary = Path(tempfile.mkdtemp(prefix="repoutils-build-info-"))
             source = self._temporary / Path(path).name
-            source.write_text(json.dumps(build_info(root, tag_prefix), indent=2) + "\n")
+            source.write_text(json.dumps(build_info(root, tag_prefix), indent=2) + "\n", encoding="utf-8")
         target = path if self.target_name == "sdist" else self.build_config.get_distribution_path(path)
         build_data["force_include"][str(source)] = target
 

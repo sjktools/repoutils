@@ -69,7 +69,7 @@ for file in dist.files or ():
     path = file.as_posix()
     wanted = path == sys.argv[2] if len(sys.argv) > 2 else file.name == "build_info.json"
     if wanted and ".dist-info/" not in path:
-        found[path] = file.read_text()
+        found[path] = file.read_text(encoding="utf-8")
     if Path(file.locate()).resolve().parent == scripts:
         commands.add(file.name.removesuffix(".exe"))
 print(json.dumps({"version": dist.version, "files": found, "commands": sorted(commands)}))

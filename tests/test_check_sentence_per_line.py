@@ -108,8 +108,8 @@ class CheckSentencePerLineTests(TestCase):
 
     def test_run_checks_only_the_files_named(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), contextlib.redirect_stdout(io.StringIO()):
-            Path("AGENTS.md").write_text("One sentence. Another sentence.\n")
-            Path("README.md").write_text("One sentence.\n")
+            Path("AGENTS.md").write_text("One sentence. Another sentence.\n", encoding="utf-8")
+            Path("README.md").write_text("One sentence.\n", encoding="utf-8")
             self.assertEqual(sentence_per_line_run(["README.md"]), 0)
             self.assertEqual(sentence_per_line_run([]), 1)
 

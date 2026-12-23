@@ -19,7 +19,7 @@ class RequirementsMinVersionsTests(TestCase):
         pyproject.toml."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            (path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+            (path / "pyproject.toml").write_bytes(pyproject.encode())
             (path / "uv.lock").write_text(lock, encoding="utf-8")
             stdout, stderr = io.StringIO(), io.StringIO()
             with (
@@ -28,7 +28,8 @@ class RequirementsMinVersionsTests(TestCase):
                 contextlib.redirect_stderr(stderr),
             ):
                 code = main(mode)
-            result = (path / "pyproject.toml").read_text(encoding="utf-8")
+            # Bytes, so a changed line ending shows.
+            result = (path / "pyproject.toml").read_bytes().decode()
         return code, stdout.getvalue(), stderr.getvalue(), result
 
     def test_fix_rewrites_minimums(self) -> None:
@@ -53,6 +54,12 @@ class RequirementsMinVersionsTests(TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(result, f"[project]\ndependencies = [{after}]\n")
                 self.assertIn("-> 8.1.7", stdout)
+
+    def test_fix_keeps_crlf(self) -> None:
+        pyproject = '[project]\r\ndependencies = ["click>=8.0"]\r\n'
+        code, _, _, result = self._run("fix", pyproject, _lock(("click", "8.1.7")))
+        self.assertEqual(code, 0)
+        self.assertEqual(result, pyproject.replace(">=8.0", ">=8.1.7"))
 
     def test_fix_covers_extras_and_groups(self) -> None:
         pyproject = textwrap.dedent("""\

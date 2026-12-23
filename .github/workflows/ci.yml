@@ -21,9 +21,8 @@ env:
   PYTHONUNBUFFERED: "1"
 
 jobs:
-  # Unit tests on every supported Python version on Linux, and on the latest
-  # one on macOS. uv installs the matrix's Python, which overrides
-  # .python-version.
+  # Unit tests on every supported Python version on Linux. uv installs the
+  # matrix's Python, which overrides .python-version.
   test:
     strategy:
       fail-fast: false
@@ -32,14 +31,6 @@ jobs:
         # Not Windows: [tool.uv] environments leaves it out of uv.lock.
         os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14", "3.15"]
-        # An account below Enterprise runs at most 5 macOS jobs at once, and
-        # they often wait for a runner, so macOS tests only the latest Python
-        # version.
-        # Bugs that only one Python version has show up on Linux. Move this
-        # entry to a newer version when the list above gains one.
-        include:
-          - os: macos-latest
-            python-version: "3.15"
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -62,9 +53,44 @@ jobs:
       - name: Run tests
         run: just test
 
+  # The unit tests on macOS, on the latest Python version only. An account
+  # below Enterprise runs at most 5 macOS jobs at once, and they often wait
+  # for a runner. Bugs that only one Python version has show up on Linux.
+  # Move this job to a newer version when test's list gains one.
+  # Setting the MACOS_CI variable to `false` (in any case) skips this job, while GitHub's
+  # macOS runners are too scarce to use. GitHub counts the skipped job as
+  # passing the check that main's ruleset requires, which is why the job is
+  # its own and not part of test's matrix, whose skipped entries report no
+  # check at all.
+  test-macos:
+    name: test (macos-latest, 3.15)
+    if: vars.MACOS_CI != 'false'
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs the uv and just that the project pins, and runs `just sync`.
+      # $/ names the workflow's own commit, which on a PR is the PR's, like
+      # the workflow file itself. The lockfile can't cover a ./ action.
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
+        with:
+          python-version: "3.15"
+          sync: "true"
+
+      - name: Run tests
+        run: just test
+
   build:
     # Named apart from attestations.yml's build job, as main's ruleset requires
-    # this check by name (see pyproject.toml).
+    # this check by name (see pyproject.toml). It doesn't wait for test-macos,
+    # which main's ruleset requires on its own, and which MACOS_CI can skip.
     name: check-and-build
     needs: test
     runs-on: ubuntu-latest
@@ -361,14 +387,14 @@ jobs:
 
     steps:
       # Runs this commit's repoutils with the same pinned age the Export
-      # Secrets workflow installs. A fork's or Dependabot's run may not get the
-      # repository's variables, so only main's runs and this repository's own
-      # PRs need the key.
+      # Secrets workflow installs. A fork's run doesn't get the repository's
+      # variables, so only main's runs and this repository's own PRs, including
+      # Dependabot's, need the key.
       - name: Round-trip made-up secrets through secrets export
         uses: $/.github/actions/export-secrets-test
         with:
           export-key: ${{ vars.SECRETS_EXPORT_KEY }}
-          require-key: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+          require-key: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
 
   # Runs on a Dependabot branch, whose bumped dependency we don't trust:
   # checkout doesn't persist credentials, and nothing installs the project or

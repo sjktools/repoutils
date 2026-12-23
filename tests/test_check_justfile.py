@@ -437,6 +437,15 @@ def test_updates_lock(value: object, values: dict[str, object], updates: bool) -
     assert updates_lock(value, values) is updates
 
 
+def test_updates_lock_stops_on_huge_text() -> None:
+    # Each variable uses the next twice, which would make text of 2**60 characters.
+    values: dict[str, object] = {
+        f"v{n}": ["concatenate", ["variable", f"v{n + 1}"], ["variable", f"v{n + 1}"]] for n in range(60)
+    }
+    values["v60"] = "uv run x; "
+    assert updates_lock(_shell(["variable", "v0"], " repoutils git-config-setup"), values) is True
+
+
 def test_the_standard_setup_never_updates_the_lock(tmp_path: Path) -> None:
     # The standard assignment, as just gives it, with a repoutils variable that would update the lock.
     (tmp_path / "justfile").write_text(f'repoutils := "uv run repoutils"\n\n{SETUP}', encoding="utf-8")

@@ -185,8 +185,15 @@ def runs_setup(value: Any) -> bool:
     return _runs_command(_parts(value[2]), _SETUP_COMMAND_RE, _SETUP_ARGS_RE)
 
 
+# The most text that _text gives, so that variables that each use another twice can't make it huge.
+_MAX_TEXT = 65536
+
+
 def _text(expression: Any, values: dict[str, Any], seen: frozenset[str] = frozenset()) -> str:
-    """The text of expression, with each variable's value, and a space for each part it can't tell."""
+    """The text of expression, with each variable's value, and a space for each part it can't tell.
+
+    It stops once the text is longer than _MAX_TEXT characters.
+    """
     if isinstance(expression, str):
         return expression
     if isinstance(expression, list) and len(expression) == 2 and expression[0] == "variable":
@@ -196,7 +203,12 @@ def _text(expression: Any, values: dict[str, Any], seen: frozenset[str] = frozen
         return " "
     parts = _parts(expression)
     if len(parts) > 1:
-        return "".join(_text(part, values, seen) for part in parts)
+        text = ""
+        for part in parts:
+            text += _text(part, values, seen)
+            if len(text) > _MAX_TEXT:
+                break
+        return text
     return " "
 
 

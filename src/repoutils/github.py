@@ -149,7 +149,7 @@ def _rate_limit_wait(e: urllib.error.HTTPError, default: float) -> float:
     (a Unix time), else default."""
     retry_after = _header_number(e, "Retry-After")
     if retry_after is not None:
-        return max(retry_after, 0.0)
+        return retry_after
     reset = _header_number(e, "x-ratelimit-reset")
     if reset is not None:
         # GitHub's reset time is whole seconds, so wait one more to be sure
@@ -166,7 +166,7 @@ def _header_number(e: urllib.error.HTTPError, name: str) -> float | None:
         number = float(value)
     except ValueError:
         return None
-    return number if math.isfinite(number) else None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _describe(e: OSError) -> str:

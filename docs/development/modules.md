@@ -22,7 +22,7 @@ This page describes what each module of repoutils does, for contributors and cod
   `paginate` reads each page of a list only when it's reached.
   `get_or_none` and `exists` read a URL that GitHub may answer with 404.
   The request function retries a GET or HEAD, or a GraphQL query, a few times after a network error or a 502, 503 or 504, but not a write, as a write whose connection drops may already have happened.
-  It retries such a request when GitHub limits the rate too: a 429, or a 403 with `Retry-After` or `x-ratelimit-remaining: 0`.
+  It retries such a request, or any request passed `retry=True`, when GitHub limits the rate too: a 429, or a 403 with `Retry-After` or `x-ratelimit-remaining: 0`.
   It waits as long as `Retry-After` or `x-ratelimit-reset` asks, but fails at once if that's over `RATE_LIMIT_MAX_WAIT` (60 seconds), so a run doesn't hang until a primary rate limit resets.
   It also holds `react`, which only warns if reacting to a comment fails.
   Its `finished` tells whether a check run, job or workflow run has finished, by its status or its conclusion, as GitHub can leave a finished one's status as `in_progress`.

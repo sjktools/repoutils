@@ -471,6 +471,7 @@ def _rate_limit_error(code: int, **headers: str) -> urllib.error.HTTPError:
         (_rate_limit_error(403, x_ratelimit_remaining="0"), github.RETRY_DELAYS[0]),
         (_rate_limit_error(403, Retry_After="soon", x_ratelimit_remaining="0", x_ratelimit_reset="995"), 6.0),
         (_rate_limit_error(403, Retry_After="nan"), github.RETRY_DELAYS[0]),
+        (_rate_limit_error(403, Retry_After="-5", x_ratelimit_reset="995"), 6.0),
         (_rate_limit_error(429, x_ratelimit_reset="900"), 0.0),
     ],
     ids=[
@@ -482,6 +483,7 @@ def _rate_limit_error(code: int, **headers: str) -> urllib.error.HTTPError:
         "403-remaining-zero-only",
         "bad-retry-after-uses-reset",
         "nan-retry-after",
+        "negative-retry-after-uses-reset",
         "reset-passed",
     ],
 )

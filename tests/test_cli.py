@@ -148,6 +148,7 @@ def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         (["check-dependabot"], "standard updates"),
         (["check-build-hooks"], "configured as expected"),
         (["check-repoutils-group"], "`repoutils` itself"),
+        (["check-labels"], "defines the labels a repoutils project needs"),
         (["check-agents-md"], "within the 32,768-byte limit"),
     ],
 )
@@ -288,6 +289,12 @@ def test_comment_posters(
             False,
         ),
         (
+            ["check-labels", "--exit-zero"],
+            "[tool.repoutils]\nlabels = 'upgrade:repoutils'\n",
+            "[[tool.repoutils.labels]] must be an array of tables",
+            False,
+        ),
+        (
             ["check-agents-md", "--exit-zero"],
             "[tool.repoutils.agents-md]\nmax-bytes = 'big'\n",
             "[tool.repoutils.agents-md] max-bytes must be a whole number, 0 or more",
@@ -369,6 +376,7 @@ def test_bad_pyproject_setting_prints_one_line_error(
         (["check-workflows", "--exit-zero"], False),
         (["check-dependabot", "--exit-zero"], False),
         (["check-build-hooks", "--exit-zero"], False),
+        (["check-labels", "--exit-zero"], False),
         (["check-sentence-per-line"], False),
         (["check-links"], False),
         (["check-doubled-spaces"], False),

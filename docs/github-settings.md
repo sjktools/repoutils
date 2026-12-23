@@ -46,6 +46,18 @@ You can paste the output into `pyproject.toml` and edit the entries as needed.
 If you paste the output without changes, `repoutils labels check --strict` passes.
 `dump` does not read or modify `pyproject.toml`.
 
+### Checking the labels in pyproject.toml
+
+`repoutils check-labels` reads only `pyproject.toml`, and fails unless `[[tool.repoutils.labels]]` defines the labels that a project that uses `repoutils` needs.
+The standard `check-labels` justfile recipe runs it as part of `just check`.
+
+Every project except `repoutils` itself must define the label `upgrade:repoutils`.
+That label marks the issues that track what the next upgrade of `repoutils` needs (see [Upgrade issues](downstream.md#upgrade-issues)).
+`check-labels` does not check the color or the description of the label, and matches label names case-insensitively.
+
+When you pass `--exit-zero`, `check-labels` reports a missing label and exits with code `0`.
+It still exits with code `1` if it cannot read `pyproject.toml`, or if `[[tool.repoutils.labels]]` is malformed.
+
 ## Repository settings
 
 `[tool.repoutils.repo-settings]` configures the settings on the General settings page of a repository, primarily in the Features and Pull Requests sections.

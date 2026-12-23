@@ -476,6 +476,14 @@ check-repoutils-group:
 """,
     ),
     _recipe(
+        "check-labels",
+        """
+# Check that pyproject.toml defines the labels that a repoutils project needs
+check-labels:
+    uv run repoutils check-labels
+""",
+    ),
+    _recipe(
         "check-agents-md",
         """
 # Check that AGENTS.md is no larger than the 32 KiB that Codex reads
@@ -577,7 +585,7 @@ requirements-fix:
         "lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check"
         " sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials"
         " secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks"
-        " check-repoutils-group check-agents-md lock-platforms-check"
+        " check-repoutils-group check-labels check-agents-md lock-platforms-check"
         " requirements-check screenshots-dir-check templates-lint templates-fmt-check",
     ),
     _recipe(

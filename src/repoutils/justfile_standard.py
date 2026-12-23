@@ -391,8 +391,8 @@ prose-check:
         "blame-ignore-revs-check",
         """
 # Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else a PR's base, as a PR's own commits are lost when it's squash-merged, else HEAD)
-blame-ignore-revs-check *target:
-    uv run repoutils check-blame-ignore-revs {{ target }}
+blame-ignore-revs-check target="":
+    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
 """,
     ),
     _recipe(

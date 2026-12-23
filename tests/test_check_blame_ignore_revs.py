@@ -39,7 +39,7 @@ class CheckBlameIgnoreRevsTests(TestCase):
     ) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            self._git(path, "init", "-q")
+            self._git(path, "init", "-q", "--initial-branch=main")
             self._git(path, "config", "user.name", "Test User")
             self._git(path, "config", "user.email", "test@example.invalid")
             branch = self._git(path, "branch", "--show-current")
@@ -113,11 +113,11 @@ class CheckBlameIgnoreRevsTests(TestCase):
         # The side branch's own commit is an ancestor of HEAD but not of the base branch.
         code, stdout = self._run(["{side}"], checkout="side", environ={"BLAME_IGNORE_REVS_TARGET": "{main}"})
         self.assertEqual(code, 1)
-        self.assertRegex(stdout, r"is not an ancestor of (main|master)\n")
+        self.assertRegex(stdout, r"is not an ancestor of main\n")
         # With no remote, origin/<base> names no commit, which shows the target was the PR's base.
         code, stdout = self._run(["{side}"], checkout="side", environ={"GITHUB_BASE_REF": "{main}"})
         self.assertEqual(code, 1)
-        self.assertRegex(stdout, r"couldn't check whether \S+ is an ancestor of origin/(main|master) ")
+        self.assertRegex(stdout, r"couldn't check whether \S+ is an ancestor of origin/main ")
         # The variable wins over the PR's base.
         environ = {"BLAME_IGNORE_REVS_TARGET": "HEAD", "GITHUB_BASE_REF": "{main}"}
         code, stdout = self._run(["{side}"], checkout="side", environ=environ)

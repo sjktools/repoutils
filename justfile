@@ -161,8 +161,8 @@ prose-check:
     uv run repoutils check-prose
 
 # Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else a PR's base, as a PR's own commits are lost when it's squash-merged, else HEAD)
-blame-ignore-revs-check *target:
-    uv run repoutils check-blame-ignore-revs {{ target }}
+blame-ignore-revs-check target="":
+    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
 
 # Check uv and just pins, action-ref consistency across workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:

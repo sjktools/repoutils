@@ -302,7 +302,7 @@ The `just check` of a project then fails until you add the recipe, or list it in
 The standard `blame-ignore-revs-check` recipe, which `check` runs, needs the full Git history to check that each commit is an ancestor of the target.
 `check` cannot pass the recipe an argument, so `repoutils check-blame-ignore-revs` picks the target itself:
 
-- the `BLAME_IGNORE_REVS_TARGET` environment variable, when it is set.
+- the `BLAME_IGNORE_REVS_TARGET` environment variable, when it is not empty.
 - `origin/<branch>` on a pull request, where `<branch>` is the `GITHUB_BASE_REF` environment variable that GitHub Actions sets.
   A commit from the pull request is not on the base branch after a squash merge.
 - `HEAD` otherwise.

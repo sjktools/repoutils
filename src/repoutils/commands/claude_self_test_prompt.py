@@ -77,8 +77,9 @@ environment {intends}:
 
 1. Read the PR's copy of .github/workflows/{workflow}. The Bash commands Claude
    may run are set in the claude-code action it uses: read the PR's copy of
-   .github/actions/claude-code/action.yml too if the repository has one, and
-   otherwise take them from your list of tools.
+   .github/actions/claude-code/action.yml too if the repository has one. If it
+   hasn't, the action allows `Bash(git diff:*)`, `Bash(git log:*)` and
+   `Bash(git show:*)`.
 2. List the tools you have. For each Bash command pattern the action allows,
    try one harmless command, e.g. `git diff --stat origin/{base_ref}...HEAD`,
    `git log -3 --oneline` and `git show --stat HEAD`, and say whether it worked.

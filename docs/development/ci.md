@@ -52,7 +52,7 @@ The self-test's prompt comes from `repoutils claude-self-test-prompt` through th
 So a downstream project gets the prompt of the repoutils release it uses, and a repoutils PR's self-test uses that PR's prompt.
 Both workflows run Claude Code with the `claude-code` action, which holds their shared options.
 It pins `anthropics/claude-code-action`, so Dependabot bumps it in one place.
-It also installs bubblewrap and socat and sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips secrets from the environment of Claude's commands.
+It also installs bubblewrap and socat and sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which makes a best-effort scrub of secrets from the environment of Claude's commands.
 It passes `append-system-prompt` in a file, as `claude-code-action` drops each line of `claude_args` that starts with `#`.
 Both workflows' `pull_request` `paths` list the command's module and both actions as well.
 So a PR that changes only the prompt or the `claude-code` action runs the self-tests too.

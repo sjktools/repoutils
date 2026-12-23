@@ -217,10 +217,12 @@ def post_status(repo: str, sha: str, name: str, description: str, token: str, ta
     github.request("POST", f"{github.API_URL}/repos/{repo}/statuses/{sha}", token, json_body=body)
 
 
-def latest_status(repo: str, sha: str, name: str, token: str) -> dict[str, Any] | None:
-    """The latest status called name on commit sha, or None if it has none."""
+def latest_status(repo: str, sha: str, name: str, token: str, timeout: float | None = None) -> dict[str, Any] | None:
+    """The latest status called name on commit sha, or None if it has none.
+    timeout is as github.paginate() takes it."""
     # The combined status holds only the latest status for each name, which GitHub matches ignoring case.
-    for status in github.paginate(f"{github.API_URL}/repos/{repo}/commits/{sha}/status", token, "statuses"):
+    url = f"{github.API_URL}/repos/{repo}/commits/{sha}/status"
+    for status in github.paginate(url, token, "statuses", timeout=timeout):
         if status["context"].casefold() == name.casefold():
             found: dict[str, Any] = status
             return found

@@ -51,7 +51,6 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-# Public for other scripts that send a token (wait_for_base_coverage).
 no_redirect_opener = urllib.request.build_opener(_NoRedirectHandler)
 
 
@@ -69,15 +68,17 @@ def request(
     data: bytes | None = None,
     content_type: str | None = None,
     retry: bool | None = None,
+    timeout: float = 60,
 ) -> Any:
     """Send an API request and return its decoded JSON response (None if empty).
     A 301/302/307/308 redirect is followed with the same method and body,
     keeping the token only while the scheme, host and port are unchanged (so
-    not on a downgrade to http). retry is as request_bytes() takes it."""
+    not on a downgrade to http). retry and timeout are as request_bytes()
+    takes them."""
     if json_body is not None:
         data = json.dumps(json_body).encode()
         content_type = "application/json"
-    payload = request_bytes(method, url, token, data=data, content_type=content_type, retry=retry)
+    payload = request_bytes(method, url, token, data=data, content_type=content_type, retry=retry, timeout=timeout)
     return json.loads(payload) if payload else None
 
 
@@ -89,9 +90,12 @@ def request_bytes(
     data: bytes | None = None,
     content_type: str | None = None,
     retry: bool | None = None,
+    timeout: float = 60,
 ) -> bytes:
     """Send an API request and return its raw response body, such as an
-    artifact's zip, following redirects as request() does.
+    artifact's zip, following redirects as request() does. An empty token
+    sends no Authorization header. timeout is the seconds to wait for each
+    response.
 
     If retry is true, a network error or a 502, 503 or 504 is retried after
     each of RETRY_DELAYS. So is a rate limit (see _rate_limit_wait()), after
@@ -103,7 +107,7 @@ def request_bytes(
     delays = list(RETRY_DELAYS) if retry else []
     while True:
         try:
-            return _send(method, url, token, data=data, content_type=content_type)
+            return _send(method, url, token, data=data, content_type=content_type, timeout=timeout)
         except OSError as e:
             if not delays:
                 raise
@@ -173,17 +177,17 @@ def _describe(e: OSError) -> str:
     return f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else str(e) or type(e).__name__
 
 
-def _send(method: str, url: str, token: str, *, data: bytes | None, content_type: str | None) -> bytes:
+def _send(method: str, url: str, token: str, *, data: bytes | None, content_type: str | None, timeout: float) -> bytes:
     origin = _origin(url)
     for _ in range(5):
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Accept", "application/vnd.github+json")
         if content_type:
             req.add_header("Content-Type", content_type)
-        if _origin(url) == origin:
+        if token and _origin(url) == origin:
             req.add_header("Authorization", f"Bearer {token}")
         try:
-            with no_redirect_opener.open(req, timeout=60) as response:
+            with no_redirect_opener.open(req, timeout=timeout) as response:
                 payload: bytes = response.read()
             return payload
         except http.client.HTTPException as e:
@@ -224,10 +228,11 @@ def repo(name: str | None, *, cwd: Path | None = None, env: dict[str, str] | Non
     return name or gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner", cwd=cwd, env=env)
 
 
-def _get_unless_404(url: str, token: str) -> tuple[bool, Any]:
-    """Whether GET url found something, and the response if it did."""
+def _get_unless_404(url: str, token: str, **options: Any) -> tuple[bool, Any]:
+    """Whether GET url found something, and the response if it did. options
+    are request()'s keyword arguments."""
     try:
-        return True, request("GET", url, token)
+        return True, request("GET", url, token, **options)
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
@@ -247,22 +252,30 @@ def exists(url: str, token: str) -> bool:
 
 
 def paginate(
-    url: str, token: str, key: str | None = None, *, per_page: int = PER_PAGE, missing_ok: bool = False
+    url: str,
+    token: str,
+    key: str | None = None,
+    *,
+    per_page: int = PER_PAGE,
+    missing_ok: bool = False,
+    timeout: float | None = None,
 ) -> Iterator[Any]:
     """Each item of a paginated list at url (under key in each page's
     response, if given), fetching each page only when it's reached. url may
     already have a query. If missing_ok, a 404 ends the list, as if it had
-    no more items."""
+    no more items. timeout is as request_bytes() takes it, and defaults to
+    its default."""
+    options: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
     sep = "&" if "?" in url else "?"
     page = 1
     while True:
         page_url = f"{url}{sep}per_page={per_page}&page={page}"
         if missing_ok:
-            found, response = _get_unless_404(page_url, token)
+            found, response = _get_unless_404(page_url, token, **options)
             if not found:
                 return
         else:
-            response = request("GET", page_url, token)
+            response = request("GET", page_url, token, **options)
         batch = response[key] if key else response
         yield from batch
         if len(batch) < per_page:

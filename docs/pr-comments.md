@@ -122,7 +122,8 @@ By default, `post` is `true` in these cases:
 - In `post-coverage-status`, on a run for any other event, and on a `pull_request` run for a pull request from the same repository.
 
 In both actions, `post` is also `false` by default when the author of the pull request, `github.actor` or `github.triggering_actor` is `dependabot[bot]`.
-On those runs, `GITHUB_TOKEN` is read-only.
+On a run for a fork, or a run that Dependabot started, `GITHUB_TOKEN` is read-only.
+The default skips the other runs that involve Dependabot as well, so that one rule covers all of them.
 The `if` of a posting job can still skip the job on those runs, to save starting a runner, but a different `if` does not change whether the action posts.
 On a push, `post-coverage-status` posts on the pushed commit, and compares it with the first parent of that commit.
 Before either action, check out the base commit of the pull request, or the pushed commit on a push.
@@ -188,7 +189,7 @@ The action posts nothing in these cases:
 
 By default, `post` is `true` only on a `pull_request` run for a pull request from the same repository.
 It is also `false` by default when the author of the pull request, `github.actor` (the user whose event started the run) or `github.triggering_actor` (the user that started or re-ran the run) is `dependabot[bot]`.
-On the other runs, `GITHUB_TOKEN` is read-only.
+The reasons are the same as for the coverage actions.
 By default, the actions read the pull request number, its head commit and its base branch from the `pull_request` event.
 On a push, `long-files` reports on the pushed commit, and compares no files with a base branch.
 `added-strings` needs a pull request, or the `commit` and `base` inputs.
@@ -271,7 +272,7 @@ By default, it reads the pull request number and head commit from the `pull_requ
 The action posts only when its `post` input is `true`, with the same default as in `post-patch-coverage`.
 When `post` is `true`, the action fails if its `screenshots-token` input is empty.
 Queue the posting job for each pull request, so two runs cannot both post a new comment.
-The `if` of the job below skips it for forks and Dependabot, whose runs get none of the repository's Actions secrets, to save starting a runner.
+The `if` of the job below skips it on runs for forks and runs that Dependabot started, which get none of the repository's Actions secrets, to save starting a runner.
 For example:
 
 ```yaml

@@ -104,9 +104,13 @@ jobs:
     # It runs even when a test job fails, and then fails itself, as GitHub
     # counts a skipped job as passing the check that main's ruleset requires.
     # So the ruleset needs to name only this job, and not each test job.
+    #
+    # It skips only once dependabot-push has pushed dependabot-fix's commit, so
+    # if that push fails, this job fails on the skipped tests, rather than every
+    # required check passing for a head that nothing tested.
     name: check-and-build
-    needs: [dependabot-fix, test]
-    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
+    needs: [dependabot-push, test]
+    if: ${{ !cancelled() && needs.dependabot-push.result != 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

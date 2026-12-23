@@ -238,9 +238,10 @@ secret = { environment = "release", name = "RELEASE_DEPLOY_KEY" }
 
 # The rulesets `repoutils rulesets` checks or creates, each giving only
 # what differs from a new ruleset's defaults. main changes only by a squash-merged
-# PR whose CI passed: every test job (GitHub counts a skipped required check as
-# passed, so check-and-build, which needs them, isn't enough alone) and the rest
-# of ci.yml (check-and-build isn't named build, as attestations.yml has one). Admins
+# PR whose CI passed: check-and-build, which fails unless every Linux test job
+# succeeded (GitHub counts a skipped required check as passed, so it can't just
+# be skipped), the macOS test job, which check-and-build doesn't wait for, and
+# the rest of ci.yml (check-and-build isn't named build, as attestations.yml has one). Admins
 # may bypass that for a PR, but nobody can push to main directly or delete it.
 [tool.repoutils.rulesets.main]
 include = ["~DEFAULT_BRANCH"]

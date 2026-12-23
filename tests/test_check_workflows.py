@@ -98,13 +98,17 @@ def test_repoutils_own_ruleset_requires_check_and_build_and_test_macos() -> None
     versions = jobs["test"]["strategy"]["matrix"]["python-version"]
     macos = jobs["test-macos"]
     assert macos["name"] == f"test (macos-latest, {versions[-1]})"
-    assert macos["if"].startswith("${{ vars.MACOS_CI != 'false' && ")
+    assert macos["if"] == (
+        "${{ vars.MACOS_CI != 'false' && !cancelled() && "
+        "!(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}"
+    )
     python_versions = [
         step["with"]["python-version"] for step in macos["steps"] if "python-version" in step.get("with", {})
     ]
     assert python_versions == [versions[-1]]
     build = jobs["build"]
     assert "test" in build["needs"]
+    assert build["if"] == "${{ !cancelled() && needs.dependabot-push.result != 'success' }}"
     assert "test-macos" not in build["needs"]
     assert build["steps"][0]["if"] == "${{ needs.test.result != 'success' }}"
     rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]

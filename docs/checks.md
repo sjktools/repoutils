@@ -397,6 +397,7 @@ The list is for information, so it never changes the exit code.
 | `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |
 | `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |
 | `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
+| `bump-just.yml` | `Bump just` | `just-bump` |
 | `dependabot-merge.yml` | `Dependabot merge` | `dependabot-merge` |
 | `inspect-secrets.yml` | `Inspect Secrets` | `secrets-environments`, `inspect-secrets` |
 | `export-secrets.yml` | `Export Secrets` | `secrets-environments`, `export-secrets` |
@@ -445,7 +446,7 @@ In a composite action, a step can take the version from an input of the action, 
 `check-pins` then reads the version from the `default` of that input.
 A step that uses that local action and sets the input must give the same version.
 
-`dependabot-uv bump` changes the version of uv in each of these places.
+`dependabot-uv bump` changes the version of uv in each of these places, and `just-version bump` changes the version of just in each of them (see [Bumping just](#bumping-just)).
 
 ### Setting up uv and just
 
@@ -478,6 +479,74 @@ The action takes these inputs:
 ```
 
 A job that needs more setup, such as another tool, adds its own steps after this step.
+
+### Bumping just
+
+Dependabot does not update just, so `repoutils just-version` does.
+It looks for the newest release of just that meets all of these conditions:
+
+- It is not a draft or a prerelease.
+- It was published at least 7 days ago, so that Homebrew and other package managers have it before the pull request arrives.
+  `--cooldown-days` changes the number of days.
+- Its minor or major version is newer than the `minimum-version` of the justfile.
+  A patch release of the minor version in use does not count, so that contributors upgrade their local just less often.
+
+`just-version check` fails if there is such a release.
+Do not run it in pull request CI, because a new release of just would then make unrelated pull requests fail.
+
+`just-version bump` moves the `minimum-version` of the justfile and every pin of just that `check-pins` checks to that release.
+It fails if a version of uv or just that `check-pins` checks is wrong before the bump, and it never lowers the version.
+`--version` bumps to the version that you give without asking GitHub for the releases of just, and then a patch release counts too.
+With `--pr`, `bump` commits the change to a new branch, `just-<version>`, pushes the branch to `origin`, and opens a pull request into the current branch.
+If a pull request from that branch into the current branch is already open, it changes nothing.
+A pull request from that branch into another branch does not count, so `bump` then fails, as the branch already exists.
+
+CI pins the `minimum-version` of the justfile, so CI tests the oldest just that the justfile accepts.
+After you merge a bump, upgrade your local just, such as with `brew upgrade just`, because the justfile refuses an older version.
+
+`repoutils check-workflows` requires the standard `bump-just.yml`, which runs `just-version bump --pr` every week.
+The `just-bump` composite action of this repository runs the one job of this workflow:
+
+```yaml
+name: Bump just
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: bump-just
+
+permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  bump:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: just-bump
+    permissions:
+      contents: read
+    timeout-minutes: 5
+
+    steps:
+      - uses: sjktools/repoutils/.github/actions/just-bump@v<version>
+        with:
+          token: ${{ secrets.JUST_BUMP_TOKEN }}
+```
+
+- The action checks out the default branch with the token, and opens the pull request into the default branch.
+  Make the action the only step of the job.
+- The action runs `repoutils` from its own commit with the `python3` of the runner, so the project needs no `repoutils` installed.
+  It runs no code from the project, so the job that holds the token can make the change itself, unlike Bump uv.
+- The action does not check the branch of the run, so the `if` of the job must.
+- Store the token in an environment that only the default branch can deploy to, and list it in `[tool.repoutils.secrets]`.
+  The token needs the Contents `write` and Pull requests `write` permissions.
+  If a workflow in `.github/workflows` pins just, the token also needs the Workflows `write` permission.
+- Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.
 
 ## One ref per action
 

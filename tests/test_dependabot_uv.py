@@ -263,7 +263,7 @@ class FakePulls(FakeGitHub):
 
     @override
     def request(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
-        if url == f"{REPO}/pulls?state=open&head=o%3Auv-0.13.7":
+        if url == f"{REPO}/pulls?state=open&head=o%3Auv-0.13.7&base=main":
             return self.open_pulls
         if (method, url) == ("POST", f"{REPO}/pulls"):
             self.created.append(json_body)

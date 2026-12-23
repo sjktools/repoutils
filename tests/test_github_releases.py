@@ -338,7 +338,7 @@ def test_bump_pr_already_open(
     fake = _install(monkeypatch, FakeGitHub(RELEASES_LIST, [{"html_url": "https://github.com/o/r/pull/4"}]))
     assert github_releases.main("bump", [], repo="o/r", pr=True, now=NOW) == 0
     assert capsys.readouterr().out == "tool: pull request https://github.com/o/r/pull/4 already bumps it to 1.9\n"
-    assert f"{PULLS}?state=open&head=o%3Agithub-releases%2Ftool%2F1.9" in fake.urls
+    assert f"{PULLS}?state=open&head=o%3Agithub-releases%2Ftool%2F1.9&base=main" in fake.urls
     assert not _git(project, "status", "--porcelain")
 
 

@@ -61,6 +61,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | --- | --- |
 | [`actions-lock`](docs/commands.md#actions-lock) | Regenerates `.github/workflows/actions.lock` with `gh actions-lock`, and relocks if verification fails. |
 | [`check-pins`](docs/commands.md#check-pins) | Fails unless the workflows pin the required versions of uv and just, use one ref per action repository across workflows and composite actions, and match locked packages' actions. |
+| [`just-version`](docs/commands.md#just-version) | Fails if `just` has a newer minor or major release than the justfile requires, or bumps the project to that release. |
 | [`check-checkout-credentials`](docs/commands.md#check-checkout-credentials) | Fails on any `actions/checkout` step that does not set `persist-credentials`. |
 | [`autofix`](docs/commands.md#autofix) | Starts the PR Fixes workflow on a pull request, and waits for the workflow that pushes its fixes. |
 | [`testpypi`](docs/commands.md#testpypi) | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI. |
@@ -151,7 +152,7 @@ The `[tool.repoutils]` tables of `pyproject.toml` hold the settings of the comma
 These documents describe the commands in more detail:
 
 - [Commands](docs/commands.md): the full description of each command, with the GitHub token that it needs.
-- [Checks](docs/checks.md): `check-prose`, `check-doubled-spaces`, `check-links`, `check-justfile`, `check-workflows`, `check-pins` and the `setup-uv-just` action.
+- [Checks](docs/checks.md): `check-prose`, `check-doubled-spaces`, `check-links`, `check-justfile`, `check-workflows`, `check-pins`, the `setup-uv-just` action, and `just-version` with the `just-bump` action.
 - [Pull request comments](docs/pr-comments.md): posting from a trusted checkout, `added-strings`, `post-coverage-status`, `post-patch-coverage`, the actions for these four and `post-screenshots`.
 - [Marker comments from an external script](docs/marker-comments.md): `find-comment` and `post-comment`.
 - [GitHub settings](docs/github-settings.md): `github-settings`, `labels`, `repo-settings`, `actions-settings`, `rulesets`, `environments`, `deploy-keys` and `security-settings`.

@@ -8,7 +8,9 @@ repoutils := "PYTHONPATH=src uv run --no-project python -m repoutils"
 
 # Dummy assignment, so every recipe run sets up the repo's local Git config
 # (see `repoutils git-config-setup`). `eager` makes just evaluate it even though
-# nothing uses it, whether or not `set lazy` is on (casey/just#3759).
+# nothing uses it, whether or not `set lazy` is on (casey/just#3759). It runs
+# before any recipe, so its `uv run` must not update a stale uv.lock (`--frozen`
+# and `--no-project` stop it), which `just lock-check` would then miss.
 eager _ := shell(repoutils + ' git-config-setup')
 
 # List available recipes

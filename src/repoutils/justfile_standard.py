@@ -11,10 +11,12 @@ project's features and settings ask for.
 
 ``SETUP`` is the standard text of the eager assignment that runs
 ``repoutils git-config-setup``, which the command prints if the justfile has no
-such assignment.
+such assignment, or has one that can update ``uv.lock``.
 
 A test checks that repoutils' own justfile has every recipe's text, and
-``SETUP``, so the standard and that justfile stay in step.
+``SETUP_COMMENT``, so the standard and that justfile stay in step. Its eager
+assignment runs the ``repoutils`` variable instead, which uses
+``--no-project``, as repoutils has no ``repoutils`` dependency group.
 """
 
 from dataclasses import dataclass
@@ -622,10 +624,16 @@ VARIABLE = "repoutils"
 # `repoutils git-config-setup` points `git blame` at.
 IGNORE_REVS = ".git-blame-ignore-revs"
 
-# The standard eager assignment that runs `repoutils git-config-setup` before every recipe.
-SETUP = """\
+# The comment of the standard eager assignment, which repoutils' own justfile has too.
+SETUP_COMMENT = """\
 # Dummy assignment, so every recipe run sets up the repo's local Git config
 # (see `repoutils git-config-setup`). `eager` makes just evaluate it even though
-# nothing uses it, whether or not `set lazy` is on (casey/just#3759).
-eager _ := shell(repoutils + ' git-config-setup')
+# nothing uses it, whether or not `set lazy` is on (casey/just#3759). It runs
+# before any recipe, so its `uv run` must not update a stale uv.lock (`--frozen`
+# and `--no-project` stop it), which `just lock-check` would then miss.
 """
+
+# The standard eager assignment that runs `repoutils git-config-setup` before every recipe.
+# It doesn't use the repoutils variable, as adding `--frozen` there would change
+# the recipes that run it after relocking, such as requirements-fix.
+SETUP = SETUP_COMMENT + "eager _ := shell('uv run --frozen --only-group repoutils repoutils git-config-setup')\n"

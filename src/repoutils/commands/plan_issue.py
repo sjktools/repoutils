@@ -24,7 +24,7 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
-from repoutils import agent_comments, agent_harness, agent_trust, checkout, github, issue_agent
+from repoutils import agent_comments, agent_harness, agent_trust, checkout, github, github_comments, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
@@ -233,7 +233,7 @@ def ensure_plan(
         return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
-    resolved_author = None if args.dry_run else github.comment_author(args.author, token)
+    resolved_author = None if args.dry_run else github_comments.comment_author(args.author, token)
     plan_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
     plan_md, plan_commit, model = generate_plan(
         repo,
@@ -258,7 +258,7 @@ def ensure_plan(
         marker, plan_commit, plan_md, harness=args.harness, model=model, command="implement-issue --plan"
     )
     print(f"Posting plan to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    github.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
+    github_comments.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
     prompt_comments = agent_trust.prompt_comments(
         repo,
@@ -356,7 +356,7 @@ def _run(args: argparse.Namespace) -> int:
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
-        resolved_author = github.comment_author(args.author, token)
+        resolved_author = github_comments.comment_author(args.author, token)
         if args.post_mode == "update-only":
             has_earlier = any(
                 (comment.get("body") or "").startswith(marker)
@@ -388,7 +388,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Posting comment to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    hidden = github.post_marked_comment(
+    hidden = github_comments.post_marked_comment(
         repo,
         number,
         marker,
@@ -432,7 +432,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--post-mode",
-        choices=github.COMMENT_MODES,
+        choices=github_comments.COMMENT_MODES,
         default="replace",
         help="How to handle an existing marked comment (default: %(default)s)",
     )

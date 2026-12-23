@@ -13,7 +13,7 @@ from repoutils import (
     agent_trust,
     agy_agent,
     codex_agent,
-    github,
+    github_comments,
     issue_agent,
     pr_conversation,
     pr_review_comment,
@@ -482,7 +482,7 @@ def test_update_only_skips_when_no_earlier_comment(
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(pr_conversation, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
     monkeypatch.setattr(pr_conversation, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
     )
@@ -501,7 +501,9 @@ def test_replace_resolves_author_before_cloning(
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(pr_conversation, "fetch_open_pr", lambda repo, num, tok: (_pr(), [], [], []))
     monkeypatch.setattr(pr_conversation, "fetch_closing_issues", lambda repo, num, tok, **kw: [])
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user")))
+    monkeypatch.setattr(
+        github_comments, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user"))
+    )
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not clone"))
     )
@@ -537,7 +539,7 @@ def test_main_isolated_and_posts_hide_previous(
         posted.append((args, kwargs))
         return 2
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     assert (
         review_pr.main([URL, "--isolate", "--memory", "8G", "--microsandbox-version", "0.7.14", "--effort", "high"])
@@ -585,7 +587,9 @@ def test_main_on_host_dry_run_rewrites_host_links_and_cleans_up_on_error(
 
     monkeypatch.setattr(issue_agent, "run_agent_result", fake_agy)
     monkeypatch.setattr(
-        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+        github_comments,
+        "post_marked_comment",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post")),
     )
     assert review_pr.main([URL, "--on-host", "--dry-run", "--agy-cmd", "my agy", "--sandbox"]) == 0
     assert capsys.readouterr().out == "Look at `app.py`.\n"
@@ -644,7 +648,7 @@ def test_main_reports_post_modes(
         "fetch_open_pr",
         lambda repo, num, tok: (_pr(head_sha=pr_head_sha, base_sha=merge_base_sha), earlier, [], []),
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent,
         "run_agent_result",
@@ -656,7 +660,7 @@ def test_main_reports_post_modes(
         posts.append(kw)
         return hidden
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
     assert review_pr.main([URL, "--on-host", "--post-mode", mode]) == 0
     assert capsys.readouterr().out.strip() == out
     # Only replace and update-only look for the author's earlier comment.
@@ -763,7 +767,7 @@ def test_codex_review_publication(origin: tuple[Path, str, str], monkeypatch: py
         posts.append(args[3])
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", post)
     status = review_pr.main([URL, "--on-host", "--harness", "codex", "--post-mode", "keep-previous"])
     if fail:
         assert status == 1

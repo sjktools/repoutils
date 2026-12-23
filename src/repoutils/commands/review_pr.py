@@ -41,6 +41,7 @@ from repoutils import (
     agent_trust,
     checkout,
     github,
+    github_comments,
     issue_agent,
     pr_conversation,
     pr_review_comment,
@@ -349,7 +350,7 @@ def _run(args: argparse.Namespace) -> int:
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
-        resolved_author = github.comment_author(args.author, token)
+        resolved_author = github_comments.comment_author(args.author, token)
         if args.post_mode == "update-only":
             has_earlier = any(
                 agent_comments.is_marked(comment, marker)
@@ -376,7 +377,7 @@ def _run(args: argparse.Namespace) -> int:
     comment_body = pr_review_comment.format_review_comment(
         marker, review.head_sha, review.markdown, context=context, harness=args.harness, model=review.model
     )
-    hidden = github.post_marked_comment(
+    hidden = github_comments.post_marked_comment(
         repo, number, marker, comment_body, token, mode=args.post_mode, author=resolved_author
     )
     if hidden is None:
@@ -422,7 +423,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--post-mode",
-        choices=github.COMMENT_MODES,
+        choices=github_comments.COMMENT_MODES,
         default="hide-previous",
         help="How to handle an existing marked comment (default: %(default)s)",
     )

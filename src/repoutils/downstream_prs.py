@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from repoutils import github, pull_request, release_versions
+from repoutils import github, github_comments, pull_request, release_versions
 
 # A commit trailer that marks the commits `bump --pr` makes, so that a later
 # bump can tell an untouched bump PR from one a person has added to.
@@ -157,7 +157,7 @@ def _comment(repo: str, token: str, bump: Bump, marker: str, body: str) -> None:
     """Post body, which starts with marker, on bump's pull request, unless a
     comment there already starts with marker. Anyone's comment counts, as
     the token that posted an earlier one may not be this one."""
-    if not github.marked_comments(repo, bump.number, None, marker, token):
+    if not github_comments.marked_comments(repo, bump.number, None, marker, token):
         github.request(
             "POST", f"{github.API_URL}/repos/{repo}/issues/{bump.number}/comments", token, json_body={"body": body}
         )

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_trust, agy_agent, github, implement_review, issue_agent, pull_request
+from repoutils import agent_trust, agy_agent, github, github_comments, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
 
@@ -543,7 +543,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
     stored_comments: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
 
     posted: list[tuple[str, dict[str, Any]]] = []
 
@@ -552,7 +552,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
         stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T10:00:00Z", **OWNER}]
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     volumes: list[list[str]] = []
     monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
@@ -630,7 +630,9 @@ def test_main_plan_reuses_current_plan(
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [current_comment]))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
     monkeypatch.setattr(
-        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+        github_comments,
+        "post_marked_comment",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post")),
     )
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls))
@@ -657,13 +659,13 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
     stored_comments = [old_comment]
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
 
     def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
         stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}]
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     calls: list[dict[str, Any]] = []
 
@@ -712,7 +714,7 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
         )
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     calls: list[dict[str, Any]] = []
 
@@ -822,10 +824,14 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [old_plan, note]))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
     monkeypatch.setattr(
-        github, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not lookup author"))
+        github_comments,
+        "comment_author",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not lookup author")),
     )
     monkeypatch.setattr(
-        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+        github_comments,
+        "post_marked_comment",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post")),
     )
 
     calls: list[dict[str, Any]] = []
@@ -876,7 +882,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     monkeypatch.setattr(pull_request, "open_pr", lambda repo, branch, token: None)
     monkeypatch.setattr(implement_issue, "linked_pulls", lambda repo, number, token: ([], []))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: ("a" * 40, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     calls: list[str] = []
 
     def fail_plan(repo_dir: Path, prompt: str, **kw: Any) -> str:
@@ -895,7 +901,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         posted.append(body)
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
     calls.clear()
 
     def fail_impl(repo_dir: Path, prompt: str, **kw: Any) -> str:

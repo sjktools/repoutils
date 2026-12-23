@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_trust, github, issue_agent
+from repoutils import agent_trust, github, github_comments, issue_agent
 from repoutils.commands import agy_sandbox, plan_issue
 
 OWNER = {"author_association": "OWNER"}
@@ -34,7 +34,7 @@ def test_main_update_only_skips_clone_and_agy_when_no_earlier_comment(
         "fetch_open_issue",
         lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
@@ -61,7 +61,7 @@ def test_main_update_only_proceeds_when_earlier_comment_exists(
             [{"body": f"{marker}\nold", "user": {"login": "alice"}, **OWNER}],
         ),
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
     )
@@ -72,7 +72,7 @@ def test_main_update_only_proceeds_when_earlier_comment_exists(
         posted.append((args, kwargs))
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     code = plan_issue.main(["https://github.com/o/r/issues/3", "--post-mode", "update-only"])
     assert code == 0
@@ -105,7 +105,7 @@ def test_main_dry_run_and_post(
         return "## My Plan"
 
     monkeypatch.setattr(issue_agent, "run_agent", fake_agy)
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
 
     assert (
         plan_issue.main(
@@ -133,7 +133,7 @@ def test_main_dry_run_and_post(
         posted.append((args, kwargs))
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
     assert plan_issue.main(["https://github.com/o/r/issues/8"]) == 0
     assert capsys.readouterr().out.strip() == "Posted plan to o/r#8."
     marker = "<!-- repoutils-implementation-plan -->"
@@ -157,7 +157,9 @@ def test_main_replace_resolves_author_before_cloning(
         "fetch_open_issue",
         lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user")))
+    monkeypatch.setattr(
+        github_comments, "comment_author", lambda author, tok: (_ for _ in ()).throw(RuntimeError("no /user"))
+    )
     monkeypatch.setattr(
         issue_agent, "run_cmd", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
@@ -209,10 +211,10 @@ def test_main_reports_what_posting_did(
     monkeypatch.setattr(
         issue_agent, "fetch_open_issue", lambda repo, num, tok: ({"number": num, "title": "T", **OWNER}, earlier)
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(issue_agent, "run_cmd", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
     monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: "## Plan")
-    monkeypatch.setattr(github, "post_marked_comment", lambda *a, **kw: hidden)
+    monkeypatch.setattr(github_comments, "post_marked_comment", lambda *a, **kw: hidden)
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--post-mode", mode]) == 0
     assert capsys.readouterr().out.strip() == out
 
@@ -402,7 +404,7 @@ def test_main_isolate_update_only_skips_ensure_volume(
         "fetch_open_issue",
         lambda repo, num, tok: ({"number": num, "title": "T", "state": "open", **OWNER}, []),
     )
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         agy_sandbox,
         "ensure_volume",
@@ -675,7 +677,7 @@ def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
     )
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (SHA_A, None))
     monkeypatch.setattr(
-        github, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
+        github_comments, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
     )
     monkeypatch.setattr(
         agy_sandbox, "ensure_volume", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not run"))
@@ -692,7 +694,7 @@ def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
 
     # When the default branch moved, --skip-if-current plans and posts as normal.
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (SHA_B, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     monkeypatch.setattr(
         issue_agent,
         "run_cmd",
@@ -707,7 +709,7 @@ def test_main_skip_if_current(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
         posted.append(body)
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     assert plan_issue.main(["https://github.com/o/r/issues/8", "--skip-if-current"]) == 0
     assert "Posted plan to o/r#8." in capsys.readouterr().out

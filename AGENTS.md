@@ -84,7 +84,7 @@ A command that posts a PR comment finds its earlier comment by a hidden marker, 
 CI (`.github/workflows/ci.yml`) delegates each step to the `justfile`.
 Run `just ci` to run everything CI's test, build and coverage jobs run, or `just --list` for the recipes.
 `just check` runs every check except `lock-check` (which `just ci` runs first) without fixing anything.
-`just fix` reformats, applies lint autofixes, collapses doubled spaces in prose, updates outdated Markdown action references and regenerates `actions.lock`.
+`just fix` reformats, applies lint autofixes, syncs dependency minimums to `uv.lock` and re-locks, collapses doubled spaces in prose, updates outdated Markdown action references and regenerates `actions.lock`.
 Both need `gh`, logged in, with the gh-actions-lock extension.
 By design, `just fix` fixes what `just check` finds, so whatever `just fix` fixes, `just check` must check.
 When you add a fix to `just fix`, add the check that goes with it to `just check`.

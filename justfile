@@ -98,9 +98,9 @@ check-release version index="https://pypi.org/simple/":
 lint:
     uv run --group dev repoutils ruff-check .
 
-# Lint with ruff, applying its autofixes
+# Lint with ruff, applying its autofixes and carrying on past the findings it can't fix, which `just lint` reports
 lint-fix:
-    uv run --group dev ruff check --fix .
+    uv run --group dev ruff check --fix --exit-zero .
 
 # Format code with ruff
 fmt:
@@ -244,9 +244,10 @@ lock-platforms-check:
 requirements-check:
     {{ repoutils }} requirements-min-versions check
 
-# Rewrite dependency minimums in pyproject.toml to the versions in uv.lock
+# Rewrite dependency minimums in pyproject.toml to the versions in uv.lock, and re-lock, as uv.lock records them
 requirements-fix:
     {{ repoutils }} requirements-min-versions fix
+    uv lock
 
 # Run all checks, without fixing anything or running tests
 check: lint fmt-check just-fmt-check mypy pyright duplicate-code-check lint-workflows actions-lock-check whitespace-check sentence-per-line-check links-check doubled-spaces-check prose-check blame-ignore-revs-check check-pins check-checkout-credentials secrets-workflows-check variables-workflows-check check-justfile check-workflows check-dependabot check-build-hooks check-repoutils-group check-labels check-agents-md lock-platforms-check requirements-check
@@ -259,11 +260,11 @@ actions-lock-check:
 actions-lock:
     uv run repoutils actions-lock
 
-# Formatting first fixes the long lines it can, so lint-fix stops only on
+# Formatting first fixes the long lines it can, so lint-fix leaves only the
 # findings that need a hand edit.
 
-# Reformat code, autofix lint issues, collapse doubled spaces in prose, update action references and update actions.lock
-fix: fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock
+# Reformat code, autofix lint issues, sync dependency minimums, collapse doubled spaces in prose, update action references and update actions.lock
+fix: fmt just-fmt lint-fix requirements-fix doubled-spaces-fix pins-fix actions-lock
 
 # Run everything CI's build, test and coverage jobs run (except the PR-only patch coverage), on this machine's Python and OS
 ci: lock-check sync check coverage build smoke

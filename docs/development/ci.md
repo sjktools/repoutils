@@ -13,8 +13,17 @@ This page describes this repository's CI workflow and the rules that every workf
   Set it to `true` to run the job again instead of deleting it, as `repoutils variables check` fails without it.
   The macOS job is `test-macos` and not part of `test`'s matrix, as GitHub counts a skipped job as passing the check that `main`'s ruleset requires, but a matrix entry left out reports no check at all.
   `check-and-build` waits for the Linux tests only.
-- Once the tests pass, `just check`, the build and a smoke test of the wheel.
+- `check-and-build`, which waits for the Linux tests and then runs `just check`, the build and a smoke test of the wheel.
+  `check-and-build` runs even when a test job fails, and then fails too, as GitHub counts a skipped job as passing a required check.
+  So `main`'s ruleset names `check-and-build` and the macOS job's check `test (macos-latest, 3.15)`, and not each Linux test job.
+  A change to the Linux test matrix then needs no ruleset change.
+  Moving the macOS job to a newer Python version renames its check, so the ruleset needs the new name.
 - Coverage, which doesn't wait for the tests.
+
+On a Dependabot pull request, the test jobs, `check-and-build` and `coverage` wait for `dependabot-fix`.
+They skip when `dependabot-fix` makes a fix, as `dependabot-push` then pushes a new head that its own run tests.
+They still run when `dependabot-fix` fails.
+If `dependabot-push` then fails, `check-and-build` runs anyway and fails, as nothing tested the PR's head.
 - The coverage report (patch, project and the change from the PR's base) and the long files report, posted as PR comments on PRs from this repository that aren't Dependabot's.
 - The project and patch coverage, posted as `coverage/project` and `coverage/patch` commit statuses on `main`'s commits and on PRs that get the comments.
 

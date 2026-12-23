@@ -23,10 +23,18 @@ env:
 jobs:
   # Unit tests on every supported Python version on Linux. uv installs the
   # matrix's Python, which overrides .python-version.
+  #
+  # On a Dependabot PR, the tests, check-and-build and coverage wait for
+  # dependabot-fix, and skip when it made a fix, as dependabot-push then pushes
+  # a new head, whose own run tests it. They still run when dependabot-fix
+  # fails, or is skipped, as it is on every other run.
   test:
+    needs: dependabot-fix
+    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
     strategy:
       fail-fast: false
-      # main's ruleset (in pyproject.toml) requires each of these jobs by name.
+      # main's ruleset doesn't name these jobs: check-and-build fails unless
+      # every one of them succeeded.
       matrix:
         # Not Windows: [tool.uv] environments leaves it out of uv.lock.
         os: [ubuntu-latest]
@@ -64,7 +72,8 @@ jobs:
   # check at all.
   test-macos:
     name: test (macos-latest, 3.15)
-    if: vars.MACOS_CI != 'false'
+    needs: dependabot-fix
+    if: ${{ vars.MACOS_CI != 'false' && !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
     runs-on: macos-latest
     permissions:
       contents: read
@@ -91,14 +100,31 @@ jobs:
     # Named apart from attestations.yml's build job, as main's ruleset requires
     # this check by name (see pyproject.toml). It doesn't wait for test-macos,
     # which main's ruleset requires on its own, and which MACOS_CI can skip.
+    #
+    # It runs even when a test job fails, and then fails itself, as GitHub
+    # counts a skipped job as passing the check that main's ruleset requires.
+    # So the ruleset needs to name only this job, and not each test job.
+    #
+    # It skips only once dependabot-push has pushed dependabot-fix's commit, so
+    # if that push fails, this job fails on the skipped tests, rather than every
+    # required check passing for a head that nothing tested.
     name: check-and-build
-    needs: test
+    needs: [dependabot-push, test]
+    if: ${{ !cancelled() && needs.dependabot-push.result != 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 20
 
     steps:
+      - name: Check that the tests succeeded
+        if: ${{ needs.test.result != 'success' }}
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "::error::test: $TEST_RESULT"
+          exit 1
+
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -144,6 +170,8 @@ jobs:
           python3 -m repoutils autofix merge --help
 
   coverage:
+    needs: dependabot-fix
+    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -494,7 +522,9 @@ jobs:
   # so the tag push still starts publish-pypi.yml.
   release:
     needs: [build, coverage]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # !cancelled(), as GitHub would otherwise skip this job for its skipped
+    # ancestor dependabot-fix.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.coverage.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: release
     permissions:

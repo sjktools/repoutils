@@ -123,7 +123,7 @@ def test_sync_adds_missing_recipe_dependency_and_updates_actions_lock(tmp_path: 
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
     # pins-fix is inserted right after check-pins.
     assert updated.index("check-pins:") < updated.index("pins-fix:") < updated.index("check-checkout-credentials:")
-    assert "fix: fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock\n" in updated
+    assert "fix: fmt just-fmt lint-fix requirements-fix doubled-spaces-fix pins-fix actions-lock\n" in updated
     assert "uv run repoutils actions-lock\n" in updated
     _assert_just_fmt_clean(tmp_path / "justfile")
     assert check_justfile.problems(
@@ -231,8 +231,8 @@ def test_sync_aggregate_header_edge_cases(tmp_path: Path) -> None:
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
     assert "patch-coverage base='origin/main': coverage (diff-cover base)\n" in updated
     assert (
-        "fix: fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock && custom-after # keep comment\n"
-        in updated
+        "fix: fmt just-fmt lint-fix requirements-fix doubled-spaces-fix pins-fix actions-lock"
+        " && custom-after # keep comment\n" in updated
     )
     _assert_just_fmt_clean(tmp_path / "justfile")
 
@@ -422,7 +422,8 @@ def test_sync_quoted_parenthesized_dep_and_order_before_later_dep(tmp_path: Path
     assert result.remaining == ()
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
     assert (
-        "fix: (helper 'a # b' \"c && d\") fmt just-fmt lint-fix doubled-spaces-fix pins-fix actions-lock\n" in updated
+        "fix: (helper 'a # b' \"c && d\") fmt just-fmt lint-fix requirements-fix"
+        " doubled-spaces-fix pins-fix actions-lock\n" in updated
     )
     _assert_just_fmt_clean(tmp_path / "justfile")
 

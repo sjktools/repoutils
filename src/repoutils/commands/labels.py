@@ -26,18 +26,15 @@ entries, to paste into pyproject.toml (``check --strict`` then passes) and
 edit. Stdlib-only, like every repoutils command."""
 
 import argparse
-import os
 import re
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, settings_modes
 from repoutils.docstrings import summary
 
 TABLE = "[[tool.repoutils.labels]]"
@@ -141,14 +138,7 @@ def plans(labels: Iterable[Label], existing: Iterable[dict[str, Any]], *, strict
 
 def repo_labels(repo: str, token: str) -> list[dict[str, Any]]:
     """Every label the repository has."""
-    labels: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = github.request("GET", f"{github.API_URL}/repos/{repo}/labels?per_page={PER_PAGE}&page={page}", token)
-        labels += batch
-        if len(batch) < PER_PAGE:
-            return labels
-        page += 1
+    return list(github.paginate(f"{github.API_URL}/repos/{repo}/labels", token, per_page=PER_PAGE))
 
 
 def apply(repo: str, token: str, p: Plan) -> None:
@@ -277,51 +267,33 @@ def main(argv: list[str]) -> int:
         description=summary(__doc__),
         epilog="Reads labels with $GITHUB_TOKEN, defaulting to `gh auth token`; ensure needs issues: write.",
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True, metavar="{check,ensure,dump}")
-    check_parser = subparsers.add_parser(
-        "check", help="fail if ensure would change anything", description="Fail if ensure would change anything."
+    modes = settings_modes.add_modes(
+        parser,
+        ensure="create and update labels to match",
+        dump="print the repository's labels as pyproject.toml entries",
+        dump_description=f"Print every label the repository has as {TABLE} entries, to paste into pyproject.toml.",
+        exit_zero_when="labels differ",
+        fail_on_unexpected="also fail on labels the repository has that pyproject.toml doesn't define "
+        "(ensure leaves them alone)",
     )
-    ensure_parser = subparsers.add_parser(
-        "ensure", help="create and update labels to match", description="Create and update labels to match."
-    )
-    dump_parser = subparsers.add_parser(
-        "dump",
-        help="print the repository's labels as pyproject.toml entries",
-        description=f"Print every label the repository has as {TABLE} entries, to paste into pyproject.toml.",
-    )
-    for sub in (check_parser, ensure_parser):
+    assert modes.ensure
+    for sub in (modes.check, modes.ensure):
         sub.add_argument(
             "--strict",
             action="store_true",
             help="also count (check) or change (ensure) a name's case, a color or a non-empty description "
             "that differs from pyproject.toml",
         )
-    for sub in (check_parser, ensure_parser, dump_parser):
-        sub.add_argument(
-            "--repo",
-            default=os.environ.get("GITHUB_REPOSITORY"),
-            help="owner/name (default: $GITHUB_REPOSITORY, else gh's current repo)",
-        )
-    check_parser.add_argument(
-        "--exit-zero",
-        action="store_true",
-        help="exit 0 even if labels differ (still exit 1 on an error, unlike `|| true`)",
-    )
-    check_parser.add_argument(
-        "--fail-on-unexpected",
-        action="store_true",
-        help="also fail on labels the repository has that pyproject.toml doesn't define (ensure leaves them alone)",
-    )
     args = parser.parse_args(argv)
 
-    try:
+    def go() -> int:
         # dump doesn't read pyproject.toml, so it works before there are any labels there.
         labels = [] if args.mode == "dump" else load_labels()
         if not labels and args.mode != "dump":
             print(f"No labels are defined: add {TABLE} entries to pyproject.toml.", file=sys.stderr)
             return 1
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+        token = github.token()
+        repo = github.repo(args.repo)
         if args.mode == "dump":
             return dump(repo, token)
         if args.mode == "check":
@@ -334,17 +306,8 @@ def main(argv: list[str]) -> int:
                 fail_on_unexpected=args.fail_on_unexpected,
             )
         return ensure(repo, token, labels, strict=args.strict)
-    except subprocess.CalledProcessError as e:
-        print(f"{' '.join(e.cmd)} failed:\n{e.stderr}", file=sys.stderr)
-        return 1
-    except urllib.error.HTTPError as e:
-        with e:
-            detail = e.read().decode(errors="replace")
-        print(f"HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError, RuntimeError) as e:
-        print(e, file=sys.stderr)
-        return 1
+
+    return github.guarded("", go)
 
 
 run = main

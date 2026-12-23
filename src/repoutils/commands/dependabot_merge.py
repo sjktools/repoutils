@@ -482,8 +482,8 @@ def main(argv: list[str] | None = None) -> int:
         _parser().error(f"--ask-rebase asks Dependabot, so it needs --author {dependabot_merge.DEPENDABOT}")
 
     def go() -> int:
-        repo = args.repo or github.gh_output("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-        token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+        repo = github.repo(args.repo)
+        token = github.token()
         return Merger(
             repo=repo,
             token=token,

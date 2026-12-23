@@ -10,7 +10,6 @@ import base64
 import binascii
 import sys
 import tomllib
-import urllib.error
 from collections.abc import Collection, Sequence
 from typing import Any
 from urllib.parse import quote
@@ -74,12 +73,8 @@ def repo_trusted_bots(
 
     It reads the default branch, never a pull request's head, so a pull request can't trust a bot itself."""
     url = f"{github.API_URL}/repos/{repo}/contents/{quote(config.PYPROJECT)}"
-    try:
-        content = github.request("GET", url, token)
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
-        github.close_error(error)
+    content = github.get_or_none(url, token)
+    if content is None:
         return tuple(default)
     where = f"{repo}'s {config.PYPROJECT}"
     encoded = content.get("content") if isinstance(content, dict) else None

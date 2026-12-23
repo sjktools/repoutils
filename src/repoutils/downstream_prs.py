@@ -68,41 +68,34 @@ def open_bumps(repo: str, token: str, package: str, version: str, marker: str) -
     prefix = branch_name(package, version).removesuffix(version)
     test = release_versions.is_dev(version)
     found = []
-    page = 1
-    while True:
-        pulls: list[dict[str, Any]] = github.request(
-            "GET", f"{github.API_URL}/repos/{repo}/pulls?state=open&per_page=100&page={page}", token
-        )
-        for pull in pulls:
-            head = pull["head"]
-            source = (head.get("repo") or {}).get("full_name", "")
-            ref: str = head["ref"]
-            body: str = pull.get("body") or ""
-            if source.lower() != repo.lower() or not body.startswith(marker):
+    for pull in github.paginate(f"{github.API_URL}/repos/{repo}/pulls?state=open", token):
+        head = pull["head"]
+        source = (head.get("repo") or {}).get("full_name", "")
+        ref: str = head["ref"]
+        body: str = pull.get("body") or ""
+        if source.lower() != repo.lower() or not body.startswith(marker):
+            continue
+        bumped = ref.removeprefix(prefix)
+        if ref == bumped:
+            continue
+        try:
+            # Such as a dev version's, from before test bumps had a branch prefix of their own.
+            if release_versions.is_dev(bumped) != test:
                 continue
-            bumped = ref.removeprefix(prefix)
-            if ref == bumped:
-                continue
-            try:
-                # Such as a dev version's, from before test bumps had a branch prefix of their own.
-                if release_versions.is_dev(bumped) != test:
-                    continue
-            except ValueError:
-                continue
-            found.append(
-                Bump(
-                    number=pull["number"],
-                    url=pull["html_url"],
-                    branch=ref,
-                    base=pull["base"]["ref"],
-                    head=head["sha"],
-                    version=bumped,
-                    body=body,
-                )
+        except ValueError:
+            continue
+        found.append(
+            Bump(
+                number=pull["number"],
+                url=pull["html_url"],
+                branch=ref,
+                base=pull["base"]["ref"],
+                head=head["sha"],
+                version=bumped,
+                body=body,
             )
-        if len(pulls) < 100:
-            return found
-        page += 1
+        )
+    return found
 
 
 def _identity(person: dict[str, Any]) -> tuple[str, str, str]:
@@ -140,16 +133,9 @@ def untouched(repo: str, token: str, bump: Bump) -> bool:
     """Whether every commit on bump's branch is one `downstream bump` made,
     or an Update branch merge of its base. Judged by the commits, not the
     diff, as a re-lock or a merge changes uv.lock too."""
-    commits: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        batch: list[dict[str, Any]] = github.request(
-            "GET", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}/commits?per_page=100&page={page}", token
-        )
-        commits += batch
-        if len(batch) < 100:
-            break
-        page += 1
+    commits: list[dict[str, Any]] = list(
+        github.paginate(f"{github.API_URL}/repos/{repo}/pulls/{bump.number}/commits", token)
+    )
     # GitHub lists no more than this, so there could be others it didn't list.
     if len(commits) >= _MAX_COMMITS:
         return False
@@ -200,18 +186,8 @@ def upgrade_issues(repo: str, token: str, upstream: str) -> list[int]:
     upstream's upgrade label. GitHub lists pull requests as issues too, but
     leaves them out here."""
     label = urllib.parse.quote(upgrade_label(upstream), safe="")
-    found: list[int] = []
-    page = 1
-    while True:
-        issues: list[dict[str, Any]] = github.request(
-            "GET",
-            f"{github.API_URL}/repos/{repo}/issues?state=open&labels={label}&per_page=100&page={page}",
-            token,
-        )
-        found += [int(issue["number"]) for issue in issues if "pull_request" not in issue]
-        if len(issues) < 100:
-            return sorted(found)
-        page += 1
+    issues = github.paginate(f"{github.API_URL}/repos/{repo}/issues?state=open&labels={label}", token)
+    return sorted(int(issue["number"]) for issue in issues if "pull_request" not in issue)
 
 
 def behind(repo: str, token: str, bump: Bump) -> str | None:

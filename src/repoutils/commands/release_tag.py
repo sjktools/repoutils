@@ -21,7 +21,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -133,27 +132,16 @@ def push(remote: str, key: str, root: Path = Path()) -> int:
     return 0
 
 
-def _exists(url: str, token: str) -> bool:
-    try:
-        github.request("GET", url, token)
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        e.close()
-        return False
-    return True
-
-
 def release(repo: str, token: str, root: Path = Path()) -> int:
     """Create the GitHub release for the version's tag, unless it exists."""
     tag = f"v{version(root)}"
     quoted = urllib.parse.quote(tag, safe="")
-    if _exists(f"{github.API_URL}/repos/{repo}/releases/tags/{quoted}", token):
+    if github.exists(f"{github.API_URL}/repos/{repo}/releases/tags/{quoted}", token):
         print(f"Release {tag} already exists.")
         return 0
     # Creating a release for a missing tag would create the tag, so check it
     # exists first, as `gh release create --verify-tag` does.
-    if not _exists(f"{github.API_URL}/repos/{repo}/git/ref/tags/{quoted}", token):
+    if not github.exists(f"{github.API_URL}/repos/{repo}/git/ref/tags/{quoted}", token):
         raise ValueError(f"tag {tag} isn't in {repo}, so there's no commit to release; run `{PROG} push` first")
     github.request(
         "POST",
@@ -198,7 +186,7 @@ def _run(args: argparse.Namespace) -> int:
         if not key:
             raise ValueError(f"${KEY_VARIABLE} isn't set")
         return push(f"git@github.com:{args.repository}.git", key)
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+    token = github.token()
     return release(args.repository, token)
 
 

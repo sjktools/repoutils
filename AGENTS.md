@@ -70,6 +70,10 @@ If the command can't tell whether the rule holds, it still exits non-zero, as it
 That covers a file it can't read, a bad setting in `pyproject.toml`, and a failed request to GitHub.
 Give a new `--exit-zero` a test that an error still fails with it.
 
+A command that calls GitHub gets its token and repository with `github.token()` and `github.repo()`, reads a list with `github.paginate()`, and reports its errors with `github.guarded()`.
+Don't write out these helpers' loops or `except` blocks again.
+`wait-for-base-coverage` still has its own, until #346 moves it to these helpers.
+
 A command that edits a project's file reads and writes it with `repoutils.text_files`, to keep the file's line endings.
 Every other text read or write passes `encoding="utf-8"`, as the locale's encoding isn't UTF-8 on Windows, and ruff's `PLW1514` catches some that don't.
 

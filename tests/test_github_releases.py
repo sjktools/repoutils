@@ -355,7 +355,7 @@ def test_bump_pr_refuses_changes(
 
 def test_bump_pr_asks_gh_for_the_repo(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _install(monkeypatch, FakeGitHub(RELEASES_LIST))
-    monkeypatch.setattr(github, "gh_output", lambda *args: "o/r")
+    monkeypatch.setattr(github, "gh_output", lambda *args, **kwargs: "o/r")
     assert github_releases.main("bump", [], pr=True, now=NOW) == 0
     assert len(fake.created) == 1
 

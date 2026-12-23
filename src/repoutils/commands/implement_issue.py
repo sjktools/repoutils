@@ -22,7 +22,6 @@ With ``--review``, it then waits for the pull request's checks to finish, pass
 or fail, and reviews it with ``review-pr`` and the same agent settings."""
 
 import argparse
-import os
 import re
 import shlex
 import sys
@@ -215,7 +214,7 @@ def _run(args: argparse.Namespace) -> int:
             raise ValueError(f"{option} must be at least 1.")
     implement_review.validate(args)
     branch = f"{args.branch_prefix}{number}"
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+    token = github.token()
 
     print(f"Checking issue {repo}#{number}...", file=sys.stderr)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)

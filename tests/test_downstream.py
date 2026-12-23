@@ -493,7 +493,7 @@ def test_bump_takes_package_and_asks_gh(
     fakes = Fakes(monkeypatch, [pull(4, BRANCH)])
     asked: list[tuple[str, ...]] = []
 
-    def gh_output(*args: str) -> str:
+    def gh_output(*args: str, **kwargs: object) -> str:
         asked.append(args)
         return "tok" if args[0] == "auth" else "g/h"
 

@@ -17,7 +17,6 @@ the bots that ``[tool.repoutils.agy] trusted-bots`` names on the default branch
 (by default ``github-actions[bot]``)."""
 
 import argparse
-import os
 import shlex
 import sys
 import tempfile
@@ -322,7 +321,7 @@ def _run(args: argparse.Namespace) -> int:
     agy_sandbox.validate_memory_args(args)
     agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
     msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
-    token = os.environ.get("GITHUB_TOKEN") or github.gh_output("auth", "token")
+    token = github.token()
     marker = plan_marker(args.marker_name)
 
     print(f"Checking issue {repo}#{number}...", file=sys.stderr)

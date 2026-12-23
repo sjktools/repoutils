@@ -167,6 +167,51 @@ In a project other than `repoutils`, the posting jobs look like this example:
       - uses: sjktools/repoutils/.github/actions/post-coverage-status@v...
 ```
 
+The `coverage-report` action uploads both artifacts, and `repoutils check-workflows` requires `ci.yml` to use it as well.
+Run it in the coverage job after the tests write `coverage.xml`, with the project synced, as the action runs `just diff-cover` with the `diff-cover` of the project.
+The action does these steps:
+
+- It runs `just diff-cover` to write `patch-coverage.md` and `patch-coverage.json`, comparing with the base branch of the pull request, or on a push with the first parent of the commit.
+- It uploads the `coverage-status` artifact, and on a `pull_request` run the `patch-coverage` artifact.
+- On a pull request, it runs `repoutils wait-for-base-coverage` for the base commit, for up to `wait-timeout` seconds (default 600).
+- It runs `repoutils post-patch-coverage --output` to write the patch coverage comment to the job summary, so the job summary has the comment on a pull request from a fork or from Dependabot as well.
+  The `summary` input set to `false` skips this step.
+
+The action runs `repoutils` from its own commit with the `python3` of the runner.
+Its `coverage-artifact` and `patch-artifact` inputs change the names of the artifacts, which must differ.
+Its `coverage-report` and `patch-report` outputs give the outcomes of the two uploads, which the `if` of each posting job reads from the outputs of the coverage job.
+The coverage job looks like this example:
+
+```yaml
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+    timeout-minutes: 45
+    outputs:
+      patch-report: ${{ steps.report.outputs.patch-report }}
+      coverage-report: ${{ steps.report.outputs.coverage-report }}
+    steps:
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: sjktools/repoutils/.github/actions/setup-uv-just@v...
+        with:
+          sync: "true"
+      - run: just coverage
+      - id: report
+        uses: sjktools/repoutils/.github/actions/coverage-report@v...
+      - if: always()
+        uses: actions/upload-artifact@...
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
+```
+
 ## Long files and added strings actions
 
 Two composite actions report on the files of a pull request, and `repoutils check-workflows` requires `ci.yml` to use both:

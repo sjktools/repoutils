@@ -1,0 +1,148 @@
+name: Coverage report
+description: >-
+  Reports the coverage job's patch coverage with diff-cover, uploads the
+  coverage reports for the posting jobs, waits for a pull request base's
+  coverage status, and writes the patch coverage comment to the job summary.
+
+# Runs after the tests, which wrote coverage.xml in the workspace, for example
+# with `just coverage`. The checkout needs full history (fetch-depth: 0), so
+# diff-cover can find the merge base with the pull request's base branch.
+#
+# The action runs `just diff-cover`, as diff-cover comes from the project's dev
+# dependency group, so set up uv and just and sync the project first. It runs
+# `repoutils wait-for-base-coverage` and `repoutils post-patch-coverage
+# --output` from this action's own commit, with the runner's python3.
+#
+# The job needs contents read, and checks read and statuses read to read the
+# base commit's coverage status. Upload $RUNNER_TEMP/step-summaries/ at the end
+# of the job, where the action copies its step summary as patch-coverage.md.
+#
+# The coverage-report and patch-report outputs are the outcomes of the two
+# uploads, for the if: of the post-coverage-status and post-patch-coverage
+# jobs. Give them as job outputs, so those jobs post even if a later step
+# fails.
+inputs:
+  compare-branch:
+    description: >-
+      The branch or commit whose merge base with HEAD diff-cover compares
+      with. By default, a pull request's base branch, or else HEAD's first
+      parent, so on a push it reports the lines the commit changes.
+    required: false
+    default: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD^' }}
+  base:
+    description: >-
+      The pull request's base commit, whose coverage/project status the
+      action waits for and the summary compares with. Set it to an empty
+      string to neither wait nor show a change.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  coverage-artifact:
+    description: The name of the artifact to upload coverage.xml and patch-coverage.json in, for post-coverage-status.
+    required: false
+    default: coverage-status
+  patch-artifact:
+    description: >-
+      The name of the artifact to upload patch-coverage.md in, for
+      post-patch-coverage, on a pull_request run. It must differ from
+      coverage-artifact.
+    required: false
+    default: patch-coverage
+  retention-days:
+    description: The number of days to keep the artifacts.
+    required: false
+    default: "14"
+  wait-timeout:
+    description: The number of seconds to wait in all for the base's coverage status.
+    required: false
+    default: "600"
+  summary:
+    description: Whether to write the patch coverage comment to the job summary, as `true` or `false`.
+    required: false
+    default: "true"
+  token:
+    description: The token to read the base commit's statuses and check runs with.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  coverage-report:
+    description: The outcome of the upload of coverage-artifact, such as `success`.
+    value: ${{ steps.coverage-report.outcome }}
+  patch-report:
+    description: The outcome of the upload of patch-artifact, which is `skipped` unless the run is for a pull_request event.
+    value: ${{ steps.patch-report.outcome }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        SUMMARY: ${{ inputs.summary }}
+        COVERAGE_ARTIFACT: ${{ inputs.coverage-artifact }}
+        PATCH_ARTIFACT: ${{ inputs.patch-artifact }}
+      run: |
+        case "$SUMMARY" in
+          true | false) ;;
+          *) echo "::error::summary must be true or false, not '$SUMMARY'."; exit 1 ;;
+        esac
+        if [ "$COVERAGE_ARTIFACT" = "$PATCH_ARTIFACT" ]; then
+          echo "::error::coverage-artifact and patch-artifact are both '$PATCH_ARTIFACT': give them different names."
+          exit 1
+        fi
+
+    - name: Report patch coverage
+      shell: bash
+      env:
+        COMPARE_BRANCH: ${{ inputs.compare-branch }}
+      run: just diff-cover "$COMPARE_BRANCH" --format markdown:patch-coverage.md,json:patch-coverage.json
+
+    # Only once the tests pass, as a failed run's coverage isn't the commit's.
+    - name: Upload coverage reports
+      id: coverage-report
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.coverage-artifact }}
+        path: |
+          coverage.xml
+          patch-coverage.json
+        retention-days: ${{ inputs.retention-days }}
+
+    - name: Upload patch coverage report
+      id: patch-report
+      if: github.event_name == 'pull_request'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.patch-artifact }}
+        path: patch-coverage.md
+        retention-days: ${{ inputs.retention-days }}
+
+    # The comparison with the pull request's base reads the base commit's
+    # coverage/project status, which the base's own post-coverage-status job
+    # posts, so wait for it (e.g. when the pull request was just brought up to
+    # date and the base's run is still going). It never fails for that, only
+    # warns, and is quick when the base's CI has finished.
+    - name: Wait for the base's coverage status
+      if: inputs.base != ''
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        TIMEOUT: ${{ inputs.wait-timeout }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: python3 -m repoutils wait-for-base-coverage "$GITHUB_REPOSITORY" "$BASE" --timeout "$TIMEOUT"
+
+    # The comment post-patch-coverage posts, in the job summary, so it's there
+    # for fork and Dependabot pull requests too, which can't post it.
+    - name: Summarise coverage
+      if: inputs.summary == 'true'
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/patch-coverage.md"' EXIT
+        python3 -m repoutils post-patch-coverage --output "$GITHUB_STEP_SUMMARY" --coverage-report coverage.xml ${BASE:+--base "$BASE"}

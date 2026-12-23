@@ -91,6 +91,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "install-gh-actions-lock",
             "export-secrets-test",
             "push-bundle",
+            "coverage-report",
             "post-patch-coverage",
             "post-coverage-status",
             "long-files",

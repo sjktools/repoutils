@@ -16,7 +16,7 @@ This page describes what each module of repoutils does, for contributors and cod
   It's kept apart from the command for length.
   `src/repoutils/ruleset_labels.py` gives the labels GitHub's ruleset page uses, which `dump` writes as comments.
 - `src/repoutils/github.py` holds the GitHub API helpers that every GitHub command shares.
-  They are a request function that never follows a redirect with the token to another host, paginated comment listing, `upsert_comment` and `hide_comments`.
+  They are a request function that never follows a redirect with the token to another host, and paginated listing of comments and reviews.
   `token` gives `$GITHUB_TOKEN` or else `gh auth token`, which it asks `gh` for once per process.
   `repo` gives the repository a command was given or else the one `gh` defaults to.
   `paginate` reads each page of a list only when it's reached.
@@ -27,6 +27,8 @@ This page describes what each module of repoutils does, for contributors and cod
   It also holds `react`, which only warns if reacting to a comment fails.
   Its `finished` tells whether a check run, job or workflow run has finished, by its status or its conclusion, as GitHub can leave a finished one's status as `in_progress`.
   `guarded` prints a command's error from the API, the network or `gh`, or its `ValueError` or `RuntimeError`, and returns 1 for it.
+- `src/repoutils/github_comments.py` holds the helpers for the commands that post a marked comment and edit or hide it on later runs, kept apart from `github.py` for length.
+  They include `upsert_comment`, `post_marked_comment` and `hide_comments`.
 - `src/repoutils/settings_modes.py` adds the `check` and `dump` subcommands of the GitHub settings commands, and `ensure` for those that have it.
   It gives each subcommand `--repo`, and gives `check` `--exit-zero` and, if asked, `--fail-on-unexpected`, so that their help reads the same in each command.
 - `src/repoutils/secret_inspect.py` is `secrets inspect`, which reports what each secret a workflow passes it is, kept apart from the command for length.
@@ -52,12 +54,16 @@ This page describes what each module of repoutils does, for contributors and cod
   The `autofix-merge` action runs it in `fix.yml`.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
-- `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
+- `src/repoutils/downstream_bump.py` is `downstream bump`, kept apart from the command for length.
+  It works out what is stale and reads the open bump PRs.
+  Then it changes the files, putting them back if anything fails, and writes the PR's description.
+  `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
   It also adds a `[tool.uv.sources]` entry that takes a dev version (a test build) from TestPyPI.
   `src/repoutils/downstream_actions.py` moves a downstream's `uses:` of the upstream's actions to the release's tag, and regenerates its `actions.lock`.
   It moves them to a dev version's commit instead, as a dev version has no tag.
   `src/repoutils/downstream_justfile.py` brings a downstream's `justfile` up to the standard when `downstream bump` bumps `repoutils` itself, using `just --dump --dump-format json` and text-only edits.
   `src/repoutils/downstream_prs.py` finds the open PRs of earlier `downstream bump --pr` runs, rebuilds one for the same version when it is behind its base and untouched, and closes or comments on earlier ones.
+  It also adds notes to an open bump PR's description, and reports a failed comment or edit without stopping the run.
   A dev version's bump opens a draft test PR with its own marker and branch prefix, so a release's bump and a test bump never close or comment on each other's PRs.
   It also lists the downstream's open `upgrade:<upstream repository name>` issues, which a release's bump PR closes, but a test PR never does.
   `src/repoutils/downstream_issues.py` is `downstream upgrade-issues`, which creates that label and an open issue with it in each downstream that lacks them, and lists the open ones, or with `--list` only lists them.
@@ -75,8 +81,11 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
 - `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue` and `review-pr` share, kept apart from the commands for length.
-  It parses issue and PR URLs, reads issues and comments, and runs agy on the host or in a microsandbox VM.
-  Its `HARNESSES` table holds each harness's names, CLI limits, prompt notes and execution hooks.
+  It parses issue and PR URLs, reads issues and comments, and runs the selected harness on the host or in a microsandbox VM.
+  `src/repoutils/agent_harness.py` holds the `HARNESSES` table and the `--harness` option.
+  The table gives each harness's names, CLI limits, prompt notes and execution hooks.
+  For `--harness agy`, `src/repoutils/agy_agent.py` builds agy's command and logs the progress in its stream-json output.
+  It also asks agy which model it runs.
   For `--harness claude`, `src/repoutils/claude_agent.py` runs Claude Code on the host with its Bash sandbox, and checks its stream-json output.
   For `--harness codex`, `src/repoutils/codex_agent.py` runs Codex on the host and checks the JSON stream in both modes.
   `src/repoutils/codex_sandbox.py` selects the Codex image, creates or reuses the separate `codex-auth` volume and runs Codex in the VM.
@@ -96,6 +105,10 @@ This page describes what each module of repoutils does, for contributors and cod
   When `uv.lock` exists, they also install uv at `[tool.uv] required-version`'s minimum, as the image's uv may be older, and run `uv sync --locked`.
   `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
   That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
+- `src/repoutils/pr_conversation.py` reads a PR's comments, reviews and closing issues for `review-pr`.
+  It keeps those from trusted authors and formats them for the prompt.
+  `src/repoutils/pr_review_comment.py` is the format of `review-pr`'s marked comment, and the check that `--skip-if-current` makes of it.
+  Both are kept apart from the command for length.
 - `src/repoutils/implement_review.py` is `implement-issue --review`, which waits for the checks on the new PR with `pr_checks.settle()` and then runs `review-pr` with the same agent settings, kept apart from the command for length.
 - `src/repoutils/agent_output.py` extracts delimited Markdown sections from agy's output and rewrites local `file://` URLs into repository-relative inline code, shared by `implement-issue` and `review-pr`.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
@@ -138,6 +151,7 @@ This page describes what each module of repoutils does, for contributors and cod
 - `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `docs/marker-comments.md` is a how-to for scripts outside a repoutils project that use `find-comment` and `post-comment`.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.
+  A module with many tests has several files, such as `tests/test_downstream_bump_prs.py`, which share helpers in a module such as `tests/downstream_support.py`.
 - `tests/test_imports.py` imports every module, and runs every command's `--help`, in a fresh Python process without site-packages.
   So an import cycle or a third-party import still fails it, even when `tests/conftest.py` has already loaded the modules in an order that works.
   mutmut skips these tests, as its mutated modules need site-packages.

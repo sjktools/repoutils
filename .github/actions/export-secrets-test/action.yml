@@ -20,8 +20,8 @@ inputs:
   require-key:
     description: >-
       `true` to fail if export-key is empty, as in a run that gets the
-      repository's variables, or `false` to warn instead, as in a fork's or
-      Dependabot's run, which may not get them.
+      repository's variables, or `false` to warn instead, as in a fork's run,
+      which doesn't get them.
     required: false
     default: "true"
 

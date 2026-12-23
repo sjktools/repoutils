@@ -387,14 +387,14 @@ jobs:
 
     steps:
       # Runs this commit's repoutils with the same pinned age the Export
-      # Secrets workflow installs. A fork's or Dependabot's run may not get the
-      # repository's variables, so only main's runs and this repository's own
-      # PRs need the key.
+      # Secrets workflow installs. A fork's run doesn't get the repository's
+      # variables, so only main's runs and this repository's own PRs, including
+      # Dependabot's, need the key.
       - name: Round-trip made-up secrets through secrets export
         uses: $/.github/actions/export-secrets-test
         with:
           export-key: ${{ vars.SECRETS_EXPORT_KEY }}
-          require-key: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+          require-key: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
 
   # Runs on a Dependabot branch, whose bumped dependency we don't trust:
   # checkout doesn't persist credentials, and nothing installs the project or

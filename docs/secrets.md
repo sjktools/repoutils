@@ -166,7 +166,7 @@ The `secrets-environments` composite action gives the array that `secrets enviro
 It checks out `pyproject.toml` in the same way.
 
 The `export-secrets-test` composite action runs `export --self-test` in the same way, for a CI job on every pull request.
-Pass it the same key as `export-key`, and `require-key: false` in a run that may not get the variables of the repository, such as a run for a fork or for Dependabot.
+Pass it the same key as `export-key`, and `require-key: false` in a run that may not get the variables of the repository, such as a run for a fork.
 With `require-key: false`, the action warns if `export-key` is empty and tests only the throwaway key.
 Otherwise it fails if `export-key` is empty.
 

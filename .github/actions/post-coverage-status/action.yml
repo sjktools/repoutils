@@ -15,6 +15,15 @@ description: >-
 # The artifact is the one the standard coverage job uploads, which holds
 # coverage.xml and diff-cover's JSON report as patch-coverage.json.
 inputs:
+  post:
+    description: >-
+      Whether to post the statuses, as `true` or `false`. By default, on a run
+      for any event but pull_request, and on a pull_request run for a pull
+      request from the same repository, when neither the pull request's
+      author, the actor nor the triggering actor is Dependabot, as
+      GITHUB_TOKEN is read-only on the others.
+    required: false
+    default: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]' }}
   artifact:
     description: The name of the artifact that holds coverage.xml and patch-coverage.json.
     required: false
@@ -42,13 +51,25 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        POST: ${{ inputs.post }}
+      run: |
+        case "$POST" in
+          true | false) ;;
+          *) echo "::error::post must be true or false, not '$POST'."; exit 1 ;;
+        esac
+
     - name: Download the coverage reports
+      if: inputs.post == 'true'
       uses: actions/download-artifact@v8.0.2
       with:
         name: ${{ inputs.artifact }}
         path: ${{ runner.temp }}/post-coverage-status
 
     - name: Post coverage as commit statuses
+      if: inputs.post == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}

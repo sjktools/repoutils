@@ -110,8 +110,8 @@ def test_repoutils_justfile_has_the_standard_text() -> None:
 
 def test_repoutils_justfile_has_the_standard_setup() -> None:
     text = (ROOT / "justfile").read_text(encoding="utf-8")
-    # repoutils has no repoutils group, so it runs the repoutils variable, which uses --no-project.
-    assert f"\n\n{SETUP_COMMENT}eager _ := shell(repoutils + ' git-config-setup')\n\n" in text
+    # repoutils has no repoutils group, so it runs the project without the dev group.
+    assert f"\n\n{SETUP_COMMENT}eager _ := shell('uv run --frozen --no-dev repoutils git-config-setup')\n\n" in text
     justfile = read_justfile("just", str(ROOT / "justfile"))
     assert setup_problems(justfile, Settings.from_config(ROOT)) == ([], False)
 

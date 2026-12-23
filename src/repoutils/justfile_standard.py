@@ -15,8 +15,8 @@ such assignment, or has one that can update ``uv.lock``.
 
 A test checks that repoutils' own justfile has every recipe's text, and
 ``SETUP_COMMENT``, so the standard and that justfile stay in step. Its eager
-assignment runs the ``repoutils`` variable instead, which uses
-``--no-project``, as repoutils has no ``repoutils`` dependency group.
+assignment runs ``uv run --frozen --no-dev`` instead, as repoutils has no
+``repoutils`` dependency group.
 """
 
 from dataclasses import dataclass

@@ -36,8 +36,7 @@ A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:`, which `check-wo
 A workflow also sets `permissions: {}` at the top level, which `check-workflows` checks too, and gives each job its own `permissions:`.
 So a job added later without its own block gets no `GITHUB_TOKEN` permissions, rather than the repository's default ones.
 
-The jobs that post to a PR run no `justfile` and install nothing, as their `GITHUB_TOKEN` can write.
-Each runs the action of the same name (`post-patch-coverage`, `post-coverage-status`, `long-files` or `added-strings`) with `$/`.
+Each job that posts to a PR runs the action of the same name (`post-patch-coverage`, `post-coverage-status`, `long-files` or `added-strings`) with `$/`.
 On a PR, `$/` names the PR's own commit, like the workflow file itself, as `actions.lock` can't cover a `./` action.
 So a PR that breaks one of these commands fails that job, which is a required check.
 The coverage jobs read the base commit's `pyproject.toml`.
@@ -50,8 +49,13 @@ Their `route` jobs run `repoutils claude-route` through the `claude-route` actio
 On a PR that changes either workflow, its self-test posts its report with the `post-comment` action, which hides the earlier reports.
 The self-test's prompt comes from `repoutils claude-self-test-prompt` through the `claude-self-test-prompt` action, in the same way as `claude-route`.
 So a downstream project gets the prompt of the repoutils release it uses, and a repoutils PR's self-test uses that PR's prompt.
-Both workflows' `pull_request` `paths` list the command's module and the action as well, so a PR that changes only the prompt runs the self-tests too.
-A downstream project's copy lists only its own workflow file, as it has neither of them.
+Both workflows run Claude Code with the `claude-code` action, which holds their shared options.
+It pins `anthropics/claude-code-action`, so Dependabot bumps it in one place.
+It also installs bubblewrap and socat and sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which makes a best-effort scrub of secrets from the environment of Claude's commands.
+It passes `append-system-prompt` in a file, as `claude-code-action` drops each line of `claude_args` that starts with `#`.
+Both workflows' `pull_request` `paths` list the command's module and both actions as well.
+So a PR that changes only the prompt or the `claude-code` action runs the self-tests too.
+A downstream project's copy lists only its own workflow file, as it has none of them.
 
 ## Secrets and variables
 

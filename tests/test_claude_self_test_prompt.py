@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 
 from repoutils.commands.claude_self_test_prompt import WORKFLOWS, prompt, run
@@ -9,7 +12,9 @@ def test_prompt_names_workflow_pr_and_base(workflow: str) -> None:
     assert text.startswith("This is a self-test, not a normal ")
     assert "Pull request #42\n" in text
     assert f"changes .github/workflows/{workflow}, and" in text
-    assert f"1. Read the PR's copy of .github/workflows/{workflow}.\n" in text
+    assert f"1. Read the PR's copy of .github/workflows/{workflow}. " in text
+    assert ".github/actions/claude-code/action.yml" in text
+    assert "`Bash(git diff:*)`, `Bash(git log:*)` and\n   `Bash(git show:*)`." in text
     assert "`git diff --stat origin/develop...HEAD`" in text
     assert "issue 94008" in text
     assert "A `uses:` value that starts with `$/`" in text
@@ -50,3 +55,14 @@ def test_run_rejects_bad_arguments(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         run(argv)
     assert excinfo.value.code == 2
+
+
+def test_prompt_names_the_patterns_the_action_allows() -> None:
+    action = (Path(__file__).parent.parent / ".github" / "actions" / "claude-code" / "action.yml").read_text(
+        encoding="utf-8"
+    )
+    allowed = re.search(r"--allowedTools \"([^\"]*)\"", action)
+    assert allowed is not None
+    text = " ".join(prompt("claude.yml", 1, "main").split())
+    patterns = [f"`{pattern}`" for pattern in allowed.group(1).split(",")]
+    assert f"{', '.join(patterns[:-1])} and {patterns[-1]}." in text

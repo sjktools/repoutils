@@ -317,6 +317,7 @@ def test_feature_decides_workflows_and_actions(tmp_path: Path) -> None:
         "There's no `.github/workflows/testpypi-comment.yml` (TestPyPI comment).",
         "There's no `.github/workflows/attestations.yml` (Attestations).",
         f"There's no `.github/workflows/bump-downstream.yml` (Bump downstream). Copy it from {DOWNSTREAMS_SOURCE}.",
+        "There's no `.github/workflows/upgrade-issues.yml` (Upgrade issues).",
         "There's no `.github/workflows/bump-github-releases.yml` (Bump GitHub releases)."
         f" Copy it from {GITHUB_RELEASES_SOURCE}.",
     ]
@@ -372,14 +373,20 @@ def test_downstreams_feature_needs_the_bump_workflow(tmp_path: Path) -> None:
     settings = Settings.from_config(tmp_path)
     write_standard(tmp_path, frozenset({"pypi-publication"}))
     assert problems(tmp_path, settings) == [
-        f"There's no `.github/workflows/bump-downstream.yml` (Bump downstream). Copy it from {DOWNSTREAMS_SOURCE}."
+        f"There's no `.github/workflows/bump-downstream.yml` (Bump downstream). Copy it from {DOWNSTREAMS_SOURCE}.",
+        "There's no `.github/workflows/upgrade-issues.yml` (Upgrade issues).",
     ]
     write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features, skip="downstream-finish")
+    write_workflow(tmp_path, BY_FILE["upgrade-issues.yml"], settings.features)
     assert problems(tmp_path, settings) == [
         "`.github/workflows/bump-downstream.yml` doesn't use the `downstream-finish` action."
     ]
     write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features)
     assert problems(tmp_path, settings) == []
+    write_workflow(tmp_path, BY_FILE["upgrade-issues.yml"], settings.features, skip="downstream-upgrade-issues")
+    assert problems(tmp_path, settings) == [
+        "`.github/workflows/upgrade-issues.yml` doesn't use the `downstream-upgrade-issues` action."
+    ]
 
 
 def test_downstreams_feature_needs_pypi_publication(tmp_path: Path) -> None:

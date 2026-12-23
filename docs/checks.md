@@ -266,7 +266,7 @@ It does not run the `repoutils` variable, because adding `--frozen` to that vari
 
 The command fails when an `eager` assignment that runs `repoutils git-config-setup` runs `uv run` without one of those four options in the same shell command, or when a later `--no-frozen` or `--no-locked` undoes the option.
 The command reads the command with the value of each variable that it uses, such as `repoutils`, and splits it into words and shell commands as the shell does, without comments.
-So a `repoutils` variable with `uv run --no-project`, as in the justfile of repoutils itself, passes.
+So a `repoutils` variable with `uv run --no-project` passes.
 
 The `pypi-publication` feature in the `features` setting of `[tool.repoutils]` adds the standard recipes `build`, `check-attestations`, `smoke` and `check-release`, and makes `ci` depend on `build` and `smoke`.
 The `screenshots` feature adds the standard recipes `screenshots`, `screenshots-dir-check` and `screenshots-post`, and makes `check` depend on `screenshots-dir-check` (see [Screenshots](pr-comments.md#screenshots)).
@@ -404,6 +404,7 @@ The list is for information, so it never changes the exit code.
 | `testpypi-comment.yml` (with `pypi-publication`) | `TestPyPI comment` | `testpypi-dispatch` |
 | `attestations.yml` (with `pypi-publication`) | `Attestations` | `build-dist`, `prepare-publish` |
 | `bump-downstream.yml` (with `downstreams`) | `Bump downstream` | `downstream-plan`, `downstream-bump`, `downstream-push`, `downstream-finish` |
+| `upgrade-issues.yml` (with `downstreams`) | `Upgrade issues` | `downstream-upgrade-issues` |
 | `bump-github-releases.yml` (with a table in `[tool.repoutils.github-releases]`) | `Bump GitHub releases` | `github-releases-bump` |
 
 The standard workflows are the workflows of `repoutils` itself, in [its `.github/workflows`](https://github.com/sjktools/repoutils/tree/main/.github/workflows).

@@ -20,6 +20,7 @@ from repoutils import checkout, github
 
 # The remote that `bump --pr` pushes its branch to.
 REMOTE = "origin"
+_DETACHED = "HEAD isn't on a branch, so --pr has no base branch for the pull request"
 
 
 def git_output(root: Path, *args: str) -> str:
@@ -52,13 +53,15 @@ def open_pr(repo: str, branch: str, token: str, base: str | None = None) -> str 
     return str(pull["html_url"]) if pull else None
 
 
-def current_branch(root: Path) -> str | None:
+def current_branch(root: Path) -> str:
     """The branch the checkout in root is on, which `--pr` opens its pull
-    request into, or None if HEAD isn't on a branch (which prepare refuses).
-    A pull request from the same branch into another base doesn't count as
-    already open, so prepare then refuses the branch, rather than the
-    command reporting that it has nothing to do."""
-    return git(root, "branch", "--show-current") or None
+    request into, raising RuntimeError if HEAD isn't on a branch. A pull
+    request from the same branch into another base doesn't count as already
+    open, so prepare then refuses the branch, rather than the command
+    reporting that it has nothing to do."""
+    if not (branch := git(root, "branch", "--show-current")):
+        raise RuntimeError(_DETACHED)
+    return branch
 
 
 def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:
@@ -74,7 +77,7 @@ def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:
         raise RuntimeError("The working tree has changes, so commit or stash them before --pr")
     base = git(root, "branch", "--show-current")
     if not base:
-        raise RuntimeError("HEAD isn't on a branch, so --pr has no base branch for the pull request")
+        raise RuntimeError(_DETACHED)
     if not allow_existing and (
         git(root, "branch", "--list", branch) or git(root, "ls-remote", "--heads", REMOTE, f"refs/heads/{branch}")
     ):

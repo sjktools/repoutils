@@ -263,8 +263,7 @@ class FakePulls(FakeGitHub):
 
     @override
     def request(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
-        if url.startswith(f"{REPO}/pulls?state=open&head=o%3Auv-0.13.7"):
-            # With &base=main, but for a detached HEAD, which has no branch to give.
+        if url == f"{REPO}/pulls?state=open&head=o%3Auv-0.13.7&base=main":
             return self.open_pulls
         if (method, url) == ("POST", f"{REPO}/pulls"):
             self.created.append(json_body)

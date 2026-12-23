@@ -257,10 +257,8 @@ allowed-merge-methods = ["squash"]
 # "Require branches to be up to date before merging", so a PR's checks ran against what it merges into.
 strict-required-status-checks-policy = true
 required-status-checks = [
-    { context = "test (ubuntu-latest, 3.12)", app = "github-actions" },
-    { context = "test (ubuntu-latest, 3.13)", app = "github-actions" },
-    { context = "test (ubuntu-latest, 3.14)", app = "github-actions" },
-    { context = "test (ubuntu-latest, 3.15)", app = "github-actions" },
+    # check-and-build fails unless every Linux test job succeeded, so they
+    # aren't named here. check-and-build doesn't wait for the macOS job.
     { context = "test (macos-latest, 3.15)", app = "github-actions" },
     { context = "check-and-build", app = "github-actions" },
     { context = "coverage", app = "github-actions" },

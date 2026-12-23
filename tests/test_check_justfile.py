@@ -167,13 +167,17 @@ def test_pair_rule_needs_fix_to_surely_run_the_fixer() -> None:
     # fix may be tools::run, which runs nothing, or other::run, which runs the
     # requirements-fix alias; only a fix that surely runs it needs the pair.
     recipes = standard_recipes()
-    standard_fix = recipes["fix"]
+    standard_fix = [dependency for dependency in recipes["fix"] if dependency != "requirements-fix"]
     recipes["check"].remove("requirements-check")
     del recipes["requirements-fix"]
     recipes.update({"tools::run": [], "other::run": ["other::minfix"], "other::minfix": []})
     aliases = {"fix-all": "run", "requirements-fix": "minfix"}
     settings = Settings(
-        features=frozenset(config.FEATURES), omit_dependencies=(("check", frozenset({"requirements-check"})),)
+        features=frozenset(config.FEATURES),
+        omit_dependencies=(
+            ("check", frozenset({"requirements-check"})),
+            ("fix", frozenset({"requirements-fix"})),
+        ),
     )
     recipes["fix"] = [*standard_fix, "fix-all"]
     assert problems(parse_dump(dump(recipes, aliases=aliases)), settings)[0] == []

@@ -270,9 +270,9 @@ lint:
     _recipe(
         "lint-fix",
         """
-# Lint with ruff, applying its autofixes
+# Lint with ruff, applying its autofixes and carrying on past the findings it can't fix, which `just lint` reports
 lint-fix:
-    uv run --group dev ruff check --fix .
+    uv run --group dev ruff check --fix --exit-zero .
 """,
     ),
     _recipe(
@@ -574,9 +574,10 @@ requirements-check:
     _recipe(
         "requirements-fix",
         """
-# Rewrite dependency minimums in pyproject.toml to the versions in uv.lock
+# Rewrite dependency minimums in pyproject.toml to the versions in uv.lock, and re-lock, as uv.lock records them
 requirements-fix:
     {{ repoutils }} requirements-min-versions fix
+    uv lock
 """,
     ),
     _aggregate(
@@ -607,8 +608,8 @@ actions-lock:
     ),
     _aggregate(
         "fix",
-        "# Reformat code, autofix lint issues, collapse doubled spaces in prose, update action references and update actions.lock",
-        "fmt just-fmt templates-fmt lint-fix doubled-spaces-fix pins-fix actions-lock",
+        "# Reformat code, autofix lint issues, sync dependency minimums, collapse doubled spaces in prose, update action references and update actions.lock",
+        "fmt just-fmt templates-fmt lint-fix requirements-fix doubled-spaces-fix pins-fix actions-lock",
     ),
     _aggregate(
         "ci",

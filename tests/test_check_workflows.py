@@ -88,23 +88,29 @@ def test_repoutils_own_workflows_have_the_standard_jobs() -> None:
     assert extras(ROOT, settings) == ["`.github/workflows/ci.yml` (CI) has more jobs than the standard: `test-macos`"]
 
 
-def test_repoutils_own_ruleset_requires_each_test_job() -> None:
-    """main's ruleset names every job of ci.yml's test matrix, and test-macos, which tests the latest Python only."""
+def test_repoutils_own_ruleset_requires_check_and_build_and_test_macos() -> None:
+    """main's ruleset names test-macos, which tests the latest Python only, but no job of ci.yml's test matrix.
+
+    check-and-build waits for the matrix and fails unless every job of it succeeded, so it stands for them.
+    """
     workflow: Any = block_yaml.parse((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
-    versions = matrix["python-version"]
-    jobs = [f"test ({os}, {version})" for os in matrix["os"] for version in versions]
-    macos = workflow["jobs"]["test-macos"]
-    jobs.append(macos["name"])
+    jobs = workflow["jobs"]
+    versions = jobs["test"]["strategy"]["matrix"]["python-version"]
+    macos = jobs["test-macos"]
     assert macos["name"] == f"test (macos-latest, {versions[-1]})"
-    assert macos["if"] == "vars.MACOS_CI != 'false'"
+    assert macos["if"].startswith("${{ vars.MACOS_CI != 'false' && ")
     python_versions = [
         step["with"]["python-version"] for step in macos["steps"] if "python-version" in step.get("with", {})
     ]
     assert python_versions == [versions[-1]]
+    build = jobs["build"]
+    assert "test" in build["needs"]
+    assert "test-macos" not in build["needs"]
+    assert build["steps"][0]["if"] == "${{ needs.test.result != 'success' }}"
     rules = config.read_pyproject(ROOT / "pyproject.toml")["tool"]["repoutils"]["rulesets"]["main"]["rules"]
     required = [check["context"] for check in rules["required-status-checks"]["required-status-checks"]]
-    assert [context for context in required if context.startswith("test (")] == jobs
+    assert [context for context in required if context.startswith("test (")] == [macos["name"]]
+    assert build["name"] in required
 
 
 def test_repoutils_own_jactionlint_config_is_the_standard() -> None:

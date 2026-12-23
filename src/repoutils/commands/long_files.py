@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from repoutils import config as repoutils_config
-from repoutils import github as github_comments
+from repoutils import github, github_comments
 from repoutils.checkout import git_env
 from repoutils.docstrings import summary
 
@@ -233,12 +233,12 @@ def render(report: Report, *, base: str | None, commit: str | None, repo: str | 
 
 
 def _post(args: argparse.Namespace, repo: str, report: Report, body: str, marker: str) -> None:
-    token = github_comments.token()
-    author = args.author or github_comments.request("GET", f"{github_comments.API_URL}/user", token)["login"]
+    token = github.token()
+    author = args.author or github.request("GET", f"{github.API_URL}/user", token)["login"]
     if args.commit:
         # An older commit's run can finish after a newer one's, and mustn't
         # overwrite its report.
-        head = github_comments.pr_head(repo, args.post, token)
+        head = github.pr_head(repo, args.post, token)
         if not head.startswith(args.commit):
             print(f"Not posting: the report is for {args.commit}, but PR #{args.post}'s head is now {head}.")
             return
@@ -294,7 +294,7 @@ def main(argv: list[str]) -> int:
         commit = args.commit or _git(cwd, "rev-parse", "HEAD").strip()
         repo = args.repo
         if args.post is not None and not repo:
-            repo = github_comments.repo(None, cwd=cwd, env=git_env())
+            repo = github.repo(None, cwd=cwd, env=git_env())
         body = render(report, base=args.base or None, commit=commit, repo=repo, policy=config.policy)
         if args.post is None:
             print(body, end="")
@@ -303,7 +303,7 @@ def main(argv: list[str]) -> int:
             _post(args, repo, report, body, repoutils_config.marker(MARKER_NAME, cwd))
         return 0
 
-    return github_comments.guarded("", go)
+    return github.guarded("", go)
 
 
 run = main

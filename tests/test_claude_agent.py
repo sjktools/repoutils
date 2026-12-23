@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_comments, claude_agent, config, issue_agent
+from repoutils import agent_comments, agent_harness, claude_agent, config, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
 INIT = {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "sandbox_enabled": True}
@@ -315,7 +315,7 @@ def test_harness_run_chooses_model(
     assert seen == [{"repo_dir": tmp_path, "prompt": "p", "model": expected, "effort": None, "read_only": True}]
     asked = f"Asking Claude Code for model {expected}." in capsys.readouterr().err
     assert asked == (given is None)
-    assert result == issue_agent.AgentRun("Answer", issue_agent.AgentModel("claude-x", model_requested=True))
+    assert result == agent_harness.AgentRun("Answer", agent_harness.AgentModel("claude-x", model_requested=True))
 
 
 @pytest.mark.parametrize(
@@ -350,9 +350,9 @@ def test_harness_selection_and_efforts() -> None:
     for command, location in [(plan_issue, []), (implement_issue, ["--on-host"]), (review_pr, ["--on-host"])]:
         args = command.parse_args(["url", *location, "--harness", "claude"])
         assert args.effort is None
-        issue_agent.validate_harness(args)
-        for effort in issue_agent.EFFORT_CHOICES:
-            issue_agent.validate_harness(
+        agent_harness.validate_harness(args)
+        for effort in agent_harness.EFFORT_CHOICES:
+            agent_harness.validate_harness(
                 command.parse_args(["url", *location, "--harness", "claude", "--effort", effort])
             )
 
@@ -371,7 +371,7 @@ def test_review_pr_include_untrusted_needs_isolate(capsys: pytest.CaptureFixture
     assert "--include-untrusted needs --no-setup or --setup" in capsys.readouterr().err
     args = review_pr.parse_args([url, "--harness", "claude", "--isolate", "--include-untrusted", "--no-setup"])
     review_pr.validate_untrusted(args)
-    issue_agent.validate_harness(args)
+    agent_harness.validate_harness(args)
 
 
 _IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't run, rather than claiming they pass."
@@ -379,7 +379,7 @@ _IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't r
 
 @pytest.mark.parametrize("read_only", [True, False])
 def test_sandbox_note(read_only: bool) -> None:
-    note = issue_agent.sandbox_note("claude", read_only=read_only, isolate=False)
+    note = agent_harness.sandbox_note("claude", read_only=read_only, isolate=False)
     assert note == claude_agent.sandbox_note(read_only=read_only) + ("" if read_only else _IMPLEMENT_NOTE)
     assert "no network access" in note
     assert ("can't use the Edit, Write or NotebookEdit tools" in note) == read_only

@@ -17,7 +17,7 @@ import json
 import os
 from typing import Any
 
-from repoutils import config, github
+from repoutils import config, github, github_comments
 from repoutils.docstrings import summary
 
 PROG = "repoutils find-comment"
@@ -35,7 +35,7 @@ def find(repo: str, number: int, marker: str, author: str | None, token: str) ->
             "created_at": c["created_at"],
             "updated_at": c["updated_at"],
         }
-        for c in github.marked_comments(repo, number, author, marker, token)
+        for c in github_comments.marked_comments(repo, number, author, marker, token)
     ]
     return {"found": bool(comments), "marker": marker, "comments": comments}
 

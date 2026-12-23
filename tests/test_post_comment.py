@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 from unittest import TestCase, mock
 
-from repoutils import github as github_comments
+from repoutils import github, github_comments
 from repoutils.commands.post_comment import main as post_comment_main
 
 EXOLOT_MARKER = "<!-- repoutils-exolot-findings -->"
@@ -17,7 +17,7 @@ HIDE = ["--name", "exolot-findings", "--hide-previous"]
 
 
 class FakeGitHub:
-    """Answers github_comments.request like the API would, for PR 7 of o/r with
+    """Answers github.request like the API would, for PR 7 of o/r with
     head "abc123" and the given comments (GraphQL nodes)."""
 
     def __init__(self, comments: list[dict[str, Any]], pages: int = 1) -> None:
@@ -67,7 +67,7 @@ class PostCommentHidePreviousTests(TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
-            mock.patch.object(github_comments, "request", request),
+            mock.patch.object(github, "request", request),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -161,7 +161,7 @@ class PostCommentEditTests(TestCase):
             with (
                 contextlib.chdir(root),
                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
-                mock.patch.object(github_comments, "request", request),
+                mock.patch.object(github, "request", request),
                 contextlib.redirect_stdout(out),
             ):
                 code = post_comment_main(["7", str(report), "--repo", "o/r", "--name", "notes", "--author", "bot"])
@@ -196,7 +196,7 @@ class PostCommentEditTests(TestCase):
             with (
                 contextlib.chdir(tmp),
                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
-                mock.patch.object(github_comments, "request", request),
+                mock.patch.object(github, "request", request),
                 contextlib.redirect_stdout(out),
             ):
                 code = post_comment_main(argv)
@@ -265,7 +265,7 @@ class PostCommentEditTests(TestCase):
             with (
                 contextlib.chdir(tmp),
                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
-                mock.patch.object(github_comments, "request", request),
+                mock.patch.object(github, "request", request),
                 contextlib.redirect_stdout(out),
             ):
                 code = post_comment_main(["7", str(report), "--repo", "o/r", "--name", "notes", "--keep-previous"])
@@ -308,7 +308,7 @@ class PostCommentAuthorTests(TestCase):
             with (
                 contextlib.chdir(tmp),
                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok"}),
-                mock.patch.object(github_comments, "request", request),
+                mock.patch.object(github, "request", request),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 code = post_comment_main(["7", str(report), "--repo", "o/r", "--name", "notes"])
@@ -320,7 +320,7 @@ class PostCommentAuthorTests(TestCase):
 class HideCommentsTests(TestCase):
     def test_without_keep_hides_every_shown_report(self) -> None:
         gh = FakeGitHub([_exolot_comment("A"), _exolot_comment("B", minimized=True), _exolot_comment("C")], pages=2)
-        with mock.patch.object(github_comments, "request", gh):
+        with mock.patch.object(github, "request", gh):
             hidden = github_comments.hide_comments("o/r", 7, EXOLOT_MARKER, "tok")
         self.assertEqual(hidden, 2)
         self.assertEqual(gh.hidden(), ["A", "C"])

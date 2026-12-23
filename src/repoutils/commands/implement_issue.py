@@ -32,6 +32,7 @@ from typing import Any
 
 from repoutils import (
     agent_changes,
+    agent_harness,
     agent_output,
     agent_trust,
     checkout,
@@ -112,7 +113,7 @@ def build_prompt(
     issue_context: str,
     *,
     dev_env_installed: bool = False,
-    harness: str = issue_agent.DEFAULT_HARNESS,
+    harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
 ) -> str:
     """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
@@ -123,7 +124,7 @@ def build_prompt(
         if dev_env_installed
         else "Run the tests and checks if you can."
     )
-    check_step += issue_agent.sandbox_note(harness, read_only=False, isolate=isolate)
+    check_step += agent_harness.sandbox_note(harness, read_only=False, isolate=isolate)
     return (
         "You are tasked with implementing the GitHub issue below in the repository in the "
         "current working directory.\n"
@@ -193,8 +194,8 @@ def _check_linked(repo: str, number: int, branch: str, token: str, *, force: boo
 
 
 def _run(args: argparse.Namespace) -> int:
-    issue_agent.validate_harness(args)
-    agent = issue_agent.agent_name(args.harness)
+    agent_harness.validate_harness(args)
+    agent = agent_harness.agent_name(args.harness)
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if (args.replan or args.reuse_plan) and not args.plan:
         raise ValueError("--replan and --reuse-plan require --plan.")
@@ -231,7 +232,7 @@ def _run(args: argparse.Namespace) -> int:
     _check_linked(repo, number, branch, token, force=args.force)
 
     if args.isolate:
-        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
+        agent_harness.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     if args.plan:
         issue, issue_context = plan_issue.ensure_plan(
@@ -273,7 +274,7 @@ def _run(args: argparse.Namespace) -> int:
             harness=args.harness,
         )
 
-        issue_agent.log_run(args)
+        agent_harness.log_run(args)
         has_work = True
         change_summary = issue_agent.run_agent(
             work,
@@ -349,7 +350,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads the issue and opens the pull request with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
-    issue_agent.add_harness_argument(parser)
+    agent_harness.add_harness_argument(parser)
     parser.add_argument("issue_url", help="URL to the GitHub issue")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument(
@@ -367,7 +368,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--effort",
-        choices=issue_agent.EFFORT_CHOICES,
+        choices=agent_harness.EFFORT_CHOICES,
         help="Reasoning effort (agy defaults to medium, Codex and Claude Code use their own defaults, Codex lacks max)",
     )
     parser.add_argument(
@@ -441,7 +442,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the diff, title and body to stdout instead of pushing and opening the pull request",
     )
-    return issue_agent.parse_agent_args(parser, argv)
+    return agent_harness.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

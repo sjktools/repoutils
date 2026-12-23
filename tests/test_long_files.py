@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, override
 from unittest import TestCase, mock
 
-from repoutils import github as github_comments
+from repoutils import github
 from repoutils.commands import long_files
 from repoutils.commands.long_files import MARKER, Config, LongFile, Report, find_long_files, load_config, render
 
@@ -222,7 +222,7 @@ class RenderTests(TestCase):
 
 
 class FakeGitHub:
-    """Answers github_comments.request for PR 7 of o/r, with head "abc123" and
+    """Answers github.request for PR 7 of o/r, with head "abc123" and
     the given issue comments."""
 
     def __init__(self, comments: list[dict[str, Any]]) -> None:
@@ -252,7 +252,7 @@ class MainTests(_GitRepoTestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.dict("os.environ", {"GITHUB_TOKEN": "tok", "GITHUB_REPOSITORY": "o/r"}),
-            mock.patch.object(github_comments, "request", request or FakeGitHub([])),
+            mock.patch.object(github, "request", request or FakeGitHub([])),
             mock.patch.object(Path, "cwd", return_value=cwd or self.repo),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
@@ -284,7 +284,7 @@ class MainTests(_GitRepoTestCase):
         self.assertEqual(code, 0)
         self.assertIn("Posted the long files report to PR #7.", out)
         [(method, url, body)] = gh.writes()
-        self.assertEqual((method, url), ("POST", f"{github_comments.API_URL}/repos/o/r/issues/7/comments"))
+        self.assertEqual((method, url), ("POST", f"{github.API_URL}/repos/o/r/issues/7/comments"))
         self.assertTrue(body["body"].startswith(MARKER + "\n## Files over 5 lines"))
 
     def test_edits_earlier_comment(self) -> None:
@@ -292,7 +292,7 @@ class MainTests(_GitRepoTestCase):
         code, _, _ = self._run(["--base", "main", "--post", "7", "--author", "bot"], gh)
         self.assertEqual(code, 0)
         self.assertEqual(
-            [(m, u) for m, u, _ in gh.writes()], [("PATCH", f"{github_comments.API_URL}/repos/o/r/issues/comments/3")]
+            [(m, u) for m, u, _ in gh.writes()], [("PATCH", f"{github.API_URL}/repos/o/r/issues/comments/3")]
         )
 
     def test_stale_commit_posts_nothing(self) -> None:
@@ -334,7 +334,7 @@ class MainTests(_GitRepoTestCase):
         with (
             # gh runs Git, which mustn't follow a GIT_DIR to another repository.
             mock.patch.dict("os.environ", {"GITHUB_REPOSITORY": "", "GIT_DIR": "/elsewhere/.git"}),
-            mock.patch.object(github_comments, "gh_output", return_value="o/r") as gh_output,
+            mock.patch.object(github, "gh_output", return_value="o/r") as gh_output,
         ):
             code, _, _ = self._run(["--base", "", "--repo", "", "--post", "7", "--author", "bot"], gh)
         self.assertEqual(code, 0)
@@ -343,7 +343,7 @@ class MainTests(_GitRepoTestCase):
         )
         self.assertNotIn("GIT_DIR", gh_output.call_args.kwargs["env"])
         [(_, url, body)] = gh.writes()
-        self.assertEqual(url, f"{github_comments.API_URL}/repos/o/r/issues/7/comments")
+        self.assertEqual(url, f"{github.API_URL}/repos/o/r/issues/7/comments")
         self.assertIn("](https://github.com/o/r/blob/", body["body"])
 
     def test_bad_base_fails(self) -> None:

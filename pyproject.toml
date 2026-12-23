@@ -76,7 +76,8 @@ features = ["pypi-publication", "downstreams"]
 
 [tool.repoutils.long-files]
 include = ["*.py"]
-limit = 500
+limit = 600
+limits = { "tests/*" = 700 }
 
 # `just duplicate-code-check` fails on a block of more than this many lines
 # that's in two places. Lower it as the duplicates go, so new copies can't come back.

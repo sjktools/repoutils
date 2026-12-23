@@ -20,20 +20,19 @@ import argparse
 import os
 from pathlib import Path
 
-from repoutils import config
-from repoutils import github as github_comments
+from repoutils import config, github, github_comments
 from repoutils.docstrings import summary
 
 
 def _post(args: argparse.Namespace, marker: str) -> str:
     """Posts the comment, returning what it did."""
     body = f"{marker}\n{args.body.read_text(encoding='utf-8')}"
-    token = github_comments.token()
-    repo = github_comments.repo(args.repo)
+    token = github.token()
+    repo = github.repo(args.repo)
     if args.commit:
         # An older commit's run can finish after a newer one's, and mustn't
         # post over its report.
-        head = github_comments.pr_head(repo, args.pr, token)
+        head = github.pr_head(repo, args.pr, token)
         if not head.startswith(args.commit):
             return f"Not posting: the report is for {args.commit}, but PR #{args.pr}'s head is now {head}."
     mode: github_comments.CommentMode
@@ -100,7 +99,7 @@ def main(argv: list[str]) -> int:
         print(_post(args, config.marker(args.name)))
         return 0
 
-    return github_comments.guarded("", go)
+    return github.guarded("", go)
 
 
 run = main

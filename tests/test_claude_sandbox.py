@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from repoutils import claude_sandbox, issue_agent, sandbox_volume
+from repoutils import agent_harness, claude_sandbox, issue_agent, sandbox_volume
 
 # Imported before conftest's fixture replaces it for every test.
 from repoutils.sandbox_volume import lock_path as real_lock_path
@@ -90,7 +90,7 @@ else:
 PROMPT = "-a\n$(echo nope) 'Ω' $HOME\n" + "a" * 150000
 
 
-def _run(root: Path, *, read_only: bool = True, effort: str | None = "high") -> issue_agent.AgentRun:
+def _run(root: Path, *, read_only: bool = True, effort: str | None = "high") -> agent_harness.AgentRun:
     script = root / "msb.py"
     script.write_text(MSB)
     (root / "repo").mkdir(exist_ok=True)
@@ -126,7 +126,7 @@ def test_vm_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest
     for read_only in (True, False):
         result = _run(tmp_path, read_only=read_only)
         assert result.response == PROMPT
-        assert result.model == issue_agent.AgentModel(
+        assert result.model == agent_harness.AgentModel(
             "claude-opus-5-5", effort="high", model_requested=True, effort_requested=True
         )
     calls = _calls(tmp_path)
@@ -179,7 +179,7 @@ def test_vm_runs_without_effort(tmp_path: Path) -> None:
     (tmp_path / "repo").mkdir()
     (tmp_path / "repo" / "pyproject.toml").write_text('[tool.repoutils.claude]\nmodel = "sonnet"\n')
     result = _run(tmp_path, effort=None)
-    assert result.model == issue_agent.AgentModel("claude-opus-5-5", model_requested=True)
+    assert result.model == agent_harness.AgentModel("claude-opus-5-5", model_requested=True)
     args = json.loads((tmp_path / "agent-args").read_text())
     assert args[-2:] == ["--model", "sonnet"]
     assert "--effort" not in args

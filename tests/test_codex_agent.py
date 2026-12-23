@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from repoutils import agent_comments, config, issue_agent
+from repoutils import agent_comments, agent_harness, config, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
 
@@ -18,7 +18,7 @@ def test_harness_selection() -> None:
         assert defaults.harness == "agy" and defaults.effort == "medium"
         assert command.parse_args(["url", *location, "--harness", "agy"]).harness == "agy"
         args = command.parse_args(["url", "--harness", "codex", "--isolate"])
-        issue_agent.validate_harness(args)
+        agent_harness.validate_harness(args)
         assert args.isolate and args.harness == "codex" and args.effort is None
 
 

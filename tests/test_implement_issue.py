@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import agent_trust, github, implement_review, issue_agent, pull_request
+from repoutils import agent_trust, agy_agent, github, github_comments, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
 
@@ -193,7 +193,7 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         pull_request, "create", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not open"))
     )
 
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"] == MSB_0_7_14))
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(kw["msb_cmd"] == MSB_0_7_14))
     argv = [URL, "--isolate", "--branch-prefix", "fix/", "--memory", "8G", "--microsandbox-version", "0.7.14"]
     assert implement_issue.main([*argv, "--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -520,7 +520,7 @@ def test_main_sanitizes_pr_body_isolated(monkeypatch: pytest.MonkeyPatch, capsys
         "Finished."
     )
     monkeypatch.setattr(issue_agent, "run_agent", _agent({"new/file.py": "y = 1\n"}, calls, response=response))
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: None)
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: None)
 
     assert implement_issue.main([URL, "--isolate", "--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -543,7 +543,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
     stored_comments: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
 
     posted: list[tuple[str, dict[str, Any]]] = []
 
@@ -552,10 +552,10 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
         stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T10:00:00Z", **OWNER}]
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     volumes: list[list[str]] = []
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", lambda **kw: volumes.append(list(kw["msb_cmd"])))
 
     calls: list[dict[str, Any]] = []
 
@@ -630,7 +630,9 @@ def test_main_plan_reuses_current_plan(
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [current_comment]))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
     monkeypatch.setattr(
-        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+        github_comments,
+        "post_marked_comment",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post")),
     )
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "run_agent", _agent({"app.py": "x = 2\n"}, calls))
@@ -657,13 +659,13 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
     stored_comments = [old_comment]
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
 
     def fake_post(repo: str, num: int, m: str, body: str, tok: str, **kw: Any) -> int:
         stored_comments[:] = [{"body": body, "user": {"login": "alice"}, "created_at": "2026-01-02T11:00:00Z", **OWNER}]
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     calls: list[dict[str, Any]] = []
 
@@ -712,7 +714,7 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
         )
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
 
     calls: list[dict[str, Any]] = []
 
@@ -822,10 +824,14 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, [old_plan, note]))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: (head_sha, None))
     monkeypatch.setattr(
-        github, "comment_author", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not lookup author"))
+        github_comments,
+        "comment_author",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not lookup author")),
     )
     monkeypatch.setattr(
-        github, "post_marked_comment", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post"))
+        github_comments,
+        "post_marked_comment",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not post")),
     )
 
     calls: list[dict[str, Any]] = []
@@ -842,7 +848,7 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     def unexpected_volume(**kwargs: Any) -> None:
         pytest.fail("Codex must not initialize agy-auth")
 
-    monkeypatch.setattr(issue_agent, "ensure_sandbox_volume", unexpected_volume)
+    monkeypatch.setattr(agy_agent, "ensure_sandbox_volume", unexpected_volume)
     assert implement_issue.main([URL, location, "--harness", harness, "--plan", "--dry-run"]) == 0
     assert all(call["isolate"] == (location == "--isolate") for call in calls)
     if location == "--isolate":
@@ -876,7 +882,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     monkeypatch.setattr(pull_request, "open_pr", lambda repo, branch, token: None)
     monkeypatch.setattr(implement_issue, "linked_pulls", lambda repo, number, token: ([], []))
     monkeypatch.setattr(plan_issue, "fetch_plan_state", lambda repo, num, tok: ("a" * 40, None))
-    monkeypatch.setattr(github, "comment_author", lambda author, tok: "alice")
+    monkeypatch.setattr(github_comments, "comment_author", lambda author, tok: "alice")
     calls: list[str] = []
 
     def fail_plan(repo_dir: Path, prompt: str, **kw: Any) -> str:
@@ -895,7 +901,7 @@ def test_main_plan_failure_modes(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         posted.append(body)
         return 0
 
-    monkeypatch.setattr(github, "post_marked_comment", fake_post)
+    monkeypatch.setattr(github_comments, "post_marked_comment", fake_post)
     calls.clear()
 
     def fail_impl(repo_dir: Path, prompt: str, **kw: Any) -> str:

@@ -24,7 +24,7 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
-from repoutils import agent_comments, agent_trust, checkout, github, issue_agent
+from repoutils import agent_comments, agent_harness, agent_trust, checkout, github, github_comments, issue_agent
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
 
@@ -52,8 +52,8 @@ def format_plan_comment(
     commit: str,
     plan_md: str,
     *,
-    model: issue_agent.AgentModel | None = None,
-    harness: str = issue_agent.DEFAULT_HARNESS,
+    model: agent_harness.AgentModel | None = None,
+    harness: str = agent_harness.DEFAULT_HARNESS,
     command: str = "plan-issue",
 ) -> str:
     """Format a plan comment body with its marker, recorded commit SHA, and a
@@ -151,7 +151,7 @@ def generate_plan(
     msb_cmd: Sequence[str],
     dangerously_skip_permissions: bool,
     ask_model: bool,
-) -> tuple[str, str, issue_agent.AgentModel | None]:
+) -> tuple[str, str, agent_harness.AgentModel | None]:
     """Clone ``repo`` into a temporary directory, run the agent to generate a
     plan, and return ``(plan_md, head_commit, model)``, querying the harness for attribution
     only if ``ask_model``."""
@@ -167,7 +167,7 @@ def generate_plan(
 
         setup = agy_sandbox.setup_steps(args, repo_dir)
         memory = agy_sandbox.memory(args.memory, repo_dir) if args.isolate else agy_sandbox.DEFAULT_MEMORY
-        issue_agent.log_run(args)
+        agent_harness.log_run(args)
         prompt = build_prompt(
             issue_context,
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
@@ -233,7 +233,7 @@ def ensure_plan(
         return issue, issue_agent.format_issue_context(issue, _latest_plan_only(prompt_comments, marker, trusted_bots))
 
     print(f"Planning {repo}#{number}: {reason}.", file=sys.stderr)
-    resolved_author = None if args.dry_run else github.comment_author(args.author, token)
+    resolved_author = None if args.dry_run else github_comments.comment_author(args.author, token)
     plan_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
     plan_md, plan_commit, model = generate_plan(
         repo,
@@ -258,7 +258,7 @@ def ensure_plan(
         marker, plan_commit, plan_md, harness=args.harness, model=model, command="implement-issue --plan"
     )
     print(f"Posting plan to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    github.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
+    github_comments.post_marked_comment(repo, number, marker, plan_body, token, mode="replace", author=resolved_author)
     issue, comments = issue_agent.fetch_open_issue(repo, number, token)
     prompt_comments = agent_trust.prompt_comments(
         repo,
@@ -276,7 +276,7 @@ def build_prompt(
     issue_context: str,
     *,
     dev_env_installed: bool = False,
-    harness: str = issue_agent.DEFAULT_HARNESS,
+    harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
 ) -> str:
     """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
@@ -287,7 +287,7 @@ def build_prompt(
         if dev_env_installed
         else ""
     )
-    env_note += issue_agent.sandbox_note(harness, read_only=True, isolate=isolate)
+    env_note += agent_harness.sandbox_note(harness, read_only=True, isolate=isolate)
     return (
         "You are tasked with studying the GitHub issue below and the repository in the "
         "current working directory, then producing a concrete implementation plan.\n"
@@ -310,7 +310,7 @@ def build_prompt(
 
 
 def _run(args: argparse.Namespace) -> int:
-    issue_agent.validate_harness(args)
+    agent_harness.validate_harness(args)
     repo, number = issue_agent.parse_issue_url(args.issue_url)
     if args.isolate and args.agy_cmd is not None:
         raise ValueError("--isolate cannot be combined with --agy-cmd.")
@@ -356,7 +356,7 @@ def _run(args: argparse.Namespace) -> int:
 
     resolved_author: str | None = args.author
     if args.post_mode in {"replace", "update-only"} and not args.dry_run:
-        resolved_author = github.comment_author(args.author, token)
+        resolved_author = github_comments.comment_author(args.author, token)
         if args.post_mode == "update-only":
             has_earlier = any(
                 (comment.get("body") or "").startswith(marker)
@@ -370,7 +370,7 @@ def _run(args: argparse.Namespace) -> int:
     issue_context = issue_agent.format_issue_context(issue, prompt_comments, marker=marker)
 
     if args.isolate:
-        issue_agent.prepare_isolated(args.harness, msb_cmd=msb_cmd)
+        agent_harness.prepare_isolated(args.harness, msb_cmd=msb_cmd)
 
     plan_md, commit, model = generate_plan(
         repo,
@@ -388,7 +388,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Posting comment to {repo}#{number} with marker '{marker}'...", file=sys.stderr)
-    hidden = github.post_marked_comment(
+    hidden = github_comments.post_marked_comment(
         repo,
         number,
         marker,
@@ -412,7 +412,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description=summary(__doc__),
         epilog="Reads and posts comments with $GITHUB_TOKEN, defaulting to `gh auth token`.",
     )
-    issue_agent.add_harness_argument(parser)
+    agent_harness.add_harness_argument(parser)
     parser.add_argument("issue_url", help="URL to the GitHub issue")
     parser.add_argument(
         "--model",
@@ -422,7 +422,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--effort",
-        choices=issue_agent.EFFORT_CHOICES,
+        choices=agent_harness.EFFORT_CHOICES,
         help="Reasoning effort (agy defaults to medium, Codex and Claude Code use their own defaults, Codex lacks max)",
     )
     parser.add_argument(
@@ -432,7 +432,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--post-mode",
-        choices=github.COMMENT_MODES,
+        choices=github_comments.COMMENT_MODES,
         default="replace",
         help="How to handle an existing marked comment (default: %(default)s)",
     )
@@ -481,7 +481,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Print the generated plan to stdout instead of posting to GitHub",
     )
-    return issue_agent.parse_agent_args(parser, argv)
+    return agent_harness.parse_agent_args(parser, argv)
 
 
 def main(argv: list[str]) -> int:

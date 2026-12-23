@@ -21,8 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from repoutils import config, coverage_status
-from repoutils import github as github_comments
+from repoutils import config, coverage_status, github, github_comments
 from repoutils.coverage_status import Totals, points
 
 # Marks the comment this script posts, so the next run can find and edit it.
@@ -356,15 +355,15 @@ def main(argv: list[str]) -> int:
         token = ""
         repo = ""
         if args.output is None or args.base:
-            token = github_comments.token()
-            repo = github_comments.repo(args.repo)
+            token = github.token()
+            repo = github.repo(args.repo)
         author = ""
         if args.output is None:
-            author = args.author or github_comments.request("GET", f"{github_comments.API_URL}/user", token)["login"]
+            author = args.author or github.request("GET", f"{github.API_URL}/user", token)["login"]
             if args.commit:
                 # As in post_screenshots: an older commit's run can finish after a
                 # newer one's, and mustn't overwrite its report.
-                pr_head = github_comments.pr_head(repo, pr, token)
+                pr_head = github.pr_head(repo, pr, token)
                 if not pr_head.startswith(args.commit):
                     print(f"Not posting: the report is for {args.commit}, but PR #{pr}'s head is now {pr_head}.")
                     return 0
@@ -384,7 +383,7 @@ def main(argv: list[str]) -> int:
         print(f"Posted the patch coverage report to PR #{pr}.")
         return 0
 
-    return github_comments.guarded("", go)
+    return github.guarded("", go)
 
 
 run = main

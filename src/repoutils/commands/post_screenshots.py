@@ -9,8 +9,7 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-from repoutils import config
-from repoutils import github as github_comments
+from repoutils import config, github, github_comments
 from repoutils.commands.check_screenshots_dir import screenshots_dir
 from repoutils.github import API_URL
 
@@ -67,7 +66,7 @@ def _upload(path: Path, repository_id: int, token: str) -> str:
             "repository_id": repository_id,
         }
     )
-    asset = github_comments.request(
+    asset = github.request(
         "POST",
         f"{UPLOAD_URL}?{query}",
         token,
@@ -119,20 +118,20 @@ def main(argv: list[str]) -> int:
         return 1
 
     def go() -> int:
-        upload_token = github_comments.token("SCREENSHOTS_TOKEN")
-        comment_token = github_comments.token()
-        repo = github_comments.repo(args.repo)
-        author = args.author or github_comments.request("GET", f"{API_URL}/user", comment_token)["login"]
+        upload_token = github.token("SCREENSHOTS_TOKEN")
+        comment_token = github.token()
+        repo = github.repo(args.repo)
+        author = args.author or github.request("GET", f"{API_URL}/user", comment_token)["login"]
         if args.commit:
             # A run for an older commit can finish after the run for a newer
             # one (CI queues posts per PR, but not in commit order), so post
             # only screenshots of the PR's current head, rather than overwrite
             # newer ones with stale ones.
-            head = github_comments.pr_head(repo, args.pr, comment_token)
+            head = github.pr_head(repo, args.pr, comment_token)
             if not head.startswith(args.commit):
                 print(f"Not posting: screenshots are of {args.commit}, but PR #{args.pr}'s head is now {head}.")
                 return 0
-        repository_id = github_comments.request("GET", f"{API_URL}/repos/{repo}", comment_token)["id"]
+        repository_id = github.request("GET", f"{API_URL}/repos/{repo}", comment_token)["id"]
         urls = {path.stem: _upload(path, repository_id, upload_token) for path in paths}
         body = _build_body(urls, args.commit, args.run_url, marker)
 
@@ -140,7 +139,7 @@ def main(argv: list[str]) -> int:
         print(f"Posted {len(paths)} screenshot(s) to PR #{args.pr}.")
         return 0
 
-    return github_comments.guarded("", go)
+    return github.guarded("", go)
 
 
 run = main

@@ -139,7 +139,7 @@ def test_non_text_io_wrapper_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         (["check-links"], "no broken relative links"),
         (["check-doubled-spaces"], "no doubled spaces"),
         (["check-whitespace"], "clean whitespace"),
-        (["long-files", "--base", ""], "500 lines"),
+        (["long-files", "--base", ""], "600"),
         (["added-strings", "--base", "HEAD"], "Strings to double check"),
         (["requirements-min-versions", "check"], "Dependency minimum versions match uv.lock."),
         (["check-lock-platforms"], "uv.lock"),

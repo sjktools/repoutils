@@ -15,13 +15,16 @@ It also finds the downstream's open upgrade issues, which a release's pull
 request closes. Stdlib-only, like every repoutils module."""
 
 import contextlib
+import re
 import subprocess
+import sys
+import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from repoutils import github, pull_request, release_versions
+from repoutils import github, github_comments, pull_request, release_versions
 
 # A commit trailer that marks the commits `bump --pr` makes, so that a later
 # bump can tell an untouched bump PR from one a person has added to.
@@ -30,6 +33,8 @@ TRAILER = "Bumped-By: repoutils downstream bump"
 _WEB_FLOW = "web-flow"
 # GitHub lists at most this many of a pull request's commits.
 _MAX_COMMITS = 250
+# The start of the note that closes an upgrade issue.
+_CLOSES_NOTE_RE = re.compile(r"Closes #(\d+),")
 
 
 @dataclass(frozen=True)
@@ -152,7 +157,7 @@ def _comment(repo: str, token: str, bump: Bump, marker: str, body: str) -> None:
     """Post body, which starts with marker, on bump's pull request, unless a
     comment there already starts with marker. Anyone's comment counts, as
     the token that posted an earlier one may not be this one."""
-    if not github.marked_comments(repo, bump.number, None, marker, token):
+    if not github_comments.marked_comments(repo, bump.number, None, marker, token):
         github.request(
             "POST", f"{github.API_URL}/repos/{repo}/issues/{bump.number}/comments", token, json_body={"body": body}
         )
@@ -288,3 +293,103 @@ def warn_stale(repo: str, token: str, bump: Bump, marker: str) -> None:
         f"{marker}\n`{bump.base}` has moved on since this pull request was opened, "
         "but it has commits that `repoutils downstream bump` didn't make, so it wasn't rebuilt.",
     )
+
+
+def report_stale(repo: str, token: str, current: Bump, version: str, marker: str) -> int:
+    """Comment on current that its base moved on, but it wasn't rebuilt as it
+    has other commits. Returns 1 if that failed, after reporting it."""
+    stale_marker = comment_marker(marker, f"{version}-stale")
+    try:
+        warn_stale(repo, token, current, stale_marker)
+    except urllib.error.HTTPError as e:
+        with e:
+            detail = e.read().decode(errors="replace")
+        print(f"Commenting on {current.url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"Commenting on {current.url} failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def add_notes(repo: str, token: str, current: Bump, notes: list[str]) -> int:
+    """Add each paragraph in notes that current's body lacks to its end, as an
+    earlier pull request may have gained other commits, or an upgrade issue
+    been opened, since the run that opened current. Returns 1 if that failed,
+    after reporting it."""
+    if not notes:
+        return 0
+    url = f"{github.API_URL}/repos/{repo}/pulls/{current.number}"
+    try:
+        # Read again, as someone may have edited it since it was listed, and PATCH replaces it all.
+        body: str = github.request("GET", url, token).get("body") or ""
+        if missing := [note for note in notes if note not in body and not _closes_already(note, body)]:
+            github.request("PATCH", url, token, json_body={"body": body.rstrip() + "\n\n" + "\n\n".join(missing)})
+    except urllib.error.HTTPError as e:
+        with e:
+            detail = e.read().decode(errors="replace")
+        print(f"Adding notes to the body of {current.url} failed: HTTP {e.code}:\n{detail}", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"Adding notes to the body of {current.url} failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _closes_already(note: str, body: str) -> bool:
+    """Whether note closes an issue that body already closes, in any wording GitHub accepts."""
+    if not (match := _CLOSES_NOTE_RE.match(note)):
+        return False
+    return re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#{match[1]}\b", body, re.IGNORECASE) is not None
+
+
+def body_notes(package: str, upstream: str, kept: list[Bump], closing: list[int]) -> list[str]:
+    """The paragraphs for a bump pull request's body on each earlier one in
+    kept, which it leaves open, and on each upgrade issue in closing, which it
+    closes."""
+    label = upgrade_label(upstream)
+    return [
+        f"#{b.number} bumps {package} to {b.version}, and stays open, as it has commits that "
+        "`repoutils downstream bump` didn't make. Its changes probably need moving across."
+        for b in kept
+    ] + [
+        f"Closes #{number}, which has the `{label}` label. Read it for the changes that the upgrade needs "
+        "beyond this bump."
+        for number in closing
+    ]
+
+
+def follow_up(
+    directory: Path,
+    repo: str,
+    token: str,
+    earlier: list[Bump],
+    kept: list[Bump],
+    number: int,
+    package: str,
+    version: str,
+    marker: str,
+) -> int:
+    """Close each earlier bump pull request that pull request number
+    supersedes, and comment on each in kept, which has commits that bump
+    didn't make, rather than close it. Goes on to the next one if one fails,
+    and returns 1 if any did."""
+    marked = comment_marker(marker, version)
+    failed = 0
+    for bump in earlier:
+        try:
+            if bump in kept:
+                warn(repo, token, bump, marked, number, package, version)
+                print(f"Left {bump.url} open, as it has other commits, and commented that #{number} bumps {version}")
+            else:
+                supersede(directory, repo, token, bump, marked, number)
+                print(f"Closed {bump.url}, which #{number} supersedes, and deleted its branch")
+        except urllib.error.HTTPError as e:
+            with e:
+                detail = e.read().decode(errors="replace")
+            print(f"Handling {bump.url} failed: HTTP {e.code} from {e.filename}:\n{detail}", file=sys.stderr)
+            failed = 1
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"Handling {bump.url} failed: {e}", file=sys.stderr)
+            failed = 1
+    return failed

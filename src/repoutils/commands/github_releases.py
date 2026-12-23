@@ -283,8 +283,8 @@ def run(argv: list[str]) -> int:
         "--pr",
         action="store_true",
         help=f"for each project, commit the bump to a new branch, {BRANCH_PREFIX}<name>/<tag>, "
-        f"push it to {pull_request.REMOTE}"
-        " and open a pull request into the current branch; if one from that branch into it is already open, change nothing",
+        f"push it to {pull_request.REMOTE} and open a pull request into the current branch; "
+        "if one from that branch into it is already open, change nothing",
     )
     bump_parser.add_argument(
         "--repo",

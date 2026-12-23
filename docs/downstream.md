@@ -131,6 +131,7 @@ Close any such pull request by hand.
 It handles the pull requests that it finds as follows:
 
 - If one of them is for a newer version, the command changes nothing.
+- If the pull request for the same version targets another branch than the one that the checkout is on, the command fails without changing anything.
 - If one of them is for the same version and is behind its base branch, the command rebuilds it from the current base if it is untouched.
   It force-pushes the branch of that pull request with a lease, and updates its body.
   If it is behind its base but has other commits, the command leaves its branch alone and comments on it once.
@@ -147,7 +148,7 @@ It handles the pull requests that it finds as follows:
   A commit that someone amended or rebased keeps the trailer, but gets a new committer or commit time, so it counts as another commit.
   This includes a rebase by the Update branch button, because an amended commit looks the same after that rebase.
   It reads the commits and not the changes, because a merge or a re-lock also changes `uv.lock`.
-- The command deletes the branch of an untouched pull request, closes the pull request, and comments "Superseded by #N".
+- The command deletes the branch of an untouched pull request, comments "Superseded by #N", and then closes the pull request.
   If the branch changed after the command read its commits, the command does not delete it, and leaves the pull request open.
 - The command does not close a pull request that has other commits, for example from `/autofix` or a person.
   It comments that the new pull request bumps the package, and that the changes of the earlier pull request probably need to move across.

@@ -35,13 +35,19 @@ def git(root: Path, *args: str) -> str:
     return git_output(root, *args).strip()
 
 
-def open_pr(repo: str, branch: str, token: str) -> str | None:
-    """The URL of the open pull request from branch, if there is one."""
+def open_pull(repo: str, branch: str, token: str) -> dict[str, Any] | None:
+    """The open pull request from branch, as GitHub's API gives it, if there is one."""
     owner = repo.split("/", 1)[0]
     head = urllib.parse.quote(f"{owner}:{branch}", safe="")
     url = f"{github.API_URL}/repos/{repo}/pulls?state=open&head={head}"
     pulls: list[dict[str, Any]] = github.request("GET", url, token)
-    return str(pulls[0]["html_url"]) if pulls else None
+    return pulls[0] if pulls else None
+
+
+def open_pr(repo: str, branch: str, token: str) -> str | None:
+    """The URL of the open pull request from branch, if there is one."""
+    pull = open_pull(repo, branch, token)
+    return str(pull["html_url"]) if pull else None
 
 
 def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:

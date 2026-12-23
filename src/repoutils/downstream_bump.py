@@ -236,12 +236,15 @@ def _open_bumps(
 
     if not (same := [b for b in found if release_versions.release_key(b.version) == key]):
         # One whose body has lost the marker is handled as a rerun, but never rebuilt.
-        if existing := pull_request.open_pr(repo, bumps.branch, token):
-            print(f"Pull request {existing} already bumps {package} to {version}")
-            return finish(int(existing.rsplit("/", 1)[1]), existing)
+        if existing := pull_request.open_pull(repo, bumps.branch, token):
+            url = str(existing["html_url"])
+            _check_base(directory, url, str(existing["base"]["ref"]))
+            print(f"Pull request {url} already bumps {package} to {version}")
+            return finish(int(existing["number"]), url)
         bumps.base = pull_request.prepare(directory, bumps.branch)
         return None
     current = same[0]
+    _check_base(directory, current.url, current.base)
     if not (tip := downstream_prs.behind(repo, token, current)):
         # A rerun, after an earlier run opened it, finishes with the earlier ones.
         print(f"Pull request {current.url} already bumps {package} to {version}")
@@ -253,8 +256,6 @@ def _open_bumps(
         )
         return downstream_prs.report_stale(repo, token, current, version, marker) | finish(current.number, current.url)
     base = pull_request.prepare(directory, current.branch, allow_existing=True)
-    if current.base != base:
-        raise RuntimeError(f"Pull request {current.url} targets {current.base}, not {base}, so it won't be rebuilt")
     # Else the rebuilt branch would still be behind its base.
     if (at := pull_request.git(directory, "rev-parse", "HEAD")) != tip:
         raise RuntimeError(
@@ -272,6 +273,13 @@ def _open_bumps(
     bumps.base = base
     bumps.rebuilding = current
     return None
+
+
+def _check_base(directory: Path, url: str, base: str) -> None:
+    """Raise RuntimeError unless the pull request at url targets base, the
+    branch that directory's checkout is on, which a new bump's would target."""
+    if base != (here := pull_request.git(directory, "branch", "--show-current")):
+        raise RuntimeError(f"Pull request {url} targets {base}, not {here or 'a branch'}, so it's left as it is")
 
 
 def _apply(

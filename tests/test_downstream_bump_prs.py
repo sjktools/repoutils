@@ -57,11 +57,11 @@ def test_bump_pr_supersedes_an_untouched_pr(
     )
     assert [(method, path) for method, path, _ in fakes.changes] == [
         ("POST", "/pulls"),
-        ("PATCH", "/pulls/3"),
         ("POST", "/issues/3/comments"),
+        ("PATCH", "/pulls/3"),
     ]
-    assert fakes.changes[1][2] == {"state": "closed"}
-    assert fakes.changes[2][2] == {"body": "<!-- up-downstream-pkg-0.4.0 -->\nSuperseded by #5."}
+    assert fakes.changes[1][2] == {"body": "<!-- up-downstream-pkg-0.4.0 -->\nSuperseded by #5."}
+    assert fakes.changes[2][2] == {"state": "closed"}
     assert "stays open" not in fakes.created[0]["body"]
     assert remote_branches(upstream) == [f"refs/heads/{BRANCH}"]
 
@@ -133,7 +133,7 @@ def test_bump_pr_ignores_other_prs(upstream: Path, monkeypatch: pytest.MonkeyPat
     # They're on the second page.
     fakes = Fakes(monkeypatch, [pull(n, f"x{n}", body="") for n in range(100)] + others, {3: [BUMP_COMMIT]})
     assert downstream.run(PR_ARGS) == 0
-    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/pulls/3", "/issues/3/comments"]
+    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/issues/3/comments", "/pulls/3"]
 
 
 @pytest.mark.parametrize("version", ["0.4.1", "0.5"])
@@ -160,7 +160,7 @@ def test_bump_pr_ignores_test_prs(upstream: Path, monkeypatch: pytest.MonkeyPatc
     ]
     fakes = Fakes(monkeypatch, pulls, {3: [BUMP_COMMIT]})
     assert downstream.run(PR_ARGS) == 0
-    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/pulls/3", "/issues/3/comments"]
+    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/issues/3/comments", "/pulls/3"]
 
 
 def test_bump_pr_test_supersedes_only_test_prs(
@@ -183,8 +183,8 @@ def test_bump_pr_test_supersedes_only_test_prs(
     assert capsys.readouterr().out.endswith(
         "Closed https://github.com/d/down/pull/4, which #5 supersedes, and deleted its branch\n"
     )
-    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/pulls/4", "/issues/4/comments"]
-    assert fakes.changes[2][2] == {"body": f"<!-- up-downstream-test-pkg-{DEV} -->\nSuperseded by #5."}
+    assert [path for _, path, _ in fakes.changes] == ["/pulls", "/issues/4/comments", "/pulls/4"]
+    assert fakes.changes[1][2] == {"body": f"<!-- up-downstream-test-pkg-{DEV} -->\nSuperseded by #5."}
     assert remote_branches(upstream) == [f"refs/heads/{DEV_BRANCH}"]
 
 
@@ -243,8 +243,8 @@ def test_bump_pr_finishes_earlier_prs_when_its_pr_lost_its_marker(
     assert "Left https://github.com/d/down/pull/4 open, as it has other commits, and commented that #5" in out
     assert [(method, path) for method, path, _ in fakes.changes] == [
         ("PATCH", "/pulls/5"),
-        ("PATCH", "/pulls/3"),
         ("POST", "/issues/3/comments"),
+        ("PATCH", "/pulls/3"),
         ("POST", "/issues/4/comments"),
     ]
     assert fakes.changes[0][2] == {"body": f"Edited.\n\n{LINK_4}\n\n{closes(10)}"}

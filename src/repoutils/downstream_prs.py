@@ -165,10 +165,9 @@ def _comment(repo: str, token: str, bump: Bump, marker: str, body: str) -> None:
 
 def supersede(directory: Path, repo: str, token: str, bump: Bump, marker: str, number: int) -> None:
     """Delete bump's branch from the remote of the downstream's checkout in
-    directory, unless the branch has moved on from bump.head, then close its
-    pull request, and comment that pull request number supersedes it. If the
-    branch has moved on, the pull request stays open, for a rerun to judge
-    again."""
+    directory, unless the branch has moved on from bump.head, then comment
+    that pull request number supersedes it, and close it. If the branch has
+    moved on, the pull request stays open, for a rerun to judge again."""
     # The lease fails the push if someone pushed to the branch after it was judged untouched.
     lease = f"--force-with-lease=refs/heads/{bump.branch}:{bump.head}"
     try:
@@ -176,8 +175,9 @@ def supersede(directory: Path, repo: str, token: str, bump: Bump, marker: str, n
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"Deleting the branch {bump.branch} failed, so it's still open:\n{e.stderr}") from e
     # Deleting the branch closes the pull request too, but not at once.
-    github.request("PATCH", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}", token, json_body={"state": "closed"})
+    # Commented first, so a pull request is never closed without saying what supersedes it.
     _comment(repo, token, bump, marker, f"{marker}\nSuperseded by #{number}.")
+    github.request("PATCH", f"{github.API_URL}/repos/{repo}/pulls/{bump.number}", token, json_body={"state": "closed"})
 
 
 def upgrade_label(upstream: str) -> str:

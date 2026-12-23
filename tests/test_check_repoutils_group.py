@@ -198,3 +198,10 @@ def test_expected_keeps_devs_own_constraint_when_the_group_has_one() -> None:
         '[dependency-groups]\nrepoutils = ["repoutils>=0.6"]\ndev = [\n'
         '    { include-group = "repoutils" },\n    "repoutils<1",\n    "pytest",\n]'
     )
+
+
+def test_duplicate_normalized_group_names() -> None:
+    text = VALID.replace('repoutils = ["repoutils>=0.6.5"]', 'repoutils = ["repoutils>=0.6.5"]\nRepoUtils = ["pytest"]')
+    assert problems(_parse(text)) == [
+        "`[dependency-groups]` has `repoutils`, `RepoUtils`, which are all the `repoutils` group; keep one."
+    ]

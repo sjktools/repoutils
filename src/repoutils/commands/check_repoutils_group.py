@@ -72,6 +72,11 @@ def problems(pyproject: dict[str, Any]) -> list[str]:
     if not isinstance(groups, dict):
         return ["`[dependency-groups]` isn't a table."]
     found: list[str] = []
+    for name in (GROUP, DEV):
+        keys = [key for key in groups if normalize_package_name(key) == name]
+        if len(keys) > 1:
+            listed = ", ".join(f"`{key}`" for key in keys)
+            found.append(f"`[dependency-groups]` has {listed}, which are all the `{name}` group; keep one.")
     group = _group(groups, GROUP)
     if group is None:
         found.append(f"`[dependency-groups] {GROUP}` is missing.")

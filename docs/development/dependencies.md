@@ -23,6 +23,16 @@ It needs Contents and Pull requests write, and Workflows write, as the PR change
 Downstreams use both actions too.
 The actions don't check the branch, so each workflow's `bump` job checks the default branch in its `if`.
 
+## Bump just
+
+`bump-just.yml` runs weekly and opens a PR that bumps just to its newest minor release past a seven-day cooldown, with `repoutils just-version bump --pr`.
+Its one job runs the `just-bump` action, which edits only text and runs the action's own repoutils, so unlike Bump uv it needs no job without the token.
+That action opens the PR with the `JUST_BUMP_TOKEN` secret.
+That secret lives in the `just-bump` environment, which only `main` can deploy to.
+It needs Contents and Pull requests write.
+repoutils' workflows don't pin just themselves (its composite actions do), but a downstream's token also needs Workflows write if its workflows pin just.
+After merging a bump, upgrade your local just (`brew upgrade just`), as the justfile refuses an older one.
+
 ## Merging Dependabot pull requests
 
 `dependabot-merge.yml`, run by hand from `main`, merges the open Dependabot PRs one at a time with `repoutils dependabot-merge`.

@@ -91,6 +91,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
             "install-gh-actions-lock",
             "export-secrets-test",
             "push-bundle",
+            "coverage-report",
             "post-patch-coverage",
             "post-coverage-status",
             "long-files",
@@ -149,6 +150,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         jobs=("route", "claude-review"),
     ),
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),
+    Workflow("bump-just.yml", "Bump just", ("just-bump",), jobs=("bump",)),
     Workflow("dependabot-merge.yml", "Dependabot merge", ("dependabot-merge",), jobs=("merge",)),
     Workflow(
         "inspect-secrets.yml", "Inspect Secrets", ("secrets-environments", "inspect-secrets"), jobs=("plan", "inspect")

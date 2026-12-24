@@ -35,19 +35,32 @@ def git(root: Path, *args: str) -> str:
     return git_output(root, *args).strip()
 
 
-def open_pull(repo: str, branch: str, token: str) -> dict[str, Any] | None:
-    """The open pull request from branch, as GitHub's API gives it, if there is one."""
+def open_pull(repo: str, branch: str, token: str, base: str | None = None) -> dict[str, Any] | None:
+    """The open pull request from branch, into base if given, as GitHub's API gives it, if there is one."""
     owner = repo.split("/", 1)[0]
     head = urllib.parse.quote(f"{owner}:{branch}", safe="")
     url = f"{github.API_URL}/repos/{repo}/pulls?state=open&head={head}"
+    if base:
+        url += f"&base={urllib.parse.quote(base, safe='')}"
     pulls: list[dict[str, Any]] = github.request("GET", url, token)
     return pulls[0] if pulls else None
 
 
-def open_pr(repo: str, branch: str, token: str) -> str | None:
-    """The URL of the open pull request from branch, if there is one."""
-    pull = open_pull(repo, branch, token)
+def open_pr(repo: str, branch: str, token: str, base: str | None = None) -> str | None:
+    """The URL of the open pull request from branch, into base if given, if there is one."""
+    pull = open_pull(repo, branch, token, base)
     return str(pull["html_url"]) if pull else None
+
+
+def current_branch(root: Path) -> str:
+    """The branch the checkout in root is on, which `--pr` opens its pull
+    request into, raising RuntimeError if HEAD isn't on a branch. A pull
+    request from the same branch into another base doesn't count as already
+    open, so prepare then refuses the branch, rather than the command
+    reporting that it has nothing to do."""
+    if not (branch := git(root, "branch", "--show-current")):
+        raise RuntimeError("HEAD isn't on a branch, so --pr has no base branch for the pull request")
+    return branch
 
 
 def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:
@@ -61,9 +74,7 @@ def prepare(root: Path, branch: str, *, allow_existing: bool = False) -> str:
         raise RuntimeError(f"{branch} isn't a valid Git branch name")
     if git(root, "status", "--porcelain"):
         raise RuntimeError("The working tree has changes, so commit or stash them before --pr")
-    base = git(root, "branch", "--show-current")
-    if not base:
-        raise RuntimeError("HEAD isn't on a branch, so --pr has no base branch for the pull request")
+    base = current_branch(root)
     if not allow_existing and (
         git(root, "branch", "--list", branch) or git(root, "ls-remote", "--heads", REMOTE, f"refs/heads/{branch}")
     ):

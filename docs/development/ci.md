@@ -31,7 +31,7 @@ A push to a PR cancels the CI run of the PR's earlier commit, through `ci.yml`'s
 Every other run has its own group, `github.run_id`, so each of `main`'s commits gets its coverage status and release job.
 A group keeps only one pending run, so `github.ref` would drop some of them.
 
-A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:`, which `check-workflows` checks, so a Python step's output appears in the log as it runs and not when the step ends.
+A workflow sets `PYTHONUNBUFFERED: "1"` in its top-level `env:`, which `check-workflows` checks in every workflow, standard or not, so a Python step's output appears in the log as it runs and not when the step ends.
 `cli.main()` also makes repoutils' standard output line-buffered, so a command needs no `flush=True`.
 A workflow also sets `permissions: {}` at the top level, which `check-workflows` checks too, and gives each job its own `permissions:`.
 So a job added later without its own block gets no `GITHUB_TOKEN` permissions, rather than the repository's default ones.

@@ -281,10 +281,57 @@ def check(upstream: Upstream, token: str, now: datetime) -> bool:
     return True
 
 
-def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str, pr: bool) -> None:
+def _shared_digests(upstream: Upstream, others: list[Upstream], replacements: dict[str, str]) -> None:
+    """Raise RuntimeError if another of others rewrites one of upstream's
+    ``rewrite`` files and has an asset in use with a digest that bumping
+    upstream replaces, as the file then holds that digest for both, and bump
+    can't tell which occurrences are upstream's."""
+    mine = {path.resolve(): path for path in upstream.rewrite}
+    for other in others:
+        shared = [mine[path] for path in (p.resolve() for p in other.rewrite) if path in mine]
+        if other.name == upstream.name or not shared:
+            continue
+        pins = release_pins.read(other.file, other.repo)
+        for digest in pins.releases[pins.current].values() if pins.current else ():
+            if _hex(digest) in replacements:
+                raise RuntimeError(
+                    f"[tool.repoutils.{SECTION}.{config.toml_key(other.name)}] also rewrites {shared[0]}, and has an "
+                    f"asset in use with the digest {_hex(digest)}, so {SECTION} bump can't tell which of its "
+                    f"occurrences are {upstream.name}'s"
+                )
+
+
+def _write_all(writes: dict[Path, str]) -> None:
+    """Write each file's text, and if a write fails, or is interrupted, put
+    back every file as it was, so that the pins file and the files in
+    ``rewrite`` never disagree."""
+    before = {path: path.read_bytes() if path.exists() else None for path in writes}
+    try:
+        for path, text in writes.items():
+            text_files.write(path, text)
+    except BaseException:
+        for path, data in before.items():
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
+        raise
+
+
+def bump(
+    upstream: Upstream,
+    token: str,
+    now: datetime,
+    *,
+    root: Path,
+    repo: str,
+    pr: bool,
+    others: list[Upstream] | None = None,
+) -> None:
     """Pin upstream's newest release past its cooldown and make it current,
     if it's newer than the one in use, and with pr, commit that to a new
-    branch, push it and open a pull request."""
+    branch, push it and open a pull request. others are the other tables,
+    which mustn't share a digest that bump replaces in a file they rewrite."""
     found = status(upstream, token, now)
     if not found.newer or found.newest is None:
         print(f"{upstream.name}: {upstream.file} is up to date, so there's nothing to bump")
@@ -294,6 +341,7 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
     # Checked before changing anything, so a file that can't be rewritten leaves the pins file as it is too.
     texts = rewritten(upstream, found.pins)
     replacements = _replacements(upstream, found.pins, release.tag, digests) if texts else {}
+    _shared_digests(upstream, others or [], replacements)
     branch, base = f"{BRANCH_PREFIX}{upstream.name}/{release.tag}", ""
     if pr:
         if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
@@ -302,9 +350,12 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
         base = pull_request.prepare(root, branch)
     release_pins.add(found.pins, release.tag, digests)
     upstream.file.parent.mkdir(parents=True, exist_ok=True)
-    text_files.write(upstream.file, release_pins.render(found.pins))
-    for rewritten_file, text in texts.items():
-        text_files.write(rewritten_file, _replace(text, replacements))
+    _write_all(
+        {
+            upstream.file: release_pins.render(found.pins),
+            **{path: _replace(text, replacements) for path, text in texts.items()},
+        }
+    )
     change = f"from {previous} to {release.tag}" if previous else f"to {release.tag}"
     print(f"{upstream.name}: bumped {upstream.file} {change}")
     for rewritten_file in texts:
@@ -356,7 +407,7 @@ def main(
     if pr:
         repo = github.repo(repo)
     for upstream in chosen:
-        bump(upstream, token, now, root=root, repo=repo or "", pr=pr)
+        bump(upstream, token, now, root=root, repo=repo or "", pr=pr, others=configured)
     return 0
 
 

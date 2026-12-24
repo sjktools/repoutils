@@ -8,7 +8,7 @@ from typing import Any, NoReturn, override
 
 import pytest
 
-from repoutils import config, github, pull_request, release_pins
+from repoutils import config, github, pull_request, release_pins, text_files
 from repoutils.commands import github_releases
 
 API = github.API_URL
@@ -678,3 +678,67 @@ def test_download_url_encodes_the_tag_and_name() -> None:
     assert github_releases.download_url("o/r", "v1#patch", "a b?.zip") == (
         "https://github.com/o/r/releases/download/v1%23patch/a%20b%3F.zip"
     )
+
+
+def test_bump_refuses_a_digest_another_table_rewrites(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Another table pins an identical asset, and rewrites the same file.
+    other = 'repo = "up/other"\nfile = "pins/other.toml"\nassets = ["*"]\nrewrite = ["install/README"]\n'
+    (rewriting / "pyproject.toml").write_text(f"{REWRITE_PYPROJECT}\n[tool.repoutils.github-releases.other]\n{other}")
+    pins = release_pins.Pins("up/other")
+    release_pins.add(pins, "v3", {"other.zip": A})
+    (rewriting / "pins/other.toml").write_text(release_pins.render(pins))
+    _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
+    monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    before = _snapshot(rewriting)
+    assert github_releases.run(["bump", "tool"]) == 1
+    assert _snapshot(rewriting) == before
+    assert capsys.readouterr().err == (
+        f"[tool.repoutils.github-releases.other] also rewrites install/README, and has an asset in use with the "
+        f"digest {'a' * 64}, so github-releases bump can't tell which of its occurrences are tool's\n"
+    )
+
+
+def test_bump_puts_files_back_when_a_write_fails(rewriting: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
+    before = _snapshot(rewriting)
+    write = text_files.write
+
+    def fail_on_readme(path: Path, text: str) -> None:
+        if path.name == "README":
+            raise OSError("disk full")
+        write(path, text)
+
+    monkeypatch.setattr(text_files, "write", fail_on_readme)
+    with pytest.raises(OSError, match="disk full"):
+        github_releases.main("bump", [], now=NOW)
+    assert _snapshot(rewriting) == before
+
+
+def test_write_all_removes_a_file_it_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_on_second(path: Path, text: str) -> None:
+        if path.name == "b":
+            raise OSError("disk full")
+        path.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr(text_files, "write", fail_on_second)
+    with pytest.raises(OSError, match="disk full"):
+        github_releases._write_all({tmp_path / "a": "new", tmp_path / "b": "new"})
+    assert not (tmp_path / "a").exists()
+
+
+@pytest.mark.parametrize("digest", [B, None])
+def test_bump_allows_another_table_without_the_digest(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, digest: str | None
+) -> None:
+    # The other table rewrites the same file, but with another digest, or with no release in use yet.
+    other = 'repo = "up/other"\nfile = "pins/other.toml"\nassets = ["*"]\nrewrite = ["install/README"]\n'
+    (rewriting / "pyproject.toml").write_text(f"{REWRITE_PYPROJECT}\n[tool.repoutils.github-releases.other]\n{other}")
+    if digest:
+        pins = release_pins.Pins("up/other")
+        release_pins.add(pins, "v3", {"other.zip": digest})
+        (rewriting / "pins/other.toml").write_text(release_pins.render(pins))
+    _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
+    assert github_releases.main("bump", ["tool"], now=NOW) == 0
+    assert URL_19 in (rewriting / "install/README").read_text()

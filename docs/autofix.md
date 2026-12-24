@@ -103,6 +103,7 @@ The two workflows run five subcommands through the `autofix-check`, `autofix-mer
   It stages every tracked file that changed, or only each `--path` that you pass, and commits it with `--message` if anything is staged.
   If the head then differs from `--start`, it writes the commits from `--start` to the head to the bundle, and prints `head`.
   So the bundle holds the merge of the base branch even when `just fix` changed nothing.
+  It fails, and writes no bundle, if the head does not descend from `--start`.
   The action uploads the bundle as the artifact `fixes`, and uploads nothing when the head is still `--start`.
   The `autofix-relock` and `dependabot-fix` actions run the same subcommand.
 - `repoutils autofix resolve --run-id <run ID>` is the `resolve` job of `fix-push.yml`.

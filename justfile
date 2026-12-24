@@ -33,11 +33,11 @@ coverage *args:
     uv run --group dev pytest -q --cov --cov-report=term-missing --cov-report=xml {{ args }}
 
 # Run coverage, then report coverage of the lines changed since base
-patch-coverage base='origin/main': coverage (diff-cover base)
+patch-coverage base='': coverage (diff-cover base)
 
-# Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
-diff-cover base='origin/main' *args:
-    uv run --group dev diff-cover coverage.xml --compare-branch={{ quote(base) }} --branch-coverage {{ args }}
+# Report coverage of the lines changed since base (default: origin/$GITHUB_BASE_REF if set, else the default branch) from an existing coverage.xml (extra args go to diff-cover)
+diff-cover base='' *args:
+    uv run --group dev diff-cover coverage.xml --compare-branch={{ quote(if base != '' { base } else if env('GITHUB_BASE_REF', '') != '' { 'origin/' + env('GITHUB_BASE_REF') } else { 'origin/main' }) }} --branch-coverage {{ args }}
 
 # Post a patch coverage report (default patch-coverage.md) to a PR as a comment, or update the existing one (--output <file> writes it there instead)
 [positional-arguments]

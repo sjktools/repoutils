@@ -12,11 +12,6 @@ parser, and checks that each standard workflow:
   as ``$/.github/actions/<action>``). A workflow that lacks one is usually a
   copy of an older version of the workflow.
 - has each of its standard jobs, by id.
-- sets ``PYTHONUNBUFFERED: "1"`` in a top-level ``env`` block, so Python
-  steps stream their output live in Actions logs.
-- sets ``permissions: {}`` at the top level, so a job without its own
-  ``permissions`` gets no ``GITHUB_TOKEN`` permissions rather than the
-  repository's default ones.
 
 It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
 a pull request's earlier run when a new commit is pushed to it, with
@@ -28,10 +23,17 @@ expression, so it requires the standard group's text, up to its spacing. A group
 run, so any other group (such as ``github.ref``) on the default branch would
 drop the runs of commits that merge close together.
 
-It also checks that every workflow, standard or not, lays out its jobs in
-YAML's block style: a top-level ``jobs:`` on a line of its own, with no job
-written as a flow mapping on one line. repoutils reads workflows without a
-YAML parser, so it can't read the jobs of any other layout.
+It also checks that every workflow, standard or not:
+
+- lays out its jobs in YAML's block style: a top-level ``jobs:`` on a line
+  of its own, with no job written as a flow mapping on one line. repoutils
+  reads workflows without a YAML parser, so it can't read the jobs of any
+  other layout.
+- sets ``PYTHONUNBUFFERED: "1"`` in a top-level ``env`` block, so Python
+  steps stream their output live in Actions logs.
+- sets ``permissions: {}`` at the top level, so a job without its own
+  ``permissions`` gets no ``GITHUB_TOKEN`` permissions rather than the
+  repository's default ones.
 
 It doesn't compare anything else in a workflow, as projects differ in their
 branches, steps and other jobs.
@@ -79,6 +81,7 @@ from repoutils.docstrings import summary
 from repoutils.workflows import WORKFLOWS, jobs, layout_problems, without_comment
 from repoutils.workflows_standard import (
     BY_FILE,
+    ENV,
     JACTIONLINT,
     JACTIONLINT_FILE,
     JACTIONLINT_SOURCE,
@@ -369,13 +372,18 @@ def problems(root: Path, settings: Settings) -> list[str]:
     OSError or UnicodeDecodeError if a file can't be read, and YamlError if the
     jactionlint config can't be parsed."""
     found: list[str] = []
-    # Every workflow, standard or not, lays out its jobs as the commands that read them need.
+    # Every workflow, standard or not, lays out its jobs as the commands that read them need,
+    # streams Python's output and gives a job no permissions it doesn't ask for.
     unreadable: set[str] = set()
     for path in sorted((root / WORKFLOWS).glob("*.y*ml")):
-        layout = layout_problems(_lines(path))
+        lines = _lines(path)
+        layout = layout_problems(lines)
         if layout:
             unreadable.add(path.name)
-        found += [f"`{WORKFLOWS.as_posix()}/{path.name}` {problem}." for problem in layout]
+        shown = f"{WORKFLOWS.as_posix()}/{path.name}"
+        found += [
+            f"`{shown}` {problem}." for problem in layout + env_problems(lines, ENV) + permissions_problems(lines)
+        ]
     for workflow in settings.standard():
         path = root / WORKFLOWS / workflow.file
         shown = f"{WORKFLOWS.as_posix()}/{workflow.file}"
@@ -398,8 +406,6 @@ def problems(root: Path, settings: Settings) -> list[str]:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
         if workflow.cancels_superseded_runs:
             found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
-        found += [f"`{shown}` {problem}." for problem in env_problems(lines, workflow.env)]
-        found += [f"`{shown}` {problem}." for problem in permissions_problems(lines)]
         if workflow.file not in unreadable:
             ids = {job.id for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]

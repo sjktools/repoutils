@@ -36,10 +36,12 @@ workflows:
         - 'extractions/setup-just@v4.0.0'
     '.github/workflows/claude-code-review.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'anthropics/claude-code-action@v1.0.298'
     '.github/workflows/claude.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'anthropics/claude-code-action@v1.0.298'
     '.github/workflows/dependabot-merge.yml': []

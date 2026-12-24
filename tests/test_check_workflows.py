@@ -61,9 +61,7 @@ def write_workflow(
     first, *rest = (*workflow.standard_jobs(features), *jobs) or ("job",)
     others = "".join(f"  {job}:\n    runs-on: ubuntu-latest\n" for job in rest)
     concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
-    env = "".join(f'  {name}: "{value}"\n' for name, value in workflow.env)
-    env_block = f"env:\n{env}" if env else ""
-    top = f"name: {workflow.name}\non: push\n{concurrency}{PERMISSIONS}{env_block}"
+    top = f"name: {workflow.name}\non: push\n{concurrency}{PERMISSIONS}{ENV}"
     path.write_text(f"{top}jobs:\n  {first}:\n    steps:\n{steps}{others}")
 
 
@@ -209,7 +207,9 @@ def test_main_lists_extras(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     write_standard(tmp_path, frozenset())
     assert main(root=tmp_path, show_extras=True) == 0
     assert capsys.readouterr().out.endswith("\nThe workflows have nothing beyond the standard.\n")
-    (tmp_path / ".github" / "workflows" / "deploy.yml").write_text("name: Deploy\njobs:\n  ship:\n    a: b\n")
+    (tmp_path / ".github" / "workflows" / "deploy.yml").write_text(
+        f"name: Deploy\n{PERMISSIONS}{ENV}jobs:\n  ship:\n    a: b\n"
+    )
     assert main(root=tmp_path) == 0
     assert "Deploy" not in capsys.readouterr().out
     assert main(root=tmp_path, show_extras=True) == 0
@@ -258,7 +258,7 @@ def test_jobs_must_be_in_block_style(tmp_path: Path) -> None:
     workflows = tmp_path / ".github" / "workflows"
     path = workflows / "fix.yml"
     path.write_text(path.read_text().replace("jobs:\n  fix:\n", "jobs:\n  extra: {runs-on: x}\n  fix:\n"))
-    (workflows / "deploy.yml").write_text("name: Deploy\njobs: {ship: {runs-on: x}}\n")
+    (workflows / "deploy.yml").write_text(f"name: Deploy\n{PERMISSIONS}{ENV}jobs: {{ship: {{runs-on: x}}}}\n")
     (workflows / "bump-uv.yml").write_text(f"name: Bump uv\n{PERMISSIONS}{ENV}jobs: {{bump: {{}}, push: {{}}}}\n")
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/bump-uv.yml` has no top-level `jobs:` on a line of its own, with its jobs in block style"
@@ -458,14 +458,33 @@ def test_concurrency_problems() -> None:
     assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
 
 
-def test_standard_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:
+def test_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:
     write_standard(tmp_path)
     path = tmp_path / ".github" / "workflows" / "fix.yml"
     path.write_text(path.read_text().replace(ENV, ""))
     assert problems(tmp_path, ALL_FEATURES) == [
         '`.github/workflows/fix.yml` has no top-level `env` setting `PYTHONUNBUFFERED: "1"`.'
     ]
-    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == []
+    # fix.yml is no longer standard when omitted, but every workflow must still set it.
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == [
+        '`.github/workflows/fix.yml` has no top-level `env` setting `PYTHONUNBUFFERED: "1"`.'
+    ]
+
+
+def test_every_workflow_must_set_unbuffered_env_and_empty_permissions(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    workflows = tmp_path / ".github" / "workflows"
+    (workflows / "own.yml").write_text(f"name: Own\non: push\n{PERMISSIONS}{ENV}jobs:\n  job:\n    runs-on: x\n")
+    assert problems(tmp_path, ALL_FEATURES) == []
+    (workflows / "env.yaml").write_text(f"name: Env\non: push\n{PERMISSIONS}jobs:\n  job:\n    runs-on: x\n")
+    (workflows / "permissions.yml").write_text(
+        f"name: Permissions\non: push\npermissions:\n  contents: read\n{ENV}jobs:\n  job:\n    runs-on: x\n"
+    )
+    assert problems(tmp_path, ALL_FEATURES) == [
+        '`.github/workflows/env.yaml` has no top-level `env` setting `PYTHONUNBUFFERED: "1"`.',
+        "`.github/workflows/permissions.yml` has a top-level `permissions` other than `{}`:"
+        " give each job its own `permissions` instead.",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -505,7 +524,7 @@ def test_env_problems_with_nothing_required() -> None:
     assert env_problems(lines("name: CI\non: push\n"), ()) == []
 
 
-def test_standard_workflows_must_set_empty_permissions(tmp_path: Path) -> None:
+def test_workflows_must_set_empty_permissions(tmp_path: Path) -> None:
     write_standard(tmp_path)
     path = tmp_path / ".github" / "workflows" / "fix.yml"
     path.write_text(path.read_text().replace(PERMISSIONS, ""))
@@ -513,7 +532,11 @@ def test_standard_workflows_must_set_empty_permissions(tmp_path: Path) -> None:
         "`.github/workflows/fix.yml` has no top-level `permissions: {}`, so a job without its own `permissions`"
         " gets the repository's default `GITHUB_TOKEN` permissions."
     ]
-    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == []
+    # fix.yml is no longer standard when omitted, but every workflow must still set it.
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == [
+        "`.github/workflows/fix.yml` has no top-level `permissions: {}`, so a job without its own `permissions`"
+        " gets the repository's default `GITHUB_TOKEN` permissions."
+    ]
 
 
 MISSING_PERMISSIONS = (

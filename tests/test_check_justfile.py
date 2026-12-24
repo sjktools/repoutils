@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -514,26 +516,41 @@ def test_setup_ignores_lazy_assignments() -> None:
 
 def test_text() -> None:
     settings = Settings(default_branch="master")
-    header = "patch-coverage base='origin/master': coverage (diff-cover base)\n"
+    header = "patch-coverage base='': coverage (diff-cover base)\n"
     assert header in settings.text(BY_NAME["patch-coverage"])
+    assert "else { 'origin/master' })" in settings.text(BY_NAME["diff-cover"])
     assert settings.text(BY_NAME["ci"]).endswith("\nci: lock-check sync check coverage\n")
     assert ALL_FEATURES.text(BY_NAME["ci"]).endswith("\nci: lock-check sync check coverage build smoke\n")
     assert Settings(omit=frozenset({"pyright"})).text(BY_NAME["check"]).count("pyright") == 0
     # An omitted dependency isn't in the header, even one that's passed arguments.
     omitted = Settings(omit=frozenset({"coverage"}), omit_dependencies=(("patch-coverage", frozenset({"diff-cover"})),))
-    assert omitted.text(BY_NAME["patch-coverage"]).endswith("\npatch-coverage base='origin/main':\n")
+    assert omitted.text(BY_NAME["patch-coverage"]).endswith("\npatch-coverage base='':\n")
+
+
+def _compare_branch(path: Path, *args: str, base_ref: str | None = None) -> str:
+    """The --compare-branch that `just --dry-run` shows the recipe passing diff-cover."""
+    env = {key: value for key, value in os.environ.items() if key != "GITHUB_BASE_REF"}
+    if base_ref is not None:
+        env["GITHUB_BASE_REF"] = base_ref
+    command = ["just", "--justfile", str(path), "--dry-run", *args]
+    shown = subprocess.run(command, capture_output=True, text=True, check=True, env=env).stderr
+    words = shlex.split(shown)
+    return next(word.removeprefix("--compare-branch=") for word in words if word.startswith("--compare-branch="))
 
 
 @pytest.mark.parametrize("branch", ["main", "release's", 'a"b\\c', "line\nbreak\ttab"])
 def test_text_quotes_the_branch(tmp_path: Path, branch: str) -> None:
-    # just reads the default back as origin/<branch>, whatever the branch has in it.
+    # The standard recipes compare with origin/<branch>, whatever the branch has in it,
+    # unless GITHUB_BASE_REF is set, and an explicit base wins over both.
     path = tmp_path / "justfile"
     settings = Settings(default_branch=branch)
     path.write_text(f"coverage:\n\n{settings.text(BY_NAME['diff-cover'])}\n{settings.text(BY_NAME['patch-coverage'])}")
-    command = ["just", "--justfile", str(path), "--dump", "--dump-format", "json"]
-    recipes = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)["recipes"]
     for name in ("diff-cover", "patch-coverage"):
-        assert recipes[name]["parameters"][0]["default"] == f"origin/{branch}"
+        assert _compare_branch(path, name) == f"origin/{branch}"
+        assert _compare_branch(path, name, base_ref="") == f"origin/{branch}"
+        assert _compare_branch(path, name, base_ref="dev's") == "origin/dev's"
+        assert _compare_branch(path, name, "HEAD^", base_ref="dev") == "HEAD^"
+        assert _compare_branch(path, name, "", base_ref="dev") == "origin/dev"
 
 
 @pytest.mark.parametrize(

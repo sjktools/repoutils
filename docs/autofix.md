@@ -74,7 +74,7 @@ The `post-comment` composite action runs `repoutils post-comment`, and is the la
 Each report, of a success or a failure, is a new comment below the `/autofix` comment, because GitHub notifies the subscribers of the pull request about a new comment but not about an edit.
 The report hides the earlier reports as outdated.
 
-The two workflows run three subcommands through the `autofix-check`, `autofix-merge` and `autofix-resolve` composite actions, each from its own commit with the `python3` of the runner:
+The two workflows run five subcommands through the `autofix-check`, `autofix-merge`, `autofix-bundle`, `autofix-resolve` and `autofix-report` composite actions, each from its own commit with the `python3` of the runner:
 
 - `repoutils autofix check-branch` is the first step of `fix.yml`.
   It fails unless the run is on a branch other than the default branch, at `--head-sha` if given.
@@ -99,6 +99,13 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
   - A conflict is a modify/delete or mode conflict.
   - Both branches changed a package to different versions in `uv.lock`.
   - `uv lock` fails, or does not keep a package at the versions that a branch changed it to.
+- `repoutils autofix bundle <bundle> --start <commit>` is the last step of `fix.yml`, through the `autofix-bundle` action.
+  It stages every tracked file that changed, or only each `--path` that you pass, and commits it with `--message` if anything is staged.
+  If the head then differs from `--start`, it writes the commits from `--start` to the head to the bundle, and prints `head`.
+  So the bundle holds the merge of the base branch even when `just fix` changed nothing.
+  It fails, and writes no bundle, if the head does not descend from `--start`.
+  The action uploads the bundle as the artifact `fixes`, and uploads nothing when the head is still `--start`.
+  The `autofix-relock` and `dependabot-fix` actions run the same subcommand.
 - `repoutils autofix resolve --run-id <run ID>` is the `resolve` job of `fix-push.yml`.
   It fails unless the run is a finished `workflow_dispatch` run of `fix.yml` on a branch of the repository other than the default branch, or a relock run.
   It finds the pull request, even if the run failed, so that the `report` job can comment on it.
@@ -110,6 +117,10 @@ The two workflows run three subcommands through the `autofix-check`, `autofix-me
   Its `conclusion` and `url` are those of the `relock` job.
   Its `start_sha` is the commit in the name of its `fixes-<commit>` artifact, because the head commit of the run is on the default branch.
   Without that artifact, it is the head commit of the pull request.
+- `repoutils autofix report` is the `report` job of `fix-push.yml`, through the `autofix-report` action.
+  It takes the outputs of the `resolve` job and the results of the `resolve` and `push` jobs, and prints the comment for the pull request.
+  The comment says whether the fixes were pushed, whether there was nothing to fix, or whether the fix run failed.
+  It fails if `--number` is empty, as the `resolve` job then could not tell which pull request to report to.
 
 `autofix check-branch` and `autofix resolve` print their outputs as `name=value` lines, for `$GITHUB_OUTPUT`.
 Both find the pull request in the same way.

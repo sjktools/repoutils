@@ -76,6 +76,7 @@ GROUPS: dict[str, list[Command]] = {
         Command(
             "claude-self-test-prompt", "claude_self_test_prompt", "Print the prompt of a Claude workflow's self-test"
         ),
+        Command("claude-self-test-report", "claude_self_test_report", "Print a Claude workflow's self-test report"),
         Command("comment-command", "comment_command", "Decide whether a comment (on stdin) is a given command"),
         Command("push-bundle", "push_bundle", "Check a Git bundle's commits, and push them to a branch with a lease"),
         Command("bump-version", "bump_version", "Bump the project's version, or open a PR that bumps it"),

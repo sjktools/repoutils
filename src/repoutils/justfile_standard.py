@@ -129,19 +129,16 @@ coverage *args:
         "patch-coverage",
         "# Run coverage, then report coverage of the lines changed since base",
         "coverage diff-cover",
-        f" base={BASE}",
+        " base=''",
         (("diff-cover", "(diff-cover base)"),),
     ),
     _recipe(
         "diff-cover",
         f"""
-# Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
-diff-cover base={BASE} *args:
-    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(base) }}}} --branch-coverage {{{{ args }}}}
+# Report coverage of the lines changed since base (default: origin/$GITHUB_BASE_REF if set, else the default branch) from an existing coverage.xml (extra args go to diff-cover)
+diff-cover base='' *args:
+    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(if base != '' {{ base }} else if env('GITHUB_BASE_REF', '') != '' {{ 'origin/' + env('GITHUB_BASE_REF') }} else {{ {BASE} }}) }}}} --branch-coverage {{{{ args }}}}
 """,
-        previous_bodies=(
-            ("uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}",),
-        ),
     ),
     _recipe(
         "patch-coverage-post",

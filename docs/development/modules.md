@@ -52,6 +52,10 @@ This page describes what each module of repoutils does, for contributors and cod
   `src/repoutils/toml_merge.py` merges the three versions of a conflicted `pyproject.toml` line by line and allows edits on adjacent lines.
   It accepts the result only if it parses to the same value as a merge of the three parsed files.
   The `autofix-merge` action runs it in `fix.yml`.
+- `src/repoutils/autofix_bundle.py` is `autofix bundle`, which commits a job's changes and bundles its commits for a push job, kept apart from the command for length.
+  The `autofix-bundle` action runs it in `fix.yml`, and the `autofix-relock` and `dependabot-fix` actions run it too.
+- `src/repoutils/autofix_report.py` is `autofix report`, which words the comment that `fix-push.yml`'s `report` job posts, kept apart from the command for length.
+  The `autofix-report` action runs it.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_bump.py` is `downstream bump`, kept apart from the command for length.
@@ -136,7 +140,7 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/readme_hook.py` is a hatchling metadata hook that makes `README.md` the long description, with its relative links pointed at the build's tag or commit on GitHub.
   It reads the commit with `build_info_hook.py`, which it loads from beside itself, for the same reason.
   repoutils' own build runs it by path, and other projects use it through the `repoutils-readme` entry point.
-- `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
+- `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one, and the standard `repoutils` variable.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/justfile_expressions.py` reads the expressions in the output of `just --dump --dump-format json`, and tells `check-justfile` whether the eager `git-config-setup` assignment runs a `uv run` that can update `uv.lock`.
   It splits the command into words with `shlex`, and into shell commands at `;`, `&`, `|`, parentheses, redirections and line breaks.
@@ -145,7 +149,7 @@ This page describes what each module of repoutils does, for contributors and cod
   It also holds the standard `.github/jactionlint.yaml`, which `check-workflows` requires too.
   It also gives each one's job IDs, which `check-workflows` requires, and which `--extras` reads to list the jobs beyond them.
   It also marks `ci.yml` as a workflow that must cancel a PR's superseded runs, which `check-workflows` checks in its top-level `concurrency`.
-  It also requires every standard workflow to set `PYTHONUNBUFFERED: "1"` in its top-level `env`, and `permissions: {}` at the top level.
+  It also gives `ENV`, the top-level `env` entry (`PYTHONUNBUFFERED: "1"`) that `check-workflows` requires of every workflow, standard or not, along with `permissions: {}` at the top level.
   A test checks that this repository's workflows meet it and have exactly its jobs, so change the two together.
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.

@@ -1,0 +1,51 @@
+name: Claude self-test report
+description: >-
+  Gives the report of a Claude workflow's self-test, from
+  `repoutils claude-self-test-report`, and adds it to the step summary.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing, so it needs no checkout. The calling step runs it with
+# `if: always()`, so a self-test that fails still gives a report.
+inputs:
+  workflow:
+    description: The workflow's file name, claude.yml or claude-code-review.yml.
+    required: true
+  execution-file:
+    description: >-
+      The claude-code action's execution_file output, which may be empty if
+      Claude Code failed.
+    required: false
+    default: ""
+
+outputs:
+  report:
+    description: The report, in Markdown, under a "Self-test of" heading.
+    value: ${{ steps.report.outputs.report }}
+  report-file:
+    description: The path of a file holding the report.
+    value: ${{ steps.report.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Write the report
+      id: report
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        EXECUTION_FILE: ${{ inputs.execution-file }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/self-test-report.md"' EXIT
+        file="$RUNNER_TEMP/self-test-report.md"
+        python3 -m repoutils claude-self-test-report --workflow="$WORKFLOW" --execution-file="$EXECUTION_FILE" --run-url="$RUN_URL" > "$file"
+        cat "$file" >> "$GITHUB_STEP_SUMMARY"
+        delimiter="EOF_$(openssl rand -hex 16)"
+        # The report ends with a newline, so the delimiter starts its own line.
+        {
+          printf 'report<<%s\n' "$delimiter"
+          cat "$file"
+          printf '%s\nreport-file=%s\n' "$delimiter" "$file"
+        } >> "$GITHUB_OUTPUT"

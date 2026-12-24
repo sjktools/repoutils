@@ -28,7 +28,7 @@ inputs:
 outputs:
   relocked:
     description: true if it uploaded a commit, false if actions.lock needed no change.
-    value: ${{ steps.commit.outputs.relocked }}
+    value: ${{ steps.commit.outputs.head && 'true' || 'false' }}
 
 runs:
   using: composite
@@ -57,6 +57,8 @@ runs:
       shell: bash
       env:
         HEAD_SHA: ${{ inputs.head-sha }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
       run: |
         if [[ ! $HEAD_SHA =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::head-sha must be a full commit hash, not $HEAD_SHA."
@@ -64,18 +66,11 @@ runs:
         fi
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        git add .github/workflows/actions.lock
-        if git diff --staged --quiet; then
-          echo "actions.lock needs no change"
-          echo "relocked=false" >> "$GITHUB_OUTPUT"
-        else
-          git commit -m "chore: relock actions.lock"
-          git bundle create "$RUNNER_TEMP/fixes.bundle" "$HEAD_SHA..HEAD"
-          echo "relocked=true" >> "$GITHUB_OUTPUT"
-        fi
+        python3 -m repoutils autofix bundle "$RUNNER_TEMP/fixes.bundle" --start "$HEAD_SHA" \
+          --path .github/workflows/actions.lock --message "chore: relock actions.lock" >> "$GITHUB_OUTPUT"
 
     - name: Upload the relock
-      if: steps.commit.outputs.relocked == 'true'
+      if: steps.commit.outputs.head
       uses: actions/upload-artifact@v7.0.2
       with:
         name: fixes-${{ inputs.head-sha }}

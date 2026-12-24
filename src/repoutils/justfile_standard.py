@@ -9,19 +9,38 @@ recipe's text has no header line: the command writes
 ``<name><parameters>: <dependencies>`` after it, with only the dependencies the
 project's features and settings ask for.
 
+A recipe whose text runs repoutils through the ``repoutils`` variable counts
+the same body with ``uv run repoutils`` in place of the variable as a previous
+body, as the standard recipes ran it that way before.
+
 ``SETUP`` is the standard text of the eager assignment that runs
 ``repoutils git-config-setup``, which the command prints if the justfile has no
-such assignment, or has one that can update ``uv.lock``.
+such assignment, or has one that can update ``uv.lock``. ``VARIABLE_TEXT`` is
+the standard assignment of the ``repoutils`` variable, which the command prints
+if the justfile has no such variable.
 
 A test checks that repoutils' own justfile has every recipe's text, and
 ``SETUP_COMMENT``, so the standard and that justfile stay in step. Its eager
-assignment runs ``uv run --frozen --no-dev`` instead, as repoutils has no
-``repoutils`` dependency group.
+assignment runs ``uv run --frozen --no-dev`` instead, and its ``repoutils``
+variable ``uv run --no-dev``, as repoutils has no ``repoutils`` dependency
+group.
 """
 
 from dataclasses import dataclass
 
 BASE = "@base@"
+
+# The variable that the standard recipes run repoutils with, and how a recipe's line runs it.
+VARIABLE = "repoutils"
+VARIABLE_REFERENCE = "{{ repoutils }}"
+
+# The standard assignment of the variable, which runs repoutils from the
+# project's repoutils dependency group alone, whichever directory just runs in.
+VARIABLE_TEXT = """\
+# Runs repoutils from the repoutils dependency group alone, without the project
+# or its dev group, which the standard recipes that run repoutils don't need.
+repoutils := "uv run --project " + quote(justfile_directory()) + " --only-group repoutils repoutils"
+"""
 
 
 @dataclass(frozen=True)
@@ -41,13 +60,22 @@ class Recipe:
     previous_bodies: tuple[tuple[str, ...], ...] = ()
 
 
+# How the standard recipes ran repoutils before they ran it through the variable.
+_OLD_RUN = "uv run repoutils"
+
+
 def _recipe(
     name: str,
     text: str,
     feature: str | None = None,
     previous_bodies: tuple[tuple[str, ...], ...] = (),
 ) -> Recipe:
-    return Recipe(name, text.removeprefix("\n"), feature, previous_bodies=previous_bodies)
+    """A standard recipe, which counts its body with ``uv run repoutils`` for the variable as a previous body."""
+    text = text.removeprefix("\n")
+    body = tuple(line.strip() for line in text.split("\n") if line.startswith(" "))
+    if any(line.startswith(VARIABLE_REFERENCE) for line in body):
+        previous_bodies = (tuple(line.replace(VARIABLE_REFERENCE, _OLD_RUN, 1) for line in body), *previous_bodies)
+    return Recipe(name, text, feature, previous_bodies=previous_bodies)
 
 
 def _aggregate(
@@ -101,19 +129,16 @@ coverage *args:
         "patch-coverage",
         "# Run coverage, then report coverage of the lines changed since base",
         "coverage diff-cover",
-        f" base={BASE}",
+        " base=''",
         (("diff-cover", "(diff-cover base)"),),
     ),
     _recipe(
         "diff-cover",
         f"""
-# Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
-diff-cover base={BASE} *args:
-    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(base) }}}} --branch-coverage {{{{ args }}}}
+# Report coverage of the lines changed since base (default: origin/$GITHUB_BASE_REF if set, else the default branch) from an existing coverage.xml (extra args go to diff-cover)
+diff-cover base='' *args:
+    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(if base != '' {{ base }} else if env('GITHUB_BASE_REF', '') != '' {{ 'origin/' + env('GITHUB_BASE_REF') }} else {{ {BASE} }}) }}}} --branch-coverage {{{{ args }}}}
 """,
-        previous_bodies=(
-            ("uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}",),
-        ),
     ),
     _recipe(
         "patch-coverage-post",
@@ -218,7 +243,7 @@ screenshots:
         """
 # Check that the screenshots directory has nothing tracked but a .gitignore that ignores everything else in it
 screenshots-dir-check:
-    uv run repoutils check-screenshots-dir
+    {{ repoutils }} check-screenshots-dir
 """,
         "screenshots",
     ),
@@ -347,7 +372,7 @@ lint-workflows:
         """
 # Check Git-tracked text files for trailing whitespace and bad line endings
 whitespace-check:
-    uv run repoutils check-whitespace
+    {{ repoutils }} check-whitespace
 """,
     ),
     _recipe(
@@ -355,7 +380,7 @@ whitespace-check:
         """
 # Check AGENTS.md, README.md and docs/**/*.md stay one sentence per line
 sentence-per-line-check:
-    uv run repoutils check-sentence-per-line
+    {{ repoutils }} check-sentence-per-line
 """,
     ),
     _recipe(
@@ -363,7 +388,7 @@ sentence-per-line-check:
         """
 # Check relative links in AGENTS.md, README.md and docs/**/*.md point at files and headings that exist
 links-check:
-    uv run repoutils check-links
+    {{ repoutils }} check-links
 """,
     ),
     _recipe(
@@ -371,7 +396,7 @@ links-check:
         """
 # Check AGENTS.md, README.md and docs/**/*.md prose for doubled spaces between words
 doubled-spaces-check:
-    uv run repoutils check-doubled-spaces
+    {{ repoutils }} check-doubled-spaces
 """,
     ),
     _recipe(
@@ -379,7 +404,7 @@ doubled-spaces-check:
         """
 # Collapse doubled spaces between words in AGENTS.md, README.md and docs/**/*.md prose to one space
 doubled-spaces-fix:
-    uv run repoutils check-doubled-spaces --fix
+    {{ repoutils }} check-doubled-spaces --fix
 """,
     ),
     _recipe(
@@ -387,7 +412,7 @@ doubled-spaces-fix:
         """
 # Check AGENTS.md, README.md and docs/**/*.md prose for long, clause-heavy sentences, or too many short ones
 prose-check:
-    uv run repoutils check-prose
+    {{ repoutils }} check-prose
 """,
     ),
     _recipe(
@@ -395,7 +420,7 @@ prose-check:
         """
 # Check that .git-blame-ignore-revs lists only full hashes of commits in the target's history (default: $BLAME_IGNORE_REVS_TARGET, else a PR's base, as a PR's own commits are lost when it's squash-merged, else HEAD)
 blame-ignore-revs-check target="":
-    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
+    {{ repoutils }} check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}
 """,
     ),
     _recipe(
@@ -403,7 +428,7 @@ blame-ignore-revs-check target="":
         """
 # Check uv and just pins, action-ref consistency across workflows and local actions, and action versions against uv.lock (including Markdown files)
 check-pins:
-    uv run repoutils check-pins
+    {{ repoutils }} check-pins
 """,
     ),
     _recipe(
@@ -411,7 +436,7 @@ check-pins:
         """
 # Update outdated action version references in Markdown files and local composite actions
 pins-fix:
-    uv run repoutils check-pins --fix
+    {{ repoutils }} check-pins --fix
 """,
     ),
     _recipe(
@@ -419,7 +444,7 @@ pins-fix:
         """
 # Check that every actions/checkout step sets persist-credentials, so none keeps its token by default
 check-checkout-credentials:
-    uv run repoutils check-checkout-credentials
+    {{ repoutils }} check-checkout-credentials
 """,
     ),
     _recipe(
@@ -427,7 +452,7 @@ check-checkout-credentials:
         """
 # Check that the workflows use exactly the secrets pyproject.toml lists
 secrets-workflows-check:
-    uv run repoutils secrets check-workflows
+    {{ repoutils }} secrets check-workflows
 """,
     ),
     _recipe(
@@ -435,7 +460,7 @@ secrets-workflows-check:
         """
 # Check that the workflows use exactly the variables pyproject.toml lists
 variables-workflows-check:
-    uv run repoutils variables check-workflows
+    {{ repoutils }} variables check-workflows
 """,
     ),
     _recipe(
@@ -443,7 +468,7 @@ variables-workflows-check:
         """
 # Check that the justfile has the standard recipes, and that check, fix, ci and patch-coverage reach the standard ones
 check-justfile:
-    uv run repoutils check-justfile --just {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }}
+    {{ repoutils }} check-justfile --just {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }}
 """,
     ),
     _recipe(
@@ -451,7 +476,7 @@ check-justfile:
         """
 # Check that the project has the standard GitHub Actions workflows, with their names and the repoutils actions they use
 check-workflows:
-    uv run repoutils check-workflows
+    {{ repoutils }} check-workflows
 """,
     ),
     _recipe(
@@ -459,7 +484,7 @@ check-workflows:
         """
 # Check that .github/dependabot.yml has the standard updates, with their labels and ignores
 check-dependabot:
-    uv run repoutils check-dependabot
+    {{ repoutils }} check-dependabot
 """,
     ),
     _recipe(
@@ -467,7 +492,7 @@ check-dependabot:
         """
 # Check that pyproject.toml enables and configures repoutils' hatchling build hooks
 check-build-hooks:
-    uv run repoutils check-build-hooks
+    {{ repoutils }} check-build-hooks
 """,
     ),
     _recipe(
@@ -475,7 +500,7 @@ check-build-hooks:
         """
 # Check that pyproject.toml has a repoutils dependency group, holding only repoutils, that dev includes
 check-repoutils-group:
-    uv run repoutils check-repoutils-group
+    {{ repoutils }} check-repoutils-group
 """,
     ),
     _recipe(
@@ -483,7 +508,7 @@ check-repoutils-group:
         """
 # Check that pyproject.toml defines the labels that a repoutils project needs
 check-labels:
-    uv run repoutils check-labels
+    {{ repoutils }} check-labels
 """,
     ),
     _recipe(
@@ -491,7 +516,7 @@ check-labels:
         """
 # Check that AGENTS.md is no larger than the 32 KiB that Codex reads
 check-agents-md:
-    uv run repoutils check-agents-md
+    {{ repoutils }} check-agents-md
 """,
     ),
     _recipe(
@@ -563,7 +588,7 @@ github-releases-bump *args:
         """
 # Check that uv.lock only has wheels for supported OS/CPU combinations
 lock-platforms-check:
-    uv run repoutils check-lock-platforms
+    {{ repoutils }} check-lock-platforms
 """,
     ),
     _recipe(
@@ -605,7 +630,7 @@ actions-lock-check:
         """
 # Pin every action the workflows use in .github/workflows/actions.lock, relocking if verification fails (needs gh, logged in, with the github/gh-actions-lock extension)
 actions-lock:
-    uv run repoutils actions-lock
+    {{ repoutils }} actions-lock
 """,
         previous_bodies=(("gh actions-lock",),),
     ),
@@ -637,8 +662,6 @@ FIX_CHECK_PAIRS = (
     ("templates-fmt", "templates-fmt-check"),
 )
 
-# The variable that the standard recipes run repoutils with.
-VARIABLE = "repoutils"
 
 # The file that the blame-ignore-revs-check recipe checks, and that
 # `repoutils git-config-setup` points `git blame` at.

@@ -1,0 +1,65 @@
+name: Write the PR Fixes Push report
+description: >-
+  Writes the comment that the report job of a PR Fixes Push workflow posts on
+  the pull request, with `repoutils autofix report`, from the outputs of its
+  resolve job and the results of its jobs.
+
+# Runs repoutils from this action's own commit, with the runner's python3,
+# installing nothing, so the job needs no checkout for it. Pass its body output
+# to the post-comment action. It fails if number is empty, as the resolve job
+# then couldn't tell which pull request the fix run was for.
+inputs:
+  kind:
+    description: The resolve job's kind output, fix or relock.
+    required: true
+  number:
+    description: The resolve job's number output, the pull request's number.
+    required: true
+  branch:
+    description: The resolve job's branch output, for the error when number is empty.
+    required: false
+    default: ""
+  start-sha:
+    description: The resolve job's start_sha output.
+    required: true
+  fix-conclusion:
+    description: The resolve job's conclusion output, the fix run's conclusion.
+    required: true
+  fix-url:
+    description: The resolve job's url output, the fix run's page.
+    required: true
+  resolve-result:
+    description: The resolve job's result.
+    required: true
+  push-result:
+    description: The push job's result.
+    required: true
+outputs:
+  body:
+    description: The file that holds the comment.
+    value: ${{ steps.write.outputs.body }}
+
+runs:
+  using: composite
+  steps:
+    - name: Write the report
+      id: write
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        NUMBER: ${{ inputs.number }}
+        BRANCH: ${{ inputs.branch }}
+        START_SHA: ${{ inputs.start-sha }}
+        FIX_CONCLUSION: ${{ inputs.fix-conclusion }}
+        FIX_URL: ${{ inputs.fix-url }}
+        RESOLVE_RESULT: ${{ inputs.resolve-result }}
+        PUSH_RESULT: ${{ inputs.push-result }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        body="$RUNNER_TEMP/autofix.md"
+        python3 -m repoutils autofix report --kind "$KIND" --number "$NUMBER" --branch "$BRANCH" \
+          --start-sha "$START_SHA" --fix-conclusion "$FIX_CONCLUSION" --fix-url "$FIX_URL" \
+          --resolve-result "$RESOLVE_RESULT" --push-result "$PUSH_RESULT" --run-url "$RUN_URL" > "$body"
+        echo "body=$body" >> "$GITHUB_OUTPUT"

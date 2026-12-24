@@ -9,7 +9,7 @@ a copy of an older version of the workflow.
 
 The command checks that each standard job is there, by id, and with
 ``--extras`` lists the jobs a project has beyond them. It also checks that
-each standard workflow sets ``PYTHONUNBUFFERED: "1"`` in its top-level
+every workflow, standard or not, sets the ``ENV`` entries (``PYTHONUNBUFFERED: "1"``) in its top-level
 ``env`` and ``permissions: {}`` at the top level, and that ``ci.yml`` cancels a pull request's superseded runs.
 It also checks that ``.github/jactionlint.yaml``, which ``just lint-workflows``
 runs jactionlint with, has the contents of ``JACTIONLINT``, up to comments,
@@ -25,6 +25,8 @@ from pathlib import Path
 
 from repoutils.config import GITHUB_RELEASES
 
+# Top-level env entries that every workflow, standard or not, must set, as (name, value).
+ENV: tuple[tuple[str, str], ...] = (("PYTHONUNBUFFERED", "1"),)
 # The repository whose composite actions the standard workflows use.
 REPOSITORY = "sjktools/repoutils"
 # Where the standard workflows are, to copy one that's missing.
@@ -71,8 +73,6 @@ class Workflow:
     feature_jobs: tuple[tuple[str, str], ...] = ()
     # Whether a push to a pull request must cancel the workflow's run of the earlier commit.
     cancels_superseded_runs: bool = False
-    # Top-level env entries the workflow must set, as (name, value).
-    env: tuple[tuple[str, str], ...] = (("PYTHONUNBUFFERED", "1"),)
 
     def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
         """The actions the workflow must use in a project with features."""
@@ -122,13 +122,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow(
         "fix.yml",
         "PR Fixes",
-        ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just"),
+        ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just", "autofix-bundle"),
         jobs=("fix",),
     ),
     Workflow(
         "fix-push.yml",
         "PR Fixes Push",
-        ("autofix-resolve", "push-bundle", "post-comment"),
+        ("autofix-resolve", "push-bundle", "autofix-report", "post-comment"),
         jobs=("resolve", "push", "report"),
     ),
     Workflow(
@@ -140,13 +140,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow(
         "claude.yml",
         "Claude Code",
-        ("claude-route", "claude-self-test-prompt", "claude-code", "post-comment"),
+        ("claude-route", "claude-self-test-prompt", "claude-code", "claude-self-test-report", "post-comment"),
         jobs=("route", "claude", "self-test-report"),
     ),
     Workflow(
         "claude-code-review.yml",
         "Claude Code Review",
-        ("claude-route", "claude-self-test-prompt", "claude-code", "post-comment"),
+        ("claude-route", "claude-self-test-prompt", "claude-code", "claude-self-test-report", "post-comment"),
         jobs=("route", "claude-review"),
     ),
     Workflow("bump-uv.yml", "Bump uv", ("uv-bump", "uv-bump-push"), jobs=("bump", "push")),

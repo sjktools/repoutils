@@ -81,20 +81,16 @@ runs:
       id: commit
       shell: bash
       env:
+        COMMIT: ${{ inputs.commit }}
         ARTIFACT: ${{ inputs.artifact }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        start="$(git rev-parse HEAD)"
-        git add pyproject.toml uv.lock
-        if git diff --staged --quiet; then
-          echo "No changes to commit"
-        else
-          git commit -m "chore: re-lock with pinned uv and sync dependency minimum versions"
-          mkdir -p "$RUNNER_TEMP/dependabot-fix"
-          git bundle create "$RUNNER_TEMP/dependabot-fix/$ARTIFACT.bundle" "$start..HEAD"
-          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-        fi
+        python3 -m repoutils autofix bundle "$RUNNER_TEMP/dependabot-fix/$ARTIFACT.bundle" --start "$COMMIT" \
+          --path pyproject.toml --path uv.lock \
+          --message "chore: re-lock with pinned uv and sync dependency minimum versions" >> "$GITHUB_OUTPUT"
 
     - name: Upload the fix
       if: steps.commit.outputs.head

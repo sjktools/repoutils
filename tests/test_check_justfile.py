@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -16,9 +18,10 @@ from repoutils.commands.check_justfile import (
     read_justfile,
     runs_actions_lock,
     runs_setup,
+    runs_uv_run_repoutils,
     setup_problems,
 )
-from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP, SETUP_COMMENT
+from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP, SETUP_COMMENT, VARIABLE_TEXT
 
 ROOT = Path(__file__).resolve().parent.parent
 ALL_FEATURES = Settings(features=frozenset({*config.FEATURES, config.GITHUB_RELEASES}))
@@ -37,7 +40,7 @@ def dump(
     """JSON shaped like the parts of `just --dump --dump-format json` the command reads."""
     assignments: dict[str, object] = {name: {"name": name, "eager": False} for name in variables}
     assignments.update({f"_{index}": {"eager": True, "value": value} for index, value in enumerate(eager)})
-    default_bodies: dict[str, object] = {"actions-lock": [["uv run repoutils actions-lock"]]}
+    default_bodies: dict[str, object] = {"actions-lock": [[[["variable", "repoutils"]], " actions-lock"]]}
     if bodies is not None:
         default_bodies.update(bodies)
     return json.dumps(
@@ -403,6 +406,54 @@ def test_runs_actions_lock(body: object, runs: bool) -> None:
     assert runs_actions_lock(body) is runs
 
 
+@pytest.mark.parametrize(
+    ("body", "runs"),
+    [
+        ([["uv run repoutils check-pins"]], True),
+        ([["@uv  run repoutils"]], True),
+        ([["echo ok"], ["cd x && uv run repoutils check-links --fix"]], True),
+        ([["uv run repoutils ", [["variable", "args"]]]], True),
+        ([[[["concatenate", "uv run repoutils", " check-pins"]]]], True),
+        ([[[["variable", "repoutils"]], " check-pins"]], False),
+        ([["uv run --group dev repoutils ruff-check ."]], False),
+        ([["uv run repoutils-other"]], False),
+        ([["# uv run repoutils check-pins"]], False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_runs_uv_run_repoutils(body: object, runs: bool) -> None:
+    assert runs_uv_run_repoutils(body) is runs
+
+
+def test_uv_run_repoutils_check() -> None:
+    recipes = standard_recipes()
+    bodies: dict[str, object] = {
+        "check-pins": [["uv run repoutils check-pins"]],
+        # The standard lint recipe doesn't run the variable, as ruff is in the dev group.
+        "lint": [["uv run repoutils ruff-check ."]],
+        "actions-lock": [["uv run repoutils actions-lock"]],
+    }
+    assert problems(parse_dump(dump(recipes, bodies=bodies)), ALL_FEATURES) == (
+        [
+            "`check-pins` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+            "`actions-lock` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        ],
+        [BY_NAME["check-pins"], BY_NAME["actions-lock"]],
+    )
+    # Through an alias too, and actions-lock is listed once when it breaks both rules.
+    del recipes["check-pins"]
+    recipes["pins"] = []
+    bodies = {"pins": [["uv run repoutils check-pins"]], "actions-lock": [["uv run repoutils lock"]]}
+    found, missing = problems(parse_dump(dump(recipes, {"check-pins": "pins"}, bodies=bodies)), ALL_FEATURES)
+    assert found == [
+        "`check-pins` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        "`actions-lock` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        "`actions-lock` doesn't run `repoutils actions-lock`.",
+    ]
+    assert missing == [BY_NAME["check-pins"], BY_NAME["actions-lock"]]
+
+
 def test_actions_lock_body_check() -> None:
     recipes = standard_recipes()
     bad = parse_dump(dump(recipes, bodies={"actions-lock": [["gh actions-lock"]]}))
@@ -465,26 +516,41 @@ def test_setup_ignores_lazy_assignments() -> None:
 
 def test_text() -> None:
     settings = Settings(default_branch="master")
-    header = "patch-coverage base='origin/master': coverage (diff-cover base)\n"
+    header = "patch-coverage base='': coverage (diff-cover base)\n"
     assert header in settings.text(BY_NAME["patch-coverage"])
+    assert "else { 'origin/master' })" in settings.text(BY_NAME["diff-cover"])
     assert settings.text(BY_NAME["ci"]).endswith("\nci: lock-check sync check coverage\n")
     assert ALL_FEATURES.text(BY_NAME["ci"]).endswith("\nci: lock-check sync check coverage build smoke\n")
     assert Settings(omit=frozenset({"pyright"})).text(BY_NAME["check"]).count("pyright") == 0
     # An omitted dependency isn't in the header, even one that's passed arguments.
     omitted = Settings(omit=frozenset({"coverage"}), omit_dependencies=(("patch-coverage", frozenset({"diff-cover"})),))
-    assert omitted.text(BY_NAME["patch-coverage"]).endswith("\npatch-coverage base='origin/main':\n")
+    assert omitted.text(BY_NAME["patch-coverage"]).endswith("\npatch-coverage base='':\n")
+
+
+def _compare_branch(path: Path, *args: str, base_ref: str | None = None) -> str:
+    """The --compare-branch that `just --dry-run` shows the recipe passing diff-cover."""
+    env = {key: value for key, value in os.environ.items() if key != "GITHUB_BASE_REF"}
+    if base_ref is not None:
+        env["GITHUB_BASE_REF"] = base_ref
+    command = ["just", "--justfile", str(path), "--dry-run", *args]
+    shown = subprocess.run(command, capture_output=True, text=True, check=True, env=env).stderr
+    words = shlex.split(shown)
+    return next(word.removeprefix("--compare-branch=") for word in words if word.startswith("--compare-branch="))
 
 
 @pytest.mark.parametrize("branch", ["main", "release's", 'a"b\\c', "line\nbreak\ttab"])
 def test_text_quotes_the_branch(tmp_path: Path, branch: str) -> None:
-    # just reads the default back as origin/<branch>, whatever the branch has in it.
+    # The standard recipes compare with origin/<branch>, whatever the branch has in it,
+    # unless GITHUB_BASE_REF is set, and an explicit base wins over both.
     path = tmp_path / "justfile"
     settings = Settings(default_branch=branch)
     path.write_text(f"coverage:\n\n{settings.text(BY_NAME['diff-cover'])}\n{settings.text(BY_NAME['patch-coverage'])}")
-    command = ["just", "--justfile", str(path), "--dump", "--dump-format", "json"]
-    recipes = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)["recipes"]
     for name in ("diff-cover", "patch-coverage"):
-        assert recipes[name]["parameters"][0]["default"] == f"origin/{branch}"
+        assert _compare_branch(path, name) == f"origin/{branch}"
+        assert _compare_branch(path, name, base_ref="") == f"origin/{branch}"
+        assert _compare_branch(path, name, base_ref="dev's") == "origin/dev's"
+        assert _compare_branch(path, name, "HEAD^", base_ref="dev") == "HEAD^"
+        assert _compare_branch(path, name, "", base_ref="dev") == "origin/dev"
 
 
 @pytest.mark.parametrize(
@@ -733,6 +799,7 @@ def test_main_prints_no_text_when_no_recipe_is_missing(
     out = capsys.readouterr().out
     assert "- There's no `repoutils` variable.\n" in out
     assert "standard text" not in out
+    assert f"\nThe standard `repoutils` variable, to paste into the justfile:\n\n{VARIABLE_TEXT}\nList " in out
 
 
 def test_main_checks_the_justfile_given(

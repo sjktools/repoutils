@@ -99,7 +99,8 @@ That run publishes a dev version of `main` to TestPyPI.
   It then applies safe text-only edits to bring the justfile up to the new standard.
   It does this only when the justfile has a `check-justfile` recipe that `[tool.repoutils.justfile]` `omit` doesn't list, and leaves a justfile that is a symbolic link as it is.
   It needs `just` on the `PATH`, or the one that `--just` names, and prints each problem that it leaves in the justfile.
-  It adds missing standard recipes, adds missing standard dependencies to `check`, `fix`, `ci` and `patch-coverage`, and replaces an unmodified outdated standard recipe, while respecting `[tool.repoutils.justfile]` settings.
+  It adds the standard `repoutils` variable before the first recipe if the justfile has no `repoutils` variable, adds missing standard recipes, adds missing standard dependencies to `check`, `fix`, `ci` and `patch-coverage`, and replaces an unmodified outdated standard recipe, while respecting `[tool.repoutils.justfile]` settings.
+  An outdated recipe counts as unmodified only when its attributes and header are those of the standard recipe, and its body is one that an earlier standard recipe had, such as `uv run repoutils check-pins` for `{{ repoutils }} check-pins`.
   It leaves a hand-edited recipe or other unsafe change as it is.
   It lists both the applied changes and any remaining `check-justfile` problems in the body of the pull request.
 - It does nothing if every pin and every `uses:` of the upstream repository is already at the version, and fails if any pin is newer.

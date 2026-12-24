@@ -5,7 +5,7 @@ import pytest
 
 from repoutils import downstream_justfile
 from repoutils.commands import check_justfile
-from repoutils.justfile_standard import IGNORE_REVS, RECIPES, SETUP
+from repoutils.justfile_standard import BY_NAME, IGNORE_REVS, RECIPES, SETUP, VARIABLE_TEXT
 
 
 def _standard_justfile(
@@ -26,7 +26,7 @@ def _standard_justfile(
     )
     parts: list[str] = []
     if include_var:
-        parts.append('repoutils := "uv run repoutils"\n')
+        parts.append(VARIABLE_TEXT)
     if include_setup:
         parts.append(SETUP)
     for recipe in render.standard():
@@ -124,7 +124,7 @@ def test_sync_adds_missing_recipe_dependency_and_updates_actions_lock(tmp_path: 
     # pins-fix is inserted right after check-pins.
     assert updated.index("check-pins:") < updated.index("pins-fix:") < updated.index("check-checkout-credentials:")
     assert "fix: fmt just-fmt lint-fix requirements-fix doubled-spaces-fix pins-fix actions-lock\n" in updated
-    assert "uv run repoutils actions-lock\n" in updated
+    assert "{{ repoutils }} actions-lock\n" in updated
     _assert_just_fmt_clean(tmp_path / "justfile")
     assert check_justfile.problems(
         check_justfile.read_justfile("just", str(tmp_path / "justfile")), check_justfile.Settings()
@@ -146,7 +146,7 @@ def test_sync_adds_check_agents_md_to_check(tmp_path: Path) -> None:
     assert "- `justfile`: add `check-agents-md` to `check`" in result.changes
     assert result.remaining == ()
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
-    assert "check-agents-md:\n    uv run repoutils check-agents-md\n" in updated
+    assert "check-agents-md:\n    {{ repoutils }} check-agents-md\n" in updated
     assert updated.index("check-build-hooks:") < updated.index("check-agents-md:")
     _assert_just_fmt_clean(tmp_path / "justfile")
 
@@ -166,7 +166,7 @@ def test_sync_adds_check_repoutils_group_to_check(tmp_path: Path) -> None:
     assert "- `justfile`: add `check-repoutils-group` to `check`" in result.changes
     assert result.remaining == ()
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
-    assert "check-repoutils-group:\n    uv run repoutils check-repoutils-group\n" in updated
+    assert "check-repoutils-group:\n    {{ repoutils }} check-repoutils-group\n" in updated
     assert updated.index("check-build-hooks:") < updated.index("check-repoutils-group:")
     _assert_just_fmt_clean(tmp_path / "justfile")
 
@@ -300,17 +300,25 @@ def test_sync_preserves_detached_section_comments(tmp_path: Path) -> None:
     assert result.path == "justfile"
     assert result.remaining == ()
     updated = (tmp_path / "justfile").read_text(encoding="utf-8")
-    assert "# Section header comment\n\n# Old doc\nactions-lock:\n    uv run repoutils actions-lock\n" in updated
+    assert "# Section header comment\n\n# Old doc\nactions-lock:\n    {{ repoutils }} actions-lock\n" in updated
     _assert_just_fmt_clean(tmp_path / "justfile")
 
 
-def test_sync_reports_remaining_setup_and_variable_problems(tmp_path: Path) -> None:
-    text = _standard_justfile(drop={"pins-fix"}, include_setup=False, include_var=False)
+def test_sync_adds_the_variable_and_reports_remaining_setup_problems(tmp_path: Path) -> None:
+    text = "set quiet\n\n" + _standard_justfile(drop={"pins-fix"}, include_setup=False, include_var=False)
     _make_project(tmp_path, text, ignore_revs=False)
 
     result = downstream_justfile.sync(tmp_path, "repoutils")
     assert result.path == "justfile"
-    assert any("`repoutils` variable" in problem for problem in result.remaining)
+    updated = (tmp_path / "justfile").read_text(encoding="utf-8")
+    assert updated.startswith(f"set quiet\n\n{VARIABLE_TEXT}\n# List available recipes\ndefault:\n")
+    assert "check-pins:\n    {{ repoutils }} check-pins\n" in updated
+    assert "long-files *args:\n    {{ repoutils }} long-files" in updated
+    _assert_just_fmt_clean(tmp_path / "justfile")
+    assert "- `justfile`: add `repoutils` variable" in result.changes
+    assert not any("`repoutils` variable" in problem for problem in result.remaining)
+    # Every standard recipe that ran `uv run repoutils` now runs the variable.
+    assert not any("`uv run repoutils`" in problem for problem in result.remaining)
     assert any("`eager` assignment" in problem for problem in result.remaining)
     assert any(IGNORE_REVS in problem for problem in result.remaining)
 
@@ -471,8 +479,7 @@ def test_parse_blocks_skips_strings_comments_and_continuations() -> None:
     blocks = downstream_justfile._parse_blocks(lines)
     assert [block.name for block in blocks] == ["quiet"]
     block = blocks[0]
-    assert (block.quiet, block.has_attributes, block.params, block.deps) == (True, True, "param='a:b'", " dep")
-    assert block.comment_start == 14
+    assert (block.comment_start, block.header_start, block.end_line) == (14, 16, 18)
 
 
 def test_header_colon_ignores_comments_and_quoted_colons() -> None:
@@ -491,10 +498,12 @@ def test_split_deps_needs_spaces_around_subsequent_marker() -> None:
     assert downstream_justfile._split_deps(' b(a ("1"))c') == (["b", '(a ("1"))', "c"], "", "")
 
 
-def test_can_replace_only_an_unmodified_plain_recipe() -> None:
-    recipe = next(recipe for recipe in RECIPES if recipe.name == "actions-lock")
+def test_can_replace_only_an_unmodified_recipe_with_the_standard_header() -> None:
+    recipe = BY_NAME["actions-lock"]
+    text = check_justfile.Settings().text(recipe)
     cases = {
         "actions-lock:\n    gh actions-lock": True,
+        "# Own doc\nactions-lock:\n    uv run repoutils actions-lock": True,
         "@actions-lock:\n    gh actions-lock": False,
         "[private]\nactions-lock:\n    gh actions-lock": False,
         "actions-lock *args:\n    gh actions-lock": False,
@@ -502,13 +511,46 @@ def test_can_replace_only_an_unmodified_plain_recipe() -> None:
         "actions-lock:\n    #!/bin/sh\n    gh actions-lock": False,
         "actions-lock:\n    gh actions-lock --verify": False,
     }
-    for text, expected in cases.items():
-        lines = text.split("\n")
+    for case, expected in cases.items():
+        lines = case.split("\n")
         (block,) = downstream_justfile._parse_blocks(lines)
-        assert downstream_justfile._can_replace(block, lines, recipe) is expected, text
-    lint = next(recipe for recipe in RECIPES if recipe.name == "lint")
+        assert downstream_justfile._can_replace(block, lines, recipe, text) is expected, case
+    lint = BY_NAME["lint"]
     lines = ["lint:", "    gh actions-lock"]
-    assert not downstream_justfile._can_replace(downstream_justfile._parse_blocks(lines)[0], lines, lint)
+    assert not downstream_justfile._can_replace(
+        downstream_justfile._parse_blocks(lines)[0], lines, lint, check_justfile.Settings().text(lint)
+    )
+    # A recipe with the standard's attributes and parameters has the standard header.
+    blame = BY_NAME["blame-ignore-revs-check"]
+    text = check_justfile.Settings().text(blame)
+    header = 'blame-ignore-revs-check target="":'
+    body = '    uv run repoutils check-blame-ignore-revs {{ if target == "" { "" } else { quote(target) } }}'
+    for case, expected in ((header, True), ("blame-ignore-revs-check target='':", False)):
+        lines = [case, body]
+        (block,) = downstream_justfile._parse_blocks(lines)
+        assert downstream_justfile._can_replace(block, lines, blame, text) is expected, case
+    long_files = BY_NAME["long-files"]
+    text = check_justfile.Settings().text(long_files)
+    for attributes, expected in ((["[positional-arguments]"], True), ([], False), (["[private]"], False)):
+        lines = [*attributes, "long-files *args:", '    uv run repoutils long-files "$@"']
+        (block,) = downstream_justfile._parse_blocks(lines)
+        assert downstream_justfile._can_replace(block, lines, long_files, text) is expected, attributes
+
+
+def test_insert_variable() -> None:
+    variable = VARIABLE_TEXT.rstrip("\n").split("\n")
+    assert downstream_justfile._insert_variable([]) == variable
+    assert downstream_justfile._insert_variable(["set quiet", ""]) == ["set quiet", "", *variable]
+    assert downstream_justfile._insert_variable(["x := 'a'", "# Doc", "a:", "    echo"]) == [
+        "x := 'a'",
+        "",
+        *variable,
+        "",
+        "# Doc",
+        "a:",
+        "    echo",
+    ]
+    assert downstream_justfile._insert_variable(["a:", "    echo"]) == [*variable, "", "a:", "    echo"]
 
 
 def test_insert_recipe_before_following_recipe_and_into_empty_file() -> None:

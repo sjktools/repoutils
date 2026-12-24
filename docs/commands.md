@@ -59,7 +59,7 @@ Run `repoutils <command> --help` to show the options for one command.
 
 | Command | What it does |
 | --- | --- |
-| <a id="github-releases"></a>`github-releases` | `check` fails if a project whose release assets this project pins has a newer release, and `bump` pins the assets of that release (with `--pr`, in a new pull request, unless one for that release is already open). |
+| <a id="github-releases"></a>`github-releases` | `check` fails if a project whose release assets this project pins has a newer release, and `bump` pins the assets of that release, and rewrites their URLs and digests in the files that the table's `rewrite` setting lists (with `--pr`, in a new pull request, unless one for that release is already open). |
 
 ## Choosing an agent
 

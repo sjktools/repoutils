@@ -7,7 +7,9 @@ table in pyproject.toml names a repository, the glob patterns of the asset
 names to pin, and the pins file to write them to. A release counts once it's
 neither a draft nor a prerelease, and was published at least ``cooldown-days``
 ago (default 7, as with Dependabot's cooldown), and the newest such release is
-the one to pin. Stdlib-only, like every repoutils module."""
+the one to pin. A table's ``rewrite`` setting lists other files that hold the
+pinned assets' download URLs and digests, which ``bump`` rewrites too.
+Stdlib-only, like every repoutils module."""
 
 import argparse
 import fnmatch
@@ -15,7 +17,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -42,6 +44,8 @@ class Upstream:
     file: Path
     assets: list[str]
     cooldown_days: int
+    # Other files that hold the pinned assets' download URLs and digests, which bump rewrites.
+    rewrite: list[Path] = field(default_factory=list[Path])
 
 
 @dataclass(frozen=True)
@@ -61,7 +65,7 @@ def upstreams(root: Path = Path()) -> list[Upstream]:
             raise config.ConfigError(f"{where} must be a table")
         if not _NAME_RE.fullmatch(name):
             raise config.ConfigError(f"{where}: the name must be letters, digits, '_', '.' and '-' only")
-        unknown = sorted(set(table) - {"repo", "file", "assets", "cooldown-days"})
+        unknown = sorted(set(table) - {"repo", "file", "assets", "cooldown-days", "rewrite"})
         if unknown:
             raise config.ConfigError(f"{where} has unknown setting(s): {', '.join(unknown)}")
         repo, file = table.get("repo"), table.get("file")
@@ -73,9 +77,11 @@ def upstreams(root: Path = Path()) -> list[Upstream]:
         if not assets:
             raise config.ConfigError(f"{where} assets must list at least one glob pattern")
         cooldown = config.integer(table, "cooldown-days", DEFAULT_COOLDOWN_DAYS, where)
-        if not (root / file).resolve().is_relative_to(root.resolve()):
-            raise config.ConfigError(f"{where} file must be inside the project, not {file}")
-        found.append(Upstream(name, repo, root / file, assets, cooldown))
+        rewrite = config.string_list(table, "rewrite", [], where)
+        for setting, path in [("file", file), *(("rewrite", path) for path in rewrite)]:
+            if not path or not (root / path).resolve().is_relative_to(root.resolve()):
+                raise config.ConfigError(f"{where} {setting} must be a path inside the project, not {path!r}")
+        found.append(Upstream(name, repo, root / file, assets, cooldown, [root / path for path in rewrite]))
     files = [upstream.file.resolve() for upstream in found]
     if len(set(files)) < len(files):
         raise config.ConfigError(f"Two [tool.repoutils.{SECTION}] tables have the same file")
@@ -152,13 +158,84 @@ def assets(upstream: Upstream, release: Release) -> dict[str, str]:
     return found
 
 
+def download_url(repo: str, tag: str, name: str) -> str:
+    """The URL that asset name of release tag of repo downloads from."""
+    return f"https://github.com/{repo}/releases/download/{tag}/{name}"
+
+
+def _hex(digest: str) -> str:
+    """digest, as the releases API gives it, without its ``sha256:`` prefix."""
+    return digest.removeprefix("sha256:")
+
+
+def _by_pattern(upstream: Upstream, names: list[str], where: str) -> dict[str, str]:
+    """The one name of names that each of upstream's patterns matches, by
+    pattern. Raises RuntimeError, naming where, if a pattern matches none or
+    several, as a table with ``rewrite`` pairs old and new assets by pattern."""
+    found: dict[str, str] = {}
+    for pattern in upstream.assets:
+        matched = [name for name in names if fnmatch.fnmatchcase(name, pattern)]
+        if len(matched) != 1:
+            raise RuntimeError(
+                f"{where} has {len(matched)} assets matching {pattern}, but [tool.repoutils.{SECTION}."
+                f"{config.toml_key(upstream.name)}] has rewrite, so each pattern must match exactly one"
+            )
+        found[pattern] = matched[0]
+    return found
+
+
+def rewritten(upstream: Upstream, pins: release_pins.Pins) -> dict[Path, str]:
+    """The text of each file in upstream's ``rewrite``, by path, once checked
+    to hold the download URL and the hexadecimal digest of each asset of the
+    release that pins has in use. Raises RuntimeError, naming the file and the
+    string, if one doesn't."""
+    texts = {path: text_files.read(path) for path in upstream.rewrite}
+    if pins.current is None:
+        return texts
+    for name, digest in pins.releases[pins.current].items():
+        for wanted in (download_url(upstream.repo, pins.current, name), _hex(digest)):
+            for path, text in texts.items():
+                if wanted not in text:
+                    raise RuntimeError(
+                        f"{path} doesn't contain {wanted}, which {upstream.file} has in use for {name} "
+                        f"of release {pins.current}, so {SECTION} bump can't rewrite it"
+                    )
+    return texts
+
+
+def _replacements(
+    upstream: Upstream, pins: release_pins.Pins, tag: str, digests: dict[str, str]
+) -> list[tuple[str, str]]:
+    """The strings that bumping pins to release tag, with digests, replaces in
+    upstream's ``rewrite`` files, as (old, new) pairs: each asset's download URL
+    and hexadecimal digest, with old and new assets paired by pattern."""
+    if pins.current is None:
+        raise RuntimeError(
+            f"{upstream.file} has no release in use, so {SECTION} bump can't tell what to replace in "
+            f"{', '.join(str(path) for path in upstream.rewrite)}; pin the release they hold by hand first"
+        )
+    old_assets = pins.releases[pins.current]
+    old = _by_pattern(upstream, list(old_assets), f"Release {pins.current} in {upstream.file}")
+    new = _by_pattern(upstream, list(digests), f"Release {tag} of {upstream.repo}")
+    replacements: list[tuple[str, str]] = []
+    for pattern in upstream.assets:
+        replacements += [
+            (download_url(upstream.repo, pins.current, old[pattern]), download_url(upstream.repo, tag, new[pattern])),
+            (_hex(old_assets[old[pattern]]), _hex(digests[new[pattern]])),
+        ]
+    return replacements
+
+
 def _describe(upstream: Upstream, release: Release) -> str:
     return f"{upstream.repo} {release.tag}, released on {release.published.date()}: {release.url}"
 
 
 def check(upstream: Upstream, token: str, now: datetime) -> bool:
-    """Report whether upstream has a newer release past its cooldown, and return whether it's up to date."""
+    """Report whether upstream has a newer release past its cooldown, and
+    return whether it's up to date. Raises RuntimeError if a file in its
+    ``rewrite`` doesn't hold the release in use, as with bump."""
     found = status(upstream, token, now)
+    rewritten(upstream, found.pins)
     in_use = (
         f"{upstream.file} has {found.pins.current} in use"
         if found.pins.current
@@ -190,6 +267,9 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
         return
     release, previous = found.newest, found.pins.current
     digests = assets(upstream, release)
+    # Checked before changing anything, so a file that can't be rewritten leaves the pins file as it is too.
+    texts = rewritten(upstream, found.pins)
+    replacements = _replacements(upstream, found.pins, release.tag, digests) if texts else []
     branch, base = f"{BRANCH_PREFIX}{upstream.name}/{release.tag}", ""
     if pr:
         if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
@@ -199,22 +279,29 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
     release_pins.add(found.pins, release.tag, digests)
     upstream.file.parent.mkdir(parents=True, exist_ok=True)
     text_files.write(upstream.file, release_pins.render(found.pins))
+    for rewritten_file, text in texts.items():
+        for old, new in replacements:
+            text = text.replace(old, new)
+        text_files.write(rewritten_file, text)
     change = f"from {previous} to {release.tag}" if previous else f"to {release.tag}"
     print(f"{upstream.name}: bumped {upstream.file} {change}")
+    for rewritten_file in texts:
+        print(f"{upstream.name}: rewrote {rewritten_file}")
     if not pr:
         return
     source = f"Bumps {upstream.name} {change}: {_describe(upstream, release)}"
-    path = upstream.file.resolve().relative_to(root.resolve()).as_posix()
+    path, *rewrites = (file.resolve().relative_to(root.resolve()).as_posix() for file in [upstream.file, *texts])
+    rewrote = f", and rewrites their URLs and digests in {', '.join(f'`{r}`' for r in rewrites)}" if rewrites else ""
     url = pull_request.submit(
         root,
         repo,
         token,
         branch=branch,
         base=base,
-        paths=[path],
+        paths=[path, *rewrites],
         title=f"Bump {upstream.name} to {release.tag}",
         message=source,
-        body=f"{source}\n\nPins {len(digests)} asset(s) in `{path}`.\n\n"
+        body=f"{source}\n\nPins {len(digests)} asset(s) in `{path}`{rewrote}.\n\n"
         "Opened by `repoutils github-releases bump --pr`.",
     )
     print(f"{upstream.name}: opened {url}")
@@ -270,7 +357,9 @@ def run(argv: list[str]) -> int:
         description="Pin a project's newest release past its cooldown in its pins file, and make it the release "
         "in use, if it's newer than the one in use. It keeps the earlier releases in the file. It fails if an "
         "asset pattern matches no asset of the release, or GitHub gives no sha256 digest for a matching asset, "
-        "as it never downloads an asset to find its digest.",
+        "as it never downloads an asset to find its digest. It also rewrites the assets' download URLs and digests "
+        "in the files that the table's rewrite setting lists, and fails, changing nothing, if one doesn't hold "
+        "those of the release in use.",
     )
     for sub in (check_parser, bump_parser):
         sub.add_argument(

@@ -111,12 +111,6 @@ coverage *args:
 diff-cover base='' *args:
     uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(if base != '' {{ base }} else if env('GITHUB_BASE_REF', '') != '' {{ 'origin/' + env('GITHUB_BASE_REF') }} else {{ {BASE} }}) }}}} --branch-coverage {{{{ args }}}}
 """,
-        previous_bodies=(
-            (
-                "uv run --group dev diff-cover coverage.xml --compare-branch={{ quote(base) }} --branch-coverage {{ args }}",
-            ),
-            ("uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}",),
-        ),
     ),
     _recipe(
         "patch-coverage-post",

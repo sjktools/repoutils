@@ -308,6 +308,9 @@ The standard `blame-ignore-revs-check` recipe, which `check` runs, needs the ful
 - `HEAD` otherwise.
 
 `long-files` and `added-strings` read the pull request's base from `GITHUB_BASE_REF` in the same way.
+The standard `diff-cover` recipe compares with its `base` argument when the argument is not empty.
+Otherwise it compares with `origin/<branch>` on a pull request, from `GITHUB_BASE_REF`, or else with `origin/<default-branch>`, from the `default-branch` setting.
+The standard `patch-coverage` recipe passes its `base` argument to `diff-cover` unchanged.
 The CI job that runs `just check` needs the full history:
 
 ```yaml

@@ -26,8 +26,10 @@ inputs:
   commit:
     description: >-
       The commit the report is for. Nothing is posted unless it's still the
-      pull request's head, so an older commit's slow run can't overwrite a
-      newer report. Set it to an empty string to post whatever the head.
+      pull request's head just before posting, so an older commit's slow run
+      can't overwrite a newer report, unless the head moves in the moment
+      between the check and the post. Set it to an empty string to post
+      whatever the head.
     required: false
     default: ${{ github.event.pull_request.head.sha }}
   artifact:

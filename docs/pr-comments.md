@@ -33,7 +33,8 @@ Its inputs work like this:
   With `artifact` empty, `body` names a file that is already on the runner.
 - `name` names the marker of the comment.
 - `pr` defaults to the number of the pull request in the `pull_request` event.
-- `commit` defaults to the head of that pull request, and the action posts nothing unless that commit is still the head, so an older commit's slow run cannot overwrite a newer report.
+- `commit` defaults to the head of that pull request, and the action posts nothing unless that commit is still the head just before it posts, so an older commit's slow run cannot overwrite a newer report.
+  GitHub has no way to edit a comment only if the head is unchanged, so a push in the moment between that check and the post can still let the older report through.
   Set it to an empty string to post whatever the head.
 - `post` has the same default as in `post-patch-coverage`, and with `false` the action checks its inputs and does nothing else.
 - `update-only`, `hide-previous` and `keep-previous` pass the options of `repoutils post-comment` with the same names, and the action fails if more than one is `true`.

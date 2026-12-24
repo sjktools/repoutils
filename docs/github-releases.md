@@ -9,6 +9,7 @@ Each `[tool.repoutils.github-releases.<name>]` table names a project on GitHub w
 | `file` | The path of the pins file, relative to `pyproject.toml` and inside its directory. Required. Each table needs its own pins file. |
 | `assets` | A list of glob patterns, such as `["*.vsix"]`, for the names of the assets to pin. Required. |
 | `cooldown-days` | The number of days after its publication that a release must wait before `check` and `bump` use it. The default is `7`, as in the cooldown of Dependabot. |
+| `rewrite` | A list of paths of other files that hold the download URLs and digests of the pinned assets, relative to `pyproject.toml` and inside its directory. `bump` rewrites them (see [Rewriting other files](#rewriting-other-files)). The default is `[]`. |
 
 `check` and `bump` use the newest release of `repo` that meets all these conditions:
 
@@ -53,10 +54,51 @@ current = "4.20.0"
 - `current` is the tag of the release in use.
 - Each `releases` table maps the name of each asset of a release to its SHA-256 digest, in the form that the GitHub API gives.
 - The file keeps the earlier releases, newest first, so that the project can go back to one.
-- An asset of a release downloads from `https://github.com/<repo>/releases/download/<tag>/<name>`.
+- An asset of a release downloads from `https://github.com/<repo>/releases/download/<tag>/<name>`, with `<tag>` and `<name>` percent-encoded.
 
 A project with a `[tool.repoutils.github-releases]` table has the standard recipes `github-releases-check` and `github-releases-bump`, which run `check` and `bump` with the arguments they are given.
 `github-releases-check` is not in the standard `check` recipe, because a new release would then make unrelated pull requests fail.
+
+## Rewriting other files
+
+Some projects cannot read the pins file where they use a pin.
+An example is a setup script that users copy to another machine on its own, with the download URL and SHA-256 digest of an asset written into it as constants.
+List such files in `rewrite`:
+
+```toml
+[tool.repoutils.github-releases.example]
+repo = "owner/project"
+file = "pins/example.toml"
+assets = ["project_*_amd64.deb"]
+rewrite = ["install/setup.py"]
+```
+
+When `bump` moves the table to a newer release, it replaces these strings in each file in `rewrite`, for each asset, all in one pass:
+
+- The download URL of the old asset, `https://github.com/<repo>/releases/download/<old tag>/<old name>` with the tag and name percent-encoded, becomes the download URL of the new asset.
+- The hexadecimal SHA-256 digest of the old asset becomes the digest of the new asset.
+  The digest has no `sha256:` prefix, so `bump` replaces both a bare digest and one with the prefix.
+
+The replacement is plain text, so it works in a file of any type.
+A full download URL or a 64-digit digest does not match other text by accident.
+A file holds a URL only where the URL is not the start of a longer one, such as the URL of a `.sig` file.
+`bump` never replaces a version or a tag on its own, because a short string like that can match other text.
+If the file also needs the version, derive it from the URL.
+
+These rules apply to a table with `rewrite`:
+
+- Each pattern in `assets` must match exactly one asset of the release in use and of the new release, so that `bump` can pair the old and new assets by pattern.
+  `bump` fails otherwise.
+- Before `bump` changes a file, it checks that every file in `rewrite` contains the download URL and the digest of each asset of the release in use.
+  If a file does not, such as when the file builds the URL from pieces or you edited it by hand, `bump` fails, names the file and the missing string, and changes no file of that table, including the pins file.
+- When there is a newer release, `bump` fails if the pins file has no release in use, because `bump` then cannot tell what to replace.
+  Write the first pins file by hand, with the release that the files in `rewrite` hold.
+- `check` also fails if a file in `rewrite` does not contain the download URL and the digest of each asset of the release in use.
+  This is an error, so `check` fails with `--exit-zero` too.
+- `bump` fails if another table also lists a file in `rewrite` and has an asset in use whose download URL or digest contains a string that `bump` would replace, such as the same digest, because `bump` would then change that asset's string too.
+- If writing the pins file or a file in `rewrite` fails, `bump` tries to put back every file as it was.
+- `bump` keeps the line endings of each file in `rewrite`.
+- With `--pr`, `bump` commits the files in `rewrite` and the pins file together.
 
 ## Bumping pinned GitHub releases
 
@@ -106,6 +148,6 @@ jobs:
   Make the action the only step of the job, because the action checks out the default branch into the workspace with the token.
 - Store the token in an environment that only the default branch can deploy to.
   The token needs the Contents `write` and Pull requests `write` permissions.
-  If a pins file is in `.github/workflows`, the token also needs the Workflows `write` permission.
+  If the pins file or a file in `rewrite` is in `.github/workflows`, the token also needs the Workflows `write` permission.
   The action fails when its `token` input is empty.
 - Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.

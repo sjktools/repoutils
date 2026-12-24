@@ -207,4 +207,6 @@ secret = { environment = "release", name = "RELEASE_DEPLOY_KEY" }
 repo = "SonarSource/sonarlint-vscode"
 file = "sonarlint-pins.toml"
 assets = ["sonarlint-vscode-*.vsix"]
+# Other files that hold the pinned assets' download URLs and digests, which `bump` rewrites (default: none).
+rewrite = []
 ```

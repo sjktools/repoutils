@@ -52,11 +52,12 @@ That digest names exactly the image that the action pushed, even if a later run 
 The action takes these steps:
 
 1. It checks its inputs.
-   The image must be on `ghcr.io`, in lowercase, with no tag or digest, and each tag must be one that Docker accepts.
+   The image must be a name on `ghcr.io` that Docker accepts, in lowercase, with no tag or digest, and each tag must be one that Docker accepts.
 2. With `artifact`, it downloads the artifact and loads the archive in it with `docker load`.
 3. It logs in to `ghcr.io` with `docker/login-action`, as `github.actor`, with the `token` input.
 4. It tags the local image with each tag, and pushes each tag.
-5. It reads the digest of the first tag back from the registry with `docker buildx imagetools inspect`, and fails unless it is a `sha256` digest.
+5. It takes the digest that the registry gave for each push, and fails unless every tag has the same `sha256` digest.
+   It never reads a tag back, as another run could move that tag between the push and the read.
 
 It pushes these tags:
 

@@ -90,12 +90,14 @@ runs:
         EXTRA_TAG: ${{ inputs.extra-tag }}
       run: |
         image=${IMAGE:-ghcr.io/${REPOSITORY,,}}
-        case "$image" in
-          ghcr.io/*) ;;
-          *) echo "::error::image must be on ghcr.io, not $image."; exit 1 ;;
-        esac
-        if [[ "$image" == *[A-Z]* || "$image" == *:* || "$image" == *@* ]]; then
-          echo "::error::image must be lowercase, with no tag or digest, not $image."
+        # Docker's rule for a repository name, in lowercase, with no tag or digest.
+        component='[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*'
+        if ! [[ "$image" =~ ^ghcr\.io(/$component)+$ ]]; then
+          echo "::error::image must be a lowercase name on ghcr.io, with no tag or digest, not $image."
+          exit 1
+        fi
+        if [[ "$LOCAL_IMAGE" == *$'\n'* ]]; then
+          echo "::error::local-image must be one line."
           exit 1
         fi
         if [ -z "$LOCAL_IMAGE" ] && [ -z "$ARTIFACT" ]; then
@@ -127,9 +129,9 @@ runs:
         done
         echo "image=$image" >> "$GITHUB_OUTPUT"
         {
-          echo "tags<<EOF"
+          echo "tags<<-EOF-"
           printf '%s\n' "${tags[@]}"
-          echo "EOF"
+          echo "-EOF-"
         } >> "$GITHUB_OUTPUT"
 
     # Without a run ID, no token, so the artifact comes from this run without
@@ -187,24 +189,31 @@ runs:
       run: |
         mapfile -t tags <<< "$TAGS"
         pushed=()
+        digest=""
         for tag in "${tags[@]}"; do
           docker tag "$LOCAL" "$IMAGE:$tag"
-          docker push "$IMAGE:$tag"
+          output=$(docker push "$IMAGE:$tag")
+          echo "$output"
+          # The registry's digest for this push, from the line
+          # "<tag>: digest: sha256:<hex> size: <bytes>", rather than the local
+          # image's ID or a later read of a tag that another run could move.
+          tag_digest=$(sed -n -E 's/^.*: digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p' <<< "$output")
+          if ! [[ "$tag_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::docker push gave no digest for $IMAGE:$tag."
+            exit 1
+          fi
+          if [ -n "$digest" ] && [ "$tag_digest" != "$digest" ]; then
+            echo "::error::$IMAGE:$tag was pushed as $tag_digest, but ${pushed[0]} as $digest."
+            exit 1
+          fi
+          digest=$tag_digest
           pushed+=("$IMAGE:$tag")
         done
-        # Read the digest back from the registry, which is what a pull by
-        # digest gets, rather than trusting the local image's ID.
-        digest=$(docker buildx imagetools inspect "${pushed[0]}" --format '{{json .Manifest}}' |
-          python3 -I -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
-        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "::error::The registry gave $digest, not a sha256 digest."
-          exit 1
-        fi
         echo "Pushed $IMAGE@$digest"
         {
           echo "digest=$digest"
           echo "ref=$IMAGE@$digest"
-          echo "tags<<EOF"
+          echo "tags<<-EOF-"
           printf '%s\n' "${pushed[@]}"
-          echo "EOF"
+          echo "-EOF-"
         } >> "$GITHUB_OUTPUT"

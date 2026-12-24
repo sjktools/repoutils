@@ -532,6 +532,11 @@ def test_workflows_must_set_empty_permissions(tmp_path: Path) -> None:
         "`.github/workflows/fix.yml` has no top-level `permissions: {}`, so a job without its own `permissions`"
         " gets the repository's default `GITHUB_TOKEN` permissions."
     ]
+    # fix.yml is no longer standard when omitted, but every workflow must still set it.
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"fix.yml"}))) == [
+        "`.github/workflows/fix.yml` has no top-level `permissions: {}`, so a job without its own `permissions`"
+        " gets the repository's default `GITHUB_TOKEN` permissions."
+    ]
 
 
 MISSING_PERMISSIONS = (

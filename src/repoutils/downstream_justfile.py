@@ -9,13 +9,14 @@ reports what changed and any remaining `check-justfile` problems.
 Stdlib-only, like every repoutils module."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from repoutils import config
 from repoutils.commands import check_justfile
 from repoutils.commands.requirements_min_versions import normalize_package_name
-from repoutils.justfile_standard import RECIPES, Recipe
+from repoutils.justfile_standard import RECIPES, VARIABLE, VARIABLE_TEXT, Recipe
 
 # The names `just` looks for in a directory, in any case.
 JUSTFILE_NAMES = ("justfile", ".justfile")
@@ -46,10 +47,6 @@ class _Block:
     header_start: int
     header_end: int
     end_line: int
-    quiet: bool
-    has_attributes: bool
-    params: str
-    deps: str
 
 
 def applies(package: str) -> bool:
@@ -147,7 +144,6 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
     i = 0
     total = len(lines)
     pending_start: int | None = None
-    has_attributes = False
     open_quote: str | None = None
     in_continuation = False
 
@@ -157,34 +153,24 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
             open_quote = _scan_quotes(line, open_quote)
             in_continuation = open_quote is None and line.rstrip().endswith("\\")
             pending_start = None
-            has_attributes = False
             i += 1
             continue
 
         stripped = line.strip()
         if not stripped:
             pending_start = None
-            has_attributes = False
             i += 1
             continue
 
-        if line.startswith("#"):
+        if line.startswith(("#", "[")):
             if pending_start is None:
                 pending_start = i
-            i += 1
-            continue
-
-        if line.startswith("["):
-            if pending_start is None:
-                pending_start = i
-            has_attributes = True
             i += 1
             continue
 
         if not line[0].isspace() and not _DIRECTIVE_RE.match(line):
             match = _HEADER_NAME_RE.match(line)
-            colon = _header_colon(line) if match is not None else None
-            if match is not None and colon is not None:
+            if match is not None and _header_colon(line) is not None:
                 comment_start = pending_start if pending_start is not None else i
                 header_start = i
                 header_end = i + 1
@@ -201,25 +187,8 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
                         cursor += 1
                     else:
                         break
-                quiet = bool(match.group(1))
-                name = match.group(2)
-                params = line[match.end() : colon].strip()
-                deps = line[colon + 1 :]
-                blocks.append(
-                    _Block(
-                        name=name,
-                        comment_start=comment_start,
-                        header_start=header_start,
-                        header_end=header_end,
-                        end_line=end_line,
-                        quiet=quiet,
-                        has_attributes=has_attributes,
-                        params=params,
-                        deps=deps,
-                    )
-                )
+                blocks.append(_Block(match.group(2), comment_start, header_start, header_end, end_line))
                 pending_start = None
-                has_attributes = False
                 i = end_line
                 continue
 
@@ -227,7 +196,6 @@ def _parse_blocks(lines: list[str]) -> list[_Block]:
         open_quote = _scan_quotes(line, None)
         in_continuation = open_quote is None and line.rstrip().endswith("\\")
         pending_start = None
-        has_attributes = False
         i += 1
 
     return blocks
@@ -321,18 +289,32 @@ def _token_name(token: str) -> str:
     return token
 
 
-def _can_replace(block: _Block, lines: list[str], recipe: Recipe) -> bool:
-    """Whether block is an unmodified previous version of recipe that may be safely replaced."""
-    if not recipe.previous_bodies:
+def _head(lines: list[str]) -> list[str]:
+    """The attribute lines and the header line of a recipe's lines, without its comments and body."""
+    return [line.rstrip() for line in lines if line and not line.startswith(("#", " ", "\t"))]
+
+
+def _can_replace(block: _Block, lines: list[str], recipe: Recipe, text: str) -> bool:
+    """Whether block is an unmodified previous version of recipe that may be safely replaced.
+
+    Its attributes and header must be those of text, the recipe's standard text.
+    """
+    if not recipe.previous_bodies or block.header_end != block.header_start + 1:
         return False
-    if block.quiet or block.has_attributes or block.header_end != block.header_start + 1:
-        return False
-    if block.params or block.deps.strip():
+    if _head(lines[block.comment_start : block.header_end]) != _head(text.split("\n")):
         return False
     body_lines = tuple(line.strip() for line in lines[block.header_end : block.end_line] if line.strip())
     if body_lines and body_lines[0].startswith("#!"):
         return False
     return body_lines in recipe.previous_bodies
+
+
+def _append(lines: list[str], new_lines: Sequence[str]) -> list[str]:
+    """Return lines with new_lines at the end, after one blank line, dropping blank lines at the end of lines."""
+    trimmed = list(lines)
+    while trimmed and not trimmed[-1].strip():
+        trimmed.pop()
+    return [*trimmed, "", *new_lines] if trimmed else list(new_lines)
 
 
 def _insert_recipe(lines: list[str], blocks: list[_Block], recipe: Recipe, text: str) -> list[str]:
@@ -361,12 +343,20 @@ def _insert_recipe(lines: list[str], blocks: list[_Block], recipe: Recipe, text:
             insert.insert(0, "")
         return lines[:pos] + insert + lines[pos:]
 
-    trimmed = list(lines)
-    while trimmed and not trimmed[-1].strip():
-        trimmed.pop()
-    if trimmed:
-        return [*trimmed, "", *new_lines]
-    return new_lines
+    return _append(lines, new_lines)
+
+
+def _insert_variable(lines: list[str]) -> list[str]:
+    """Return lines with the standard repoutils variable before the first recipe, or at the end if there's none."""
+    new_lines = VARIABLE_TEXT.rstrip("\n").split("\n")
+    blocks = _parse_blocks(lines)
+    if not blocks:
+        return _append(lines, new_lines)
+    pos = blocks[0].comment_start
+    insert = [*new_lines, ""]
+    if pos > 0 and lines[pos - 1].strip():
+        insert.insert(0, "")
+    return lines[:pos] + insert + lines[pos:]
 
 
 def _add_dependencies(header: str, recipe: Recipe, missing: list[str]) -> str:
@@ -447,26 +437,33 @@ def sync(directory: Path, package: str, *, just: str = "just") -> Result:
     outdated = [recipe for recipe in missing if justfile.resolve(recipe.name)]
     absent = [recipe for recipe in missing if not justfile.resolve(recipe.name)]
 
-    # 1. Replace unmodified outdated standard recipes.
+    # 1. Add the repoutils variable before the first recipe.
+    if VARIABLE not in justfile.variables:
+        lines = _insert_variable(lines)
+        changes.append(f"- `{rel}`: add `{VARIABLE}` variable")
+
+    # 2. Replace unmodified outdated standard recipes.
     for recipe in outdated:
         blocks_by_name = {block.name: block for block in _parse_blocks(lines)}
         block = blocks_by_name.get(recipe.name)
-        if block is not None and _can_replace(block, lines, recipe):
-            replacement = settings.text(recipe).rstrip("\n").split("\n")
-            if block.comment_start < block.header_start:
-                # Keep the recipe's own comment, which may say more than the standard one.
+        text = settings.text(recipe)
+        if block is not None and _can_replace(block, lines, recipe, text):
+            replacement = text.rstrip("\n").split("\n")
+            # Keep the recipe's own comment, which may say more than the standard one.
+            comment = [line for line in lines[block.comment_start : block.header_start] if line.startswith("#")]
+            if comment:
                 while replacement[0].startswith("#"):
                     replacement.pop(0)
-            lines = lines[: block.header_start] + replacement + lines[block.end_line :]
+            lines = lines[: block.comment_start] + comment + replacement + lines[block.end_line :]
             changes.append(f"- `{rel}`: update `{recipe.name}` recipe")
 
-    # 2. Add missing standard recipes in RECIPES order.
+    # 3. Add missing standard recipes in RECIPES order.
     for recipe in absent:
         blocks = _parse_blocks(lines)
         lines = _insert_recipe(lines, blocks, recipe, settings.text(recipe))
         changes.append(f"- `{rel}`: add `{recipe.name}` recipe")
 
-    # 3. Add missing dependencies to existing aggregate recipes.
+    # 4. Add missing dependencies to existing aggregate recipes.
     for recipe in settings.standard():
         if not justfile.resolve(recipe.name):
             continue

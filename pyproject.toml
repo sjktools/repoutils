@@ -97,33 +97,35 @@ include = ["*.py"]
 regex = '^\s*if (typing\.)?TYPE_CHECKING\b'
 name = "if TYPE_CHECKING:"
 
-# A comment, not text inside a one-line string: only whole string literals
-# come before the #. ruff reads noqa case-insensitively, and a bare one too.
+# A comment, not text inside a one-line string: only whole string literals,
+# triple-quoted ones too, come before the #. The repetition is possessive, so a
+# triple-quoted literal can't be read again as short ones. ruff reads noqa case-insensitively, and a bare one too.
 # It also reads one after a later # in the comment, as in
 # `# type: ignore # noqa`.
 [[tool.repoutils.added-strings.strings]]
-regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:noqa)\b'''
+regex = '''^(?:[^"'#]|"{3}(?:[^"\\]|\\.|"(?!""))*"{3}|'{3}(?:[^'\\]|\\.|'(?!''))*'{3}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*+#(?:.*#)?\s*(?i:noqa)\b'''
 name = "# noqa"
 
 # The same kind of comment. mypy also reads `# type: ignore` after a later #.
 [[tool.repoutils.added-strings.strings]]
-regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*type:\s*ignore\b'''
+regex = '''^(?:[^"'#]|"{3}(?:[^"\\]|\\.|"(?!""))*"{3}|'{3}(?:[^'\\]|\\.|'(?!''))*'{3}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*+#(?:.*#)?\s*type:\s*ignore\b'''
 name = "# type: ignore"
 
-# coverage.py's default exclusions, which also allow no colon, no spaces and
-# upper case, as in `#pragma:nocover` or `# PRAGMA NO COVER`.
+# coverage.py's default exclusions, which also allow no colon, no spaces, upper
+# case and a longer word, as in `#pragma:nocover`, `# PRAGMA NO COVER` or
+# `# pragma: no coverage`.
 [[tool.repoutils.added-strings.strings]]
-regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:cover)\b'''
+regex = '''^(?:[^"'#]|"{3}(?:[^"\\]|\\.|"(?!""))*"{3}|'{3}(?:[^'\\]|\\.|'(?!''))*'{3}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*+#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:cover)'''
 name = "# pragma: no cover"
 
 [[tool.repoutils.added-strings.strings]]
-regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:branch)\b'''
+regex = '''^(?:[^"'#]|"{3}(?:[^"\\]|\\.|"(?!""))*"{3}|'{3}(?:[^'\\]|\\.|'(?!''))*'{3}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*+#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:branch)'''
 name = "# pragma: no branch"
 
-# mypy's inline configuration, which turns checks off for the whole file. It's
-# a comment on a line of its own.
+# mypy's inline configuration, which turns checks off for the whole file. mypy
+# reads it only from a line that starts with exactly `# mypy: `.
 [[tool.repoutils.added-strings.strings]]
-regex = '^\s*#\s*mypy:'
+regex = '^# mypy: '
 name = "# mypy:"
 
 # The repository settings `repoutils repo-settings` checks or changes.

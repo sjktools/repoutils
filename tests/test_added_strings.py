@@ -459,6 +459,7 @@ class OwnConfigTests(TestCase):
             "import x  # type: ignore # noqa: F401",
             "import x  # this mentions # noqa and more",
             'x = 1  # see "# noqa" docs',
+            'x = """one "quote"""  # noqa: E501',
         ):
             with self.subTest(line):
                 self.assertTrue(self.noqa.matches(line))
@@ -467,6 +468,8 @@ class OwnConfigTests(TestCase):
             "x = '# noqa'",
             'x = "a \\" # noqa"',
             '"""Docs that mention # noqa."""',
+            'x = """one "quote # noqa end"""',
+            "x = '''one 'quote # noqa end'''",
             "x = 1  # see noqa docs",
             "# noqanot",
         ):
@@ -480,6 +483,7 @@ class OwnConfigTests(TestCase):
             "x = f()  #type:ignore",
             'x = "a#b"  # type: ignore',
             "x = f()  # noqa: E501 # type: ignore",
+            'x = """one "quote"""  # type: ignore',
         ):
             with self.subTest(line):
                 self.assertTrue(self.type_ignore.matches(line))
@@ -487,6 +491,7 @@ class OwnConfigTests(TestCase):
             'x = "# type: ignore"',
             "x = '# type: ignore[misc]'",
             '"""Docs that mention # type: ignore."""',
+            'x = """one "quote # type: ignore end"""',
             "x = 1  # see type ignore docs",
             "x = f()  # type: ignored",
             "x = f()  # pyright: ignore",
@@ -502,6 +507,8 @@ class OwnConfigTests(TestCase):
             "if x:  # PRAGMA NO COVER",
             'x = "a#b"  # pragma: no cover',
             "x = 1  # noqa: E501 # pragma: no cover",
+            "if x:  # pragma: no coverage",
+            'x = """one "quote"""  # pragma: no cover',
         ):
             with self.subTest(line):
                 self.assertTrue(self.no_cover.matches(line))
@@ -509,23 +516,40 @@ class OwnConfigTests(TestCase):
             'x = "# pragma: no cover"',
             '"""Docs that mention # pragma: no cover."""',
             "if x:  # pragma: no branch",
-            "if x:  # pragma: no coverage",
+            'x = """one "quote # pragma: no cover end"""',
         ):
             with self.subTest(line):
                 self.assertFalse(self.no_cover.matches(line))
 
     def test_pragma_no_branch(self) -> None:
-        for line in ("if x:  # pragma: no branch", "while x:  #pragma:nobranch", "if x:  # PRAGMA NO BRANCH"):
+        for line in (
+            "if x:  # pragma: no branch",
+            "while x:  #pragma:nobranch",
+            "if x:  # PRAGMA NO BRANCH",
+            "if x:  # pragma: no branches",
+            'x = """one "quote"""  # pragma: no branch',
+        ):
             with self.subTest(line):
                 self.assertTrue(self.no_branch.matches(line))
-        for line in ("x = '# pragma: no branch'", "if x:  # pragma: no cover", "if x:  # pragma: no branches"):
+        for line in (
+            "x = '# pragma: no branch'",
+            "if x:  # pragma: no cover",
+            'x = """one "quote # pragma: no branch end"""',
+        ):
             with self.subTest(line):
                 self.assertFalse(self.no_branch.matches(line))
 
     def test_mypy_directive(self) -> None:
-        for line in ("# mypy: ignore-errors", "    # mypy: disable-error-code=misc", "#mypy:strict"):
+        for line in ("# mypy: ignore-errors", "# mypy: disable-error-code=misc"):
             with self.subTest(line):
                 self.assertTrue(self.mypy_directive.matches(line))
-        for line in ('x = "# mypy: ignore-errors"', "x = 1  # mypy: ignore-errors", "# see mypy: docs"):
+        for line in (
+            'x = "# mypy: ignore-errors"',
+            "x = 1  # mypy: ignore-errors",
+            "    # mypy: ignore-errors",
+            "#mypy: strict",
+            "# mypy:strict",
+            "# see mypy: docs",
+        ):
             with self.subTest(line):
                 self.assertFalse(self.mypy_directive.matches(line))

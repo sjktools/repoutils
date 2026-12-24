@@ -341,6 +341,7 @@ With `--pr`, `bump-version`, `dependabot-uv bump`, `github-releases bump`, `just
 `downstream bump --pr` also needs the Contents `read` permission, to compare a pull request with its base branch.
 On each private downstream repository, it also needs the Issues `read` permission, to find the upgrade issues that a release's pull request closes.
 `downstream upgrade-issues` needs the Issues `write` permission on each downstream repository (with `--list`, the Issues `read` permission), and the Variables `read` permission on the upstream repository, unless you pass `--repositories`.
+Without `--list`, it also reads the latest release of the upstream repository, which needs the Contents `read` permission on it if it is private.
 Their `git push` to `origin` uses Git's own credentials, which need the Contents `write` permission.
 A push that changes a workflow file also needs the Workflows `write` permission.
 

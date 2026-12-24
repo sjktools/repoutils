@@ -32,8 +32,11 @@ class FakeGitHub:
         unlabelled: frozenset[str] = frozenset(),
         unlabellable: frozenset[str] = frozenset(),
         refusing: frozenset[str] = frozenset(),
+        release: str | None = None,
     ) -> None:
         self.variable = variable
+        # The tag of the upstream's latest release, if it has one.
+        self.release = release
         self.labels = labels if labels is not None else {"d/one": {LABEL}, "d/two": {LABEL}}
         self.issues = issues if issues is not None else {}
         # Repositories whose every request fails.
@@ -57,6 +60,11 @@ class FakeGitHub:
             if self.variable is None:
                 raise http_error(url, 404)
             return {"name": "DOWNSTREAM_REPOS", "value": self.variable}
+        if path == f"{UPSTREAM}/releases/latest":
+            assert method == "GET"
+            if self.release is None:
+                raise http_error(url, 404)
+            return {"tag_name": self.release}
         owner, name, rest = path.split("/", 2)
         repo = f"{owner}/{name}"
         if repo in self.failing:
@@ -206,7 +214,7 @@ def test_label_refused(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     captured = capsys.readouterr()
     assert (
         "d/one failed: GitHub created https://github.com/d/one/issues/9 without the label upgrade:up, "
-        "and refused to add it (HTTP 403)"
+        'and refused to add it (HTTP 403: {"message": "error"}), so `downstream bump`'
     ) in captured.err
     assert captured.out == "https://github.com/d/two/issues/9 (created)\n"
 
@@ -277,3 +285,43 @@ def test_list_label_check_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.
 
 def test_title() -> None:
     assert downstream_issues.title("owner/name") == "Tracking issue for next upgrade of name"
+    assert (
+        downstream_issues.title("owner/name", "1.2.3")
+        == "Tracking issue for next upgrade of name (next version after 1.2.3)"
+    )
+
+
+def test_title_names_latest_release(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, variable="d/one", release="v0.6.7")
+    assert downstream.run(["upgrade-issues"]) == 0
+    title = "Tracking issue for next upgrade of up (next version after 0.6.7)"
+    assert fake.changes == [("POST", "d/one/issues", {"title": title, "labels": [LABEL]})]
+    assert capsys.readouterr().out == "https://github.com/d/one/issues/9 (created)\n"
+
+
+def test_list_reads_no_release(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, variable="d/one", issues={"d/one": [{"number": 1, "labels": [LABEL]}]})
+    request = fake.request
+
+    def no_release(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        assert "/releases/" not in url
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", no_release)
+    assert downstream.run(["upgrade-issues", "--list"]) == 0
+    assert capsys.readouterr().out == "https://github.com/d/one/issues/1\n"
+
+
+def test_release_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, variable="d/one")
+    request = fake.request
+
+    def release_forbidden(method: str, url: str, token: str, *, json_body: object = None) -> Any:
+        if "/releases/" in url:
+            raise http_error(url, 403)
+        return request(method, url, token, json_body=json_body)
+
+    monkeypatch.setattr(github, "request", release_forbidden)
+    assert downstream.run(["upgrade-issues"]) == 1
+    assert fake.changes == []
+    assert "HTTP 403" in capsys.readouterr().err

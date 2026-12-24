@@ -177,10 +177,13 @@ Run `repoutils downstream upgrade-issues` in the checkout of the upstream projec
 For each repository that the `DOWNSTREAM_REPOS` Actions variable of the upstream repository names, the command does the following:
 
 - It creates the label `upgrade:<name>` if the repository does not have it.
-- It creates an issue with the label, titled `Tracking issue for next upgrade of <name>`, if no issue with the label is open.
+- It creates an issue with the label, titled `Tracking issue for next upgrade of <name> (next version after <version>)`, if no issue with the label is open.
+  `<version>` is the tag of the latest GitHub release of the upstream repository, without a leading `v`, because the next release can bump any part of the version.
+  If the upstream repository has no release, the title ends after `<name>`.
   GitHub can create the issue without the label, even when the token has the Issues `write` permission.
   The command then adds the label to the issue.
   If GitHub refuses that too, or drops the label again, the command fails for that repository, so add the label by hand.
+  The error includes the response from GitHub, which can name a missing permission.
 - It prints the URL of each open issue with the label, followed by `(found)` or `(created)`.
 
 Then add the changes that each downstream project needs to its issue.

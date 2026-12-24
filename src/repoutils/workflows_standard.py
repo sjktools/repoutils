@@ -122,13 +122,13 @@ WORKFLOWS: tuple[Workflow, ...] = (
     Workflow(
         "fix.yml",
         "PR Fixes",
-        ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just"),
+        ("autofix-check", "autofix-merge", "install-gh-actions-lock", "setup-uv-just", "autofix-bundle"),
         jobs=("fix",),
     ),
     Workflow(
         "fix-push.yml",
         "PR Fixes Push",
-        ("autofix-resolve", "push-bundle", "post-comment"),
+        ("autofix-resolve", "push-bundle", "autofix-report", "post-comment"),
         jobs=("resolve", "push", "report"),
     ),
     Workflow(

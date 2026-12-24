@@ -429,25 +429,28 @@ def test_bump_pr_refuses_an_invalid_branch(
 
 
 C = "sha256:" + "c" * 64
-REWRITE_PYPROJECT = PYPROJECT + 'rewrite = ["install/setup.py"]\n'
+REWRITE_PYPROJECT = PYPROJECT + 'rewrite = ["install/setup.py", "install/README"]\n'
 REWRITE_RELEASES = [_release("1.9", "2026-11-10T00:00:00Z", digest=C), _release("1.8", "2026-10-01T00:00:00Z")]
 URL_18 = "https://github.com/up/stream/releases/download/1.8/tool-1.8.vsix"
 URL_19 = "https://github.com/up/stream/releases/download/1.9/tool-1.9.vsix"
-SETUP = f'URL = "{URL_18}"\r\nSHA256 = "{"a" * 64}"\r\nPREFIXED = "{A}"\r\n'
+# The bare version and tag stay as they are.
+SETUP = f'VERSION = "1.8"\r\nURL = "{URL_18}"\r\nSHA256 = "{"a" * 64}"\r\nPREFIXED = "{A}"\r\n'
+README = f"Download {URL_18}, and check its digest is {A}.\n"
 
 
 @pytest.fixture
 def rewriting(cwd: Path) -> Path:
-    """cwd, pinning 1.8, with install/setup.py holding its URL and digest."""
+    """cwd, pinning 1.8, with install/setup.py and install/README holding its URL and digest."""
     (cwd / "pyproject.toml").write_text(REWRITE_PYPROJECT)
     _pin(cwd, "1.8")
     (cwd / "install").mkdir()
     (cwd / "install/setup.py").write_bytes(SETUP.encode())
+    (cwd / "install/README").write_text(README)
     return cwd
 
 
 def test_upstreams_with_rewrite(rewriting: Path) -> None:
-    assert github_releases.upstreams()[0].rewrite == [Path("install/setup.py")]
+    assert github_releases.upstreams()[0].rewrite == [Path("install/setup.py"), Path("install/README")]
 
 
 @pytest.mark.parametrize(
@@ -467,11 +470,14 @@ def test_upstreams_refuses_rewrite(cwd: Path, rewrite: str, error: str) -> None:
 def test_bump_rewrites(rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
     assert github_releases.main("bump", [], now=NOW) == 0
-    assert capsys.readouterr().out == ("tool: bumped pins/tool.toml from 1.8 to 1.9\ntool: rewrote install/setup.py\n")
+    assert capsys.readouterr().out == (
+        "tool: bumped pins/tool.toml from 1.8 to 1.9\ntool: rewrote install/setup.py\ntool: rewrote install/README\n"
+    )
     # The line endings stay, and a prefixed digest is rewritten as well as a bare one.
     assert (rewriting / "install/setup.py").read_bytes().decode() == (
-        f'URL = "{URL_19}"\r\nSHA256 = "{"c" * 64}"\r\nPREFIXED = "{C}"\r\n'
+        f'VERSION = "1.8"\r\nURL = "{URL_19}"\r\nSHA256 = "{"c" * 64}"\r\nPREFIXED = "{C}"\r\n'
     )
+    assert (rewriting / "install/README").read_text() == f"Download {URL_19}, and check its digest is {C}.\n"
     assert release_pins.read(rewriting / "pins/tool.toml", "up/stream").current == "1.9"
     # The rewritten file holds the new release, so check passes.
     assert github_releases.main("check", [], now=NOW) == 0
@@ -557,7 +563,7 @@ def test_bump_with_rewrite_needs_a_release_in_use(
     assert github_releases.run(["bump"]) == 1
     assert capsys.readouterr().err == (
         "pins/tool.toml has no release in use, so github-releases bump can't tell what to replace in "
-        "install/setup.py; pin the release they hold by hand first\n"
+        "install/setup.py, install/README; pin the release they hold by hand first\n"
     )
     assert not (rewriting / "pins/tool.toml").exists()
 
@@ -568,15 +574,60 @@ def test_bump_pr_commits_the_rewritten_files(
     (project / "pyproject.toml").write_text(REWRITE_PYPROJECT)
     (project / "install").mkdir()
     (project / "install/setup.py").write_bytes(SETUP.encode())
+    (project / "install/README").write_text(README)
     _git(project, "add", "--all")
     _git(project, "commit", "--quiet", "--message", "rewrite")
     fake = _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
     assert github_releases.main("bump", [], repo="o/r", pr=True, now=NOW) == 0
     assert (
-        "Pins 1 asset(s) in `pins/tool.toml`, and rewrites their URLs and digests in `install/setup.py`.\n\n"
-        in (fake.created[0]["body"])
-    )
+        "Pins 1 asset(s) in `pins/tool.toml`, and rewrites their URLs and digests in `install/setup.py`, "
+        "`install/README`.\n\n"
+    ) in fake.created[0]["body"]
     branch = "origin/github-releases/tool/1.9"
     assert _git(project, "rev-list", "--count", f"main..{branch}") == "1"
-    assert _git(project, "diff", "--name-only", "main", branch).splitlines() == ["install/setup.py", "pins/tool.toml"]
+    assert _git(project, "diff", "--name-only", "main", branch).splitlines() == [
+        "install/README",
+        "install/setup.py",
+        "pins/tool.toml",
+    ]
     assert URL_19 in _git(project, "show", f"{branch}:install/setup.py")
+
+
+def _two_asset_release(tool: str, notes: str) -> dict[str, Any]:
+    release = _release("1.9", "2026-11-10T00:00:00Z")
+    return {**release, "assets": [{"name": "tool-1.9.vsix", "digest": tool}, {"name": "notes.txt", "digest": notes}]}
+
+
+def _pin_two_assets(root: Path, tool: str, notes: str) -> None:
+    (root / "pyproject.toml").write_text(REWRITE_PYPROJECT.replace('["tool-*.vsix"]', '["tool-*.vsix", "notes.txt"]'))
+    pins = release_pins.Pins("up/stream")
+    release_pins.add(pins, "1.8", {"tool-1.8.vsix": tool, "notes.txt": notes})
+    (root / "pins/tool.toml").write_text(release_pins.render(pins))
+
+
+NOTES_18 = "https://github.com/up/stream/releases/download/1.8/notes.txt"
+
+
+def test_bump_replaces_in_one_pass(rewriting: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The new tool digest is the old notes digest, which a second pass would replace again.
+    _pin_two_assets(rewriting, A, B)
+    for name in ("setup.py", "README"):
+        (rewriting / "install" / name).write_text(f"{URL_18}\n{A}\n{B}\n{NOTES_18}\n")
+    _install(monkeypatch, FakeGitHub([_two_asset_release(B, C), REWRITE_RELEASES[1]]))
+    assert github_releases.main("bump", [], now=NOW) == 0
+    assert (rewriting / "install/README").read_text() == (f"{URL_19}\n{B}\n{C}\n{NOTES_18.replace('1.8', '1.9')}\n")
+
+
+def test_bump_refuses_an_ambiguous_digest(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pin_two_assets(rewriting, A, A)
+    for name in ("setup.py", "README"):
+        (rewriting / "install" / name).write_text(f"{URL_18}\n{A}\n{NOTES_18}\n")
+    _install(monkeypatch, FakeGitHub([_two_asset_release(B, C), REWRITE_RELEASES[1]]))
+    monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    assert github_releases.run(["bump"]) == 1
+    assert capsys.readouterr().err == (
+        f"Two assets of release 1.8 in pins/tool.toml have the digest {'a' * 64}, but their assets in release 1.9 "
+        "don't, so github-releases bump can't tell which digest replaces it\n"
+    )

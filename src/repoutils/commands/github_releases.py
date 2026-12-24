@@ -203,12 +203,12 @@ def rewritten(upstream: Upstream, pins: release_pins.Pins) -> dict[Path, str]:
     return texts
 
 
-def _replacements(
-    upstream: Upstream, pins: release_pins.Pins, tag: str, digests: dict[str, str]
-) -> list[tuple[str, str]]:
+def _replacements(upstream: Upstream, pins: release_pins.Pins, tag: str, digests: dict[str, str]) -> dict[str, str]:
     """The strings that bumping pins to release tag, with digests, replaces in
-    upstream's ``rewrite`` files, as (old, new) pairs: each asset's download URL
-    and hexadecimal digest, with old and new assets paired by pattern."""
+    upstream's ``rewrite`` files, as old to new: each asset's download URL and
+    hexadecimal digest, with old and new assets paired by pattern. Raises
+    RuntimeError if two old assets have the same digest but new ones don't,
+    as bump then can't tell which new digest replaces it."""
     if pins.current is None:
         raise RuntimeError(
             f"{upstream.file} has no release in use, so {SECTION} bump can't tell what to replace in "
@@ -217,13 +217,25 @@ def _replacements(
     old_assets = pins.releases[pins.current]
     old = _by_pattern(upstream, list(old_assets), f"Release {pins.current} in {upstream.file}")
     new = _by_pattern(upstream, list(digests), f"Release {tag} of {upstream.repo}")
-    replacements: list[tuple[str, str]] = []
+    replacements: dict[str, str] = {}
     for pattern in upstream.assets:
-        replacements += [
-            (download_url(upstream.repo, pins.current, old[pattern]), download_url(upstream.repo, tag, new[pattern])),
-            (_hex(old_assets[old[pattern]]), _hex(digests[new[pattern]])),
-        ]
+        replacements[download_url(upstream.repo, pins.current, old[pattern])] = download_url(
+            upstream.repo, tag, new[pattern]
+        )
+        old_hex, new_hex = _hex(old_assets[old[pattern]]), _hex(digests[new[pattern]])
+        if replacements.setdefault(old_hex, new_hex) != new_hex:
+            raise RuntimeError(
+                f"Two assets of release {pins.current} in {upstream.file} have the digest {old_hex}, but their "
+                f"assets in release {tag} don't, so {SECTION} bump can't tell which digest replaces it"
+            )
     return replacements
+
+
+def _replace(text: str, replacements: dict[str, str]) -> str:
+    """text, with every old string in replacements replaced by its new one in
+    one pass, so a new string that equals another old one isn't replaced again."""
+    pattern = "|".join(re.escape(old) for old in sorted(replacements, key=len, reverse=True))
+    return re.sub(pattern, lambda match: replacements[match.group()], text)
 
 
 def _describe(upstream: Upstream, release: Release) -> str:
@@ -269,7 +281,7 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
     digests = assets(upstream, release)
     # Checked before changing anything, so a file that can't be rewritten leaves the pins file as it is too.
     texts = rewritten(upstream, found.pins)
-    replacements = _replacements(upstream, found.pins, release.tag, digests) if texts else []
+    replacements = _replacements(upstream, found.pins, release.tag, digests) if texts else {}
     branch, base = f"{BRANCH_PREFIX}{upstream.name}/{release.tag}", ""
     if pr:
         if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):
@@ -280,9 +292,7 @@ def bump(upstream: Upstream, token: str, now: datetime, *, root: Path, repo: str
     upstream.file.parent.mkdir(parents=True, exist_ok=True)
     text_files.write(upstream.file, release_pins.render(found.pins))
     for rewritten_file, text in texts.items():
-        for old, new in replacements:
-            text = text.replace(old, new)
-        text_files.write(rewritten_file, text)
+        text_files.write(rewritten_file, _replace(text, replacements))
     change = f"from {previous} to {release.tag}" if previous else f"to {release.tag}"
     print(f"{upstream.name}: bumped {upstream.file} {change}")
     for rewritten_file in texts:

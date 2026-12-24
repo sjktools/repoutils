@@ -73,7 +73,7 @@ assets = ["project_*_amd64.deb"]
 rewrite = ["install/setup.py"]
 ```
 
-When `bump` moves the table to a newer release, it replaces these strings in each file in `rewrite`, for each asset:
+When `bump` moves the table to a newer release, it replaces these strings in each file in `rewrite`, for each asset, all in one pass:
 
 - The download URL of the old asset, `https://github.com/<repo>/releases/download/<old tag>/<old name>`, becomes the download URL of the new asset.
 - The hexadecimal SHA-256 digest of the old asset becomes the digest of the new asset.
@@ -90,11 +90,11 @@ These rules apply to a table with `rewrite`:
   `bump` fails otherwise.
 - Before `bump` changes a file, it checks that every file in `rewrite` contains the download URL and the digest of each asset of the release in use.
   If a file does not, such as when the file builds the URL from pieces or you edited it by hand, `bump` fails, names the file and the missing string, and changes no file of that table, including the pins file.
-- `bump` fails if the pins file has no release in use, because `bump` then cannot tell what to replace.
+- When there is a newer release, `bump` fails if the pins file has no release in use, because `bump` then cannot tell what to replace.
   Write the first pins file by hand, with the release that the files in `rewrite` hold.
 - `check` also fails if a file in `rewrite` does not contain the download URL and the digest of each asset of the release in use.
   This is an error, so `check` fails with `--exit-zero` too.
-- `bump` keeps the line endings of each file.
+- `bump` keeps the line endings of each file in `rewrite`.
 - With `--pr`, `bump` commits the files in `rewrite` and the pins file together.
 
 ## Bumping pinned GitHub releases

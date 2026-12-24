@@ -18,9 +18,9 @@ inputs:
   token:
     description: >-
       A token with Issues write on each downstream, which creates the label
-      and the issue (with list, Issues read). It also reads this repository's
-      latest release, for the issue's title, which needs Contents read if the
-      repository is private.
+      and the issue (with list, Issues read). Without list, it also reads
+      this repository's latest release, for the issue's title, which needs
+      Contents read if the repository is private.
     required: true
   list:
     description: Whether to create nothing, and only list the open upgrade issues ("true" or "false").

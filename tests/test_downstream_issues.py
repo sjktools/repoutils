@@ -33,10 +33,13 @@ class FakeGitHub:
         unlabellable: frozenset[str] = frozenset(),
         refusing: frozenset[str] = frozenset(),
         release: str | None = None,
+        unreadable_upstream: bool = False,
     ) -> None:
         self.variable = variable
         # The tag of the upstream's latest release, if it has one.
         self.release = release
+        # Whether GitHub answers 404 for the upstream, as for a private one the token can't read.
+        self.unreadable_upstream = unreadable_upstream
         self.labels = labels if labels is not None else {"d/one": {LABEL}, "d/two": {LABEL}}
         self.issues = issues if issues is not None else {}
         # Repositories whose every request fails.
@@ -65,6 +68,11 @@ class FakeGitHub:
             if self.release is None:
                 raise http_error(url, 404)
             return {"tag_name": self.release}
+        if path == UPSTREAM:
+            assert method == "GET"
+            if self.unreadable_upstream:
+                raise http_error(url, 404)
+            return {"full_name": UPSTREAM}
         owner, name, rest = path.split("/", 2)
         repo = f"{owner}/{name}"
         if repo in self.failing:
@@ -310,6 +318,13 @@ def test_list_reads_no_release(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     monkeypatch.setattr(github, "request", no_release)
     assert downstream.run(["upgrade-issues", "--list"]) == 0
     assert capsys.readouterr().out == "https://github.com/d/one/issues/1\n"
+
+
+def test_unreadable_upstream(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeGitHub(monkeypatch, variable="d/one", unreadable_upstream=True)
+    assert downstream.run(["upgrade-issues"]) == 1
+    assert fake.changes == []
+    assert "HTTP 404" in capsys.readouterr().err
 
 
 def test_release_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

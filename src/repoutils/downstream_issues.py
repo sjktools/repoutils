@@ -43,9 +43,13 @@ def title(upstream: str, current: str | None = None) -> str:
 
 def latest_release(upstream: str, token: str) -> str | None:
     """The version of upstream's latest GitHub release, its tag without a
-    leading v, or None if it has none."""
-    found: dict[str, Any] | None = github.get_or_none(f"{github.API_URL}/repos/{upstream}/releases/latest", token)
+    leading v, or None if it has none. GitHub also answers 404 when the
+    token can't read upstream, so then it reads upstream itself, which
+    raises instead."""
+    url = f"{github.API_URL}/repos/{upstream}"
+    found: dict[str, Any] | None = github.get_or_none(f"{url}/releases/latest", token)
     if found is None:
+        github.request("GET", url, token)
         return None
     return str(found["tag_name"]).removeprefix("v")
 

@@ -159,7 +159,6 @@ jobs:
       - name: Comment self-test report on PR
         uses: $/.github/actions/post-comment
         with:
-          pr: ${{ github.event.pull_request.number }}
           body: ${{ runner.temp }}/self-test-report.md
           name: self-test-claude.yml
           hide-previous: "true"

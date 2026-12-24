@@ -97,12 +97,22 @@ runs:
           exit 1
         fi
 
+    # A fresh directory for each run of the action, so a second run in the
+    # same job can't post a file that an earlier run's artifact left there.
+    - name: Make the download directory
+      id: download-dir
+      if: inputs.post == 'true' && inputs.artifact != ''
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/post-comment"
+        echo "path=$(mktemp -d "$RUNNER_TEMP/post-comment/XXXXXX")" >> "$GITHUB_OUTPUT"
+
     - name: Download the report
       if: inputs.post == 'true' && inputs.artifact != ''
       uses: actions/download-artifact@v8.0.2
       with:
         name: ${{ inputs.artifact }}
-        path: ${{ runner.temp }}/post-comment/${{ inputs.name }}
+        path: ${{ steps.download-dir.outputs.path }}
 
     - name: Post the comment
       if: inputs.post == 'true'
@@ -113,7 +123,7 @@ runs:
         COMMIT: ${{ inputs.commit }}
         ARTIFACT: ${{ inputs.artifact }}
         BODY: ${{ inputs.body }}
-        DOWNLOADED: ${{ runner.temp }}/post-comment/${{ inputs.name }}
+        DOWNLOADED: ${{ steps.download-dir.outputs.path }}
         NAME: ${{ inputs.name }}
         UPDATE_ONLY: ${{ inputs.update-only }}
         HIDE_PREVIOUS: ${{ inputs.hide-previous }}

@@ -14,14 +14,16 @@ on:
     types: [submitted]
   # Self-test: a PR that changes this workflow runs its own copy of it, so the
   # change can be checked before it reaches main. The claude-code action runs
-  # Claude and the claude-self-test-prompt action gives its prompt, so a change
-  # to either runs it too.
+  # Claude, and the claude-self-test-prompt and claude-self-test-report actions
+  # give its prompt and its report, so a change to any of them runs it too.
   pull_request:
     paths:
       - '.github/workflows/claude-code-review.yml'
       - '.github/actions/claude-code/**'
       - '.github/actions/claude-self-test-prompt/**'
+      - '.github/actions/claude-self-test-report/**'
       - 'src/repoutils/commands/claude_self_test_prompt.py'
+      - 'src/repoutils/commands/claude_self_test_report.py'
 
 # A new push supersedes a running self-test, so only the latest report is posted.
 # This is set on the workflow rather than the job, so a superseded run's later
@@ -119,30 +121,22 @@ jobs:
           # Without a prompt, Claude does what the comment that tagged it asks.
           prompt: ${{ steps.self-test-prompt.outputs.prompt }}
 
+      # Reads Claude's report, or says it gave none, under a heading.
       - name: Extract self-test report
         id: self-test-report
         if: always() && github.event_name == 'pull_request'
-        env:
-          EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/self-test-report.md"' EXIT
-          report=$(jq -r '[.[] | select(.type == "result")] | last | .result // empty' "$EXECUTION_FILE" 2>/dev/null || true)
-          if [ -z "$report" ]; then
-            report="Claude produced no report. See the [workflow run]($RUN_URL)."
-          fi
-          report="### Self-test of claude-code-review.yml"$'\n\n'"$report"
-          printf '%s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' "$report" > "$RUNNER_TEMP/self-test-report.md"
-          echo "report=$RUNNER_TEMP/self-test-report.md" >> "$GITHUB_OUTPUT"
+        uses: $/.github/actions/claude-self-test-report
+        with:
+          workflow: claude-code-review.yml
+          execution-file: ${{ steps.claude-review.outputs.execution_file }}
 
       # Posts a new report and hides this workflow's earlier ones as outdated.
       - name: Comment self-test report on PR
-        if: always() && steps.self-test-report.outputs.report != ''
+        if: always() && steps.self-test-report.outputs.report-file != ''
         uses: $/.github/actions/post-comment
         with:
           pr: ${{ github.event.pull_request.number }}
-          body: ${{ steps.self-test-report.outputs.report }}
+          body: ${{ steps.self-test-report.outputs.report-file }}
           name: self-test-claude-code-review.yml
           hide-previous: "true"
 

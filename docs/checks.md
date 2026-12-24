@@ -394,8 +394,8 @@ The list is for information, so it never changes the exit code.
 | `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
 | `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
-| `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |
-| `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |
+| `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `claude-self-test-report`, `post-comment` |
+| `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `claude-self-test-report`, `post-comment` |
 | `bump-uv.yml` | `Bump uv` | `uv-bump`, `uv-bump-push` |
 | `bump-just.yml` | `Bump just` | `just-bump` |
 | `dependabot-merge.yml` | `Dependabot merge` | `dependabot-merge` |

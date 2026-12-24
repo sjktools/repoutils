@@ -578,6 +578,15 @@ def test_claude_self_test_prompt(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Pull request #3\n" in capsys.readouterr().out
 
 
+def test_claude_self_test_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "execution.json"
+    file.write_text('[{"type": "result", "result": "All passed."}]', encoding="utf-8")
+    assert (
+        cli.main(["claude-self-test-report", "--workflow=claude.yml", f"--execution-file={file}", "--run-url=u"]) == 0
+    )
+    assert capsys.readouterr().out == "### Self-test of claude.yml\n\nAll passed.\n"
+
+
 def test_comment_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("/autofix\n\n---\nfooter"))
     assert cli.main(["comment-command", "/autofix"]) == 0

@@ -109,8 +109,11 @@ coverage *args:
         f"""
 # Report coverage of the lines changed since base from an existing coverage.xml (extra args go to diff-cover)
 diff-cover base={BASE} *args:
-    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ base }}}} --branch-coverage {{{{ args }}}}
+    uv run --group dev diff-cover coverage.xml --compare-branch={{{{ quote(base) }}}} --branch-coverage {{{{ args }}}}
 """,
+        previous_bodies=(
+            ("uv run --group dev diff-cover coverage.xml --compare-branch={{ base }} --branch-coverage {{ args }}",),
+        ),
     ),
     _recipe(
         "patch-coverage-post",

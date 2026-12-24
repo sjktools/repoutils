@@ -52,6 +52,10 @@ This page describes what each module of repoutils does, for contributors and cod
   `src/repoutils/toml_merge.py` merges the three versions of a conflicted `pyproject.toml` line by line and allows edits on adjacent lines.
   It accepts the result only if it parses to the same value as a merge of the three parsed files.
   The `autofix-merge` action runs it in `fix.yml`.
+- `src/repoutils/autofix_bundle.py` is `autofix bundle`, which commits a job's changes and bundles its commits for a push job, kept apart from the command for length.
+  The `autofix-bundle` action runs it in `fix.yml`, and the `autofix-relock` and `dependabot-fix` actions run it too.
+- `src/repoutils/autofix_report.py` is `autofix report`, which words the comment that `fix-push.yml`'s `report` job posts, kept apart from the command for length.
+  The `autofix-report` action runs it.
 - `src/repoutils/pull_request.py` commits a change to a new branch, pushes it and opens a PR, for `bump-version --pr` and for `bump --pr` in `dependabot-uv`, `downstream` and `github-releases`.
   `implement-issue` uses only its checks and its PR creation, as it commits with `agent_changes.py`.
 - `src/repoutils/downstream_bump.py` is `downstream bump`, kept apart from the command for length.

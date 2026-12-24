@@ -391,8 +391,8 @@ The list is for information, so it never changes the exit code.
 | File | `name` | Actions |
 | --- | --- | --- |
 | `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `coverage-report`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `setup-uv-just`, `release-tag` with `pypi-publication`, and `take-screenshots` and `post-screenshots` with `screenshots` |
-| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
-| `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
+| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just`, `autofix-bundle` |
+| `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `autofix-report`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
 | `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |
 | `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `post-comment` |

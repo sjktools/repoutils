@@ -33,6 +33,9 @@ also runs. ``autofix resolve`` and ``autofix check-branch`` are the checks the
 two workflows make of the fix run and its PR (see ``repoutils.autofix_runs``),
 and ``autofix merge`` merges the base branch while resolving conflicts in
 lock files and pyproject.toml (see ``repoutils.autofix_merge``).
+``autofix bundle`` commits a job's changes and bundles them for a push job (see
+``repoutils.autofix_bundle``), and ``autofix report`` writes the comment that
+the push workflow's report job posts (see ``repoutils.autofix_report``).
 Stdlib-only, like every repoutils module."""
 
 import argparse
@@ -41,11 +44,19 @@ import re
 import sys
 from pathlib import Path
 
-from repoutils import autofix_merge, autofix_runs, autofix_start, github, workflow_summaries
+from repoutils import (
+    autofix_bundle,
+    autofix_merge,
+    autofix_report,
+    autofix_runs,
+    autofix_start,
+    github,
+    workflow_summaries,
+)
 from repoutils.autofix_start import FIX_WORKFLOW, LOCKFILE_FIX, PUSH_WORKFLOW, Progress, lockfile_refused
 from repoutils.docstrings import summary
 
-SUBCOMMANDS = ("resolve", "check-branch", "merge")
+SUBCOMMANDS = ("resolve", "check-branch", "merge", "bundle", "report")
 
 
 def _fenced(text: str) -> str:
@@ -195,10 +206,55 @@ def _merge_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _bundle_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="repoutils autofix bundle",
+        description="Commit the checkout's changes, and bundle its commits since a start commit for a push job.",
+        epilog="Stages each --path (or, with none, every tracked file that changed), "
+        "commits it with --message if anything is staged, "
+        "and then, if the head has moved on from --start, writes the commits from --start to the head to BUNDLE "
+        "and prints head=<the head commit> as a name=value line for $GITHUB_OUTPUT. "
+        "If the head is still --start, it writes no bundle and prints nothing. "
+        "Commits with Git's configured identity, and runs no hooks. "
+        "Fails if --start isn't a commit, or the head doesn't descend from it.",
+    )
+    parser.add_argument("bundle", type=Path, help="the bundle file to write")
+    parser.add_argument("--start", required=True, help="the commit the bundle builds on")
+    parser.add_argument(
+        "--message", default="chore: apply automated fixes", help="the commit message (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--path",
+        action="append",
+        default=[],
+        help="a path to stage (repeatable; default: every tracked file that changed)",
+    )
+    return parser
+
+
+def _report_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="repoutils autofix report",
+        description="Print the comment that the PR Fixes Push workflow's report job posts on the pull request.",
+        epilog="Takes the outputs of the push workflow's resolve job and the results of its jobs. "
+        "Fails if --number is empty, as then the resolve job couldn't tell which pull request to report to.",
+    )
+    parser.add_argument("--kind", required=True, choices=autofix_report.KINDS, help="the resolve job's kind")
+    parser.add_argument("--number", required=True, type=_optional_number, help="the pull request's number")
+    parser.add_argument("--branch", default="", help="the fix run's branch, for the error when --number is empty")
+    parser.add_argument("--start-sha", required=True, help="the commit the fix run started from")
+    parser.add_argument("--fix-conclusion", required=True, help="the fix run's (or relock job's) conclusion")
+    parser.add_argument("--fix-url", required=True, help="the fix run's (or relock job's) page")
+    parser.add_argument("--resolve-result", required=True, help="the resolve job's result, such as success")
+    parser.add_argument("--push-result", required=True, help="the push job's result, such as skipped")
+    parser.add_argument("--run-url", required=True, help="the push run's page")
+    return parser
+
+
 def _autofix_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="repoutils autofix",
-        usage="%(prog)s [-h] [options] pr\n       %(prog)s {resolve,check-branch,merge} ...",
+        usage="%(prog)s [-h] [options] pr\n       %(prog)s {resolve,check-branch,merge,bundle,report} ...",
         description=summary(__doc__),
         epilog="Prints the branch's new head commit on standard output if fixes, or with --relocked a relock, "
         "were pushed. "
@@ -213,7 +269,8 @@ def _autofix_parser() -> argparse.ArgumentParser:
         "and a later job's --relocked pushes the relock: "
         "the relock job must be named relock, and upload its commit as fixes.bundle in the artifact "
         "fixes-<the commit it relocked>. "
-        "`repoutils autofix resolve`, `repoutils autofix check-branch` and `repoutils autofix merge` "
+        "`repoutils autofix resolve`, `repoutils autofix check-branch`, `repoutils autofix merge`, "
+        "`repoutils autofix bundle` and `repoutils autofix report` "
         "are the subcommands the two workflows run (see their --help).",
     )
     parser.add_argument("pr", type=int, help="the number of the pull request to fix")
@@ -279,6 +336,29 @@ def _run_command(command: str, args: argparse.Namespace, progress: Progress) -> 
             autofix_merge.DEFAULT_ALLOW_CONFLICT_PATHS if args.allow_conflict_path is None else args.allow_conflict_path
         )
         autofix_merge.merge(args.base_ref, allow_conflict_paths=allow)
+        return 0
+    if command == "bundle":
+        head = autofix_bundle.bundle(args.bundle, args.start, args.message, args.path)
+        if head is None:
+            print(f"The head is still {args.start}, so there's nothing to bundle.", file=sys.stderr)
+        else:
+            print(f"head={head}")
+        return 0
+    if command == "report":
+        if args.number is None:
+            raise ValueError(f"Couldn't tell which pull request to report to on branch {args.branch}.")
+        print(
+            autofix_report.push_report(
+                kind=args.kind,
+                start_sha=args.start_sha,
+                fix_conclusion=args.fix_conclusion,
+                fix_url=args.fix_url,
+                resolve_result=args.resolve_result,
+                push_result=args.push_result,
+                run_url=args.run_url,
+            ),
+            end="",
+        )
         return 0
     token = github.token()
     repo = github.repo(args.repo)
@@ -356,6 +436,10 @@ def main(argv: list[str] | None = None) -> int:
         args = _check_branch_parser().parse_args(argv[1:])
     elif command == "merge":
         args = _merge_parser().parse_args(argv[1:])
+    elif command == "bundle":
+        args = _bundle_parser().parse_args(argv[1:])
+    elif command == "report":
+        args = _report_parser().parse_args(argv[1:])
     else:
         args = _autofix_parser().parse_args(argv)
     # The subcommands run in a workflow, where an ::error:: line is shown as an annotation.

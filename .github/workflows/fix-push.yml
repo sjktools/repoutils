@@ -225,6 +225,8 @@ jobs:
       - name: Report on the pull request
         uses: $/.github/actions/post-comment
         with:
+          # A workflow_run event, which the action's default skips.
+          post: "true"
           pr: ${{ needs.resolve.outputs.number }}
           body: ${{ steps.write.outputs.body }}
           name: autofix

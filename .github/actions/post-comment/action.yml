@@ -4,15 +4,41 @@ description: >-
   earlier run posted, or hiding it, with `repoutils post-comment`.
 
 # Runs repoutils from this action's own commit, with the runner's python3,
-# installing nothing. The job needs pull-requests write. Check out
-# pyproject.toml first if [tool.repoutils] sets comment-prefix, as the
-# comment's marker uses it.
+# installing nothing. The job needs pull-requests write, and runs on a
+# pull_request event unless pr, commit and post are given. Check out the pull
+# request's base commit first (not its head, as the job holds a token that can
+# write) if [tool.repoutils] sets comment-prefix, as the comment's marker uses
+# it. Queue the job per pull request with concurrency, so two runs can't both
+# find no earlier comment and both post one.
 inputs:
+  post:
+    description: >-
+      Whether to post to the pull request, as `true` or `false`. By default,
+      only on a pull_request run for a pull request from the same repository,
+      when neither the pull request's author, the actor nor the triggering
+      actor is Dependabot, as GITHUB_TOKEN is read-only on the others.
+    required: false
+    default: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]' }}
   pr:
     description: The pull request's number.
-    required: true
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  commit:
+    description: >-
+      The commit the report is for. Nothing is posted unless it's still the
+      pull request's head, so an older commit's slow run can't overwrite a
+      newer report. Set it to an empty string to post whatever the head.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  artifact:
+    description: >-
+      The name of an artifact to download before posting, such as one that
+      another job uploaded. Then body names the file inside the artifact.
+      Leave it empty to post a file that is already on the runner.
+    required: false
+    default: ""
   body:
-    description: The Markdown file to post.
+    description: The Markdown file to post, or with artifact, its path inside the artifact.
     required: true
   name:
     description: Names the comment's marker, <!-- <comment-prefix>-<name> -->.
@@ -23,6 +49,10 @@ inputs:
     default: "false"
   hide-previous:
     description: Set to true to post a new comment and hide the earlier ones as outdated, rather than edit the earlier one.
+    required: false
+    default: "false"
+  keep-previous:
+    description: Set to true to post a new comment and leave the earlier ones as they are.
     required: false
     default: "false"
   token:
@@ -37,28 +67,75 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        POST: ${{ inputs.post }}
+        PR: ${{ inputs.pr }}
+        UPDATE_ONLY: ${{ inputs.update-only }}
+        HIDE_PREVIOUS: ${{ inputs.hide-previous }}
+        KEEP_PREVIOUS: ${{ inputs.keep-previous }}
+      run: |
+        for input in "post=$POST" "update-only=$UPDATE_ONLY" "hide-previous=$HIDE_PREVIOUS" "keep-previous=$KEEP_PREVIOUS"; do
+          case "${input#*=}" in
+            true | false) ;;
+            *) echo "::error::${input%%=*} must be true or false, not '${input#*=}'."; exit 1 ;;
+          esac
+        done
+        modes=0
+        for value in "$UPDATE_ONLY" "$HIDE_PREVIOUS" "$KEEP_PREVIOUS"; do
+          if [ "$value" = true ]; then
+            modes=$((modes + 1))
+          fi
+        done
+        if [ "$modes" -gt 1 ]; then
+          echo "::error::Set at most one of update-only, hide-previous and keep-previous to true."
+          exit 1
+        fi
+        if [ "$POST" = true ] && [ -z "$PR" ]; then
+          echo "::error::pr is empty: give the pull request's number, or run the action on a pull_request event."
+          exit 1
+        fi
+
+    - name: Download the report
+      if: inputs.post == 'true' && inputs.artifact != ''
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/post-comment/${{ inputs.name }}
+
     - name: Post the comment
+      if: inputs.post == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         PR: ${{ inputs.pr }}
+        COMMIT: ${{ inputs.commit }}
+        ARTIFACT: ${{ inputs.artifact }}
         BODY: ${{ inputs.body }}
+        DOWNLOADED: ${{ runner.temp }}/post-comment/${{ inputs.name }}
         NAME: ${{ inputs.name }}
         UPDATE_ONLY: ${{ inputs.update-only }}
         HIDE_PREVIOUS: ${{ inputs.hide-previous }}
+        KEEP_PREVIOUS: ${{ inputs.keep-previous }}
         AUTHOR: ${{ inputs.author }}
         PYTHONPATH: ${{ github.action_path }}/../../../src
         PYTHONSAFEPATH: "1"
       run: |
         args=()
-        case "$UPDATE_ONLY" in
-          true) args+=(--update-only) ;;
-          false) ;;
-          *) echo "::error::update-only must be true or false, not $UPDATE_ONLY."; exit 1 ;;
-        esac
-        case "$HIDE_PREVIOUS" in
-          true) args+=(--hide-previous) ;;
-          false) ;;
-          *) echo "::error::hide-previous must be true or false, not $HIDE_PREVIOUS."; exit 1 ;;
-        esac
+        if [ "$UPDATE_ONLY" = true ]; then
+          args+=(--update-only)
+        fi
+        if [ "$HIDE_PREVIOUS" = true ]; then
+          args+=(--hide-previous)
+        fi
+        if [ "$KEEP_PREVIOUS" = true ]; then
+          args+=(--keep-previous)
+        fi
+        if [ -n "$COMMIT" ]; then
+          args+=(--commit "$COMMIT")
+        fi
+        if [ -n "$ARTIFACT" ]; then
+          BODY="$DOWNLOADED/$BODY"
+        fi
         python3 -m repoutils post-comment "$PR" "$BODY" --name "$NAME" --author "$AUTHOR" "${args[@]}"

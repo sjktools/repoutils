@@ -22,6 +22,68 @@ That workflow runs the actions of `repoutils` with `$/`, which on a pull request
 A pull request to `repoutils` therefore runs its own `repoutils` source beside the token.
 In another project, refer to each action at a release tag of `repoutils`, so that the posting jobs run no code from the pull request.
 
+## Posting another job's report
+
+A job that makes a report, such as one that runs the project's own analysis, needs no write permission, so it can run code from the pull request.
+Upload the report as an artifact from that job, and post it from a second job that holds `pull-requests: write` and runs no code from the pull request.
+The `post-comment` action does the posting job's work, and runs `repoutils post-comment` from the commit of the action with the `python3` of the runner, installing nothing.
+Its inputs work like this:
+
+- `artifact` names the artifact to download, and `body` names the Markdown file inside it.
+  With `artifact` empty, `body` names a file that is already on the runner.
+- `name` names the marker of the comment.
+- `pr` defaults to the number of the pull request in the `pull_request` event.
+- `commit` defaults to the head of that pull request, and the action posts nothing unless that commit is still the head, so an older commit's slow run cannot overwrite a newer report.
+  Set it to an empty string to post whatever the head.
+- `post` has the same default as in `post-patch-coverage`, and with `false` the action checks its inputs and does nothing else.
+- `update-only`, `hide-previous` and `keep-previous` pass the options of `repoutils post-comment` with the same names, and the action fails if more than one is `true`.
+
+The posting job checks out the base commit of the pull request only for the `comment-prefix` setting in `pyproject.toml`, which the marker of the comment uses.
+Queue that job for each pull request, so two runs cannot both find no earlier comment and both post one.
+For example:
+
+```yaml
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+      - run: ./analyze > report.md
+      - uses: actions/upload-artifact@...
+        with:
+          name: analysis
+          path: report.md
+
+  post-analysis:
+    needs: analyze
+    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: post-analysis-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+    steps:
+      # The base commit's pyproject.toml, for its comment-prefix setting.
+      - uses: actions/checkout@...
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: pyproject.toml
+          sparse-checkout-cone-mode: false
+      - uses: sjktools/repoutils/.github/actions/post-comment@v...
+        with:
+          artifact: analysis
+          body: report.md
+          name: analysis
+```
+
 ## Added strings
 
 `repoutils added-strings` searches the lines added in the working tree since the merge base of `--base` and `HEAD`.

@@ -10,6 +10,7 @@ the repository has none. A release's `downstream bump --pr` closes those issues,
 new issue. Stdlib-only, like every repoutils module."""
 
 import functools
+import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -82,13 +83,31 @@ def ensure_issues(repo: str, token: str, upstream: str) -> list[Issue]:
     fields = {"title": title(upstream), "labels": [label]}
     created: dict[str, Any] = github.request("POST", f"{github.API_URL}/repos/{repo}/issues", token, json_body=fields)
     issue = Issue(repo, int(created["number"]), created=True)
-    # GitHub drops the labels of a new issue, without an error, if the token can't set them.
-    if label.lower() not in {str(found["name"]).lower() for found in created.get("labels", [])}:
-        raise RuntimeError(
-            f"GitHub created {issue.url} without the label {label}, so `downstream bump` won't find it: "
-            "add the label to it by hand"
-        )
+    # GitHub drops the labels of a new issue, without an error, unless it
+    # counts the token as having push access, which it didn't for a
+    # fine-grained token with Contents and Issues write. Adding the label to
+    # the issue afterwards needs only Issues write.
+    if not _has(label, created.get("labels", [])):
+        url = f"{github.API_URL}/repos/{repo}/issues/{issue.number}/labels"
+        try:
+            added: list[dict[str, Any]] = github.request("POST", url, token, json_body={"labels": [label]})
+        except urllib.error.HTTPError as e:
+            e.close()
+            raise RuntimeError(
+                f"GitHub created {issue.url} without the label {label}, and refused to add it (HTTP {e.code}), "
+                "so `downstream bump` won't find it: add the label to it by hand"
+            ) from e
+        if not _has(label, added):
+            raise RuntimeError(
+                f"GitHub created {issue.url} without the label {label}, and didn't add it, "
+                "so `downstream bump` won't find it: add the label to it by hand"
+            )
     return [issue]
+
+
+def _has(label: str, labels: list[dict[str, Any]]) -> bool:
+    """Whether labels, as GitHub lists an issue's labels, include label, in any case."""
+    return label.lower() in {str(found["name"]).lower() for found in labels}
 
 
 def upgrade_issues(repositories: list[str], token: str, upstream: str, *, list_only: bool = False) -> int:

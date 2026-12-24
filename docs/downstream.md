@@ -178,7 +178,9 @@ For each repository that the `DOWNSTREAM_REPOS` Actions variable of the upstream
 
 - It creates the label `upgrade:<name>` if the repository does not have it.
 - It creates an issue with the label, titled `Tracking issue for next upgrade of <name>`, if no issue with the label is open.
-  If GitHub creates the issue without the label, because the token cannot set labels there, the command fails for that repository, so add the label by hand.
+  GitHub can create the issue without the label, even when the token has the Issues `write` permission.
+  The command then adds the label to the issue.
+  If GitHub refuses that too, or drops the label again, the command fails for that repository, so add the label by hand.
 - It prints the URL of each open issue with the label, followed by `(found)` or `(created)`.
 
 Then add the changes that each downstream project needs to its issue.

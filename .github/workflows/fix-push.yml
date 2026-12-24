@@ -225,6 +225,10 @@ jobs:
       - name: Report on the pull request
         uses: $/.github/actions/post-comment
         with:
+          # A workflow_run or workflow_dispatch event, which the action's default
+          # skips. No commit: a successful push has just moved the head, and the
+          # step also reports on runs that pushed nothing.
+          post: "true"
           pr: ${{ needs.resolve.outputs.number }}
           body: ${{ steps.write.outputs.body }}
           name: autofix

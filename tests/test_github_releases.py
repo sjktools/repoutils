@@ -435,7 +435,8 @@ URL_18 = "https://github.com/up/stream/releases/download/1.8/tool-1.8.vsix"
 URL_19 = "https://github.com/up/stream/releases/download/1.9/tool-1.9.vsix"
 # The bare version and tag stay as they are.
 SETUP = f'VERSION = "1.8"\r\nURL = "{URL_18}"\r\nSHA256 = "{"a" * 64}"\r\nPREFIXED = "{A}"\r\n'
-README = f"Download {URL_18}, and check its digest is {A}.\n"
+# A full stop after the URL ends the sentence, and is no part of the URL.
+README = f"Check that its digest is {A}, and download {URL_18}.\n"
 
 
 @pytest.fixture
@@ -477,7 +478,7 @@ def test_bump_rewrites(rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys:
     assert (rewriting / "install/setup.py").read_bytes().decode() == (
         f'VERSION = "1.8"\r\nURL = "{URL_19}"\r\nSHA256 = "{"c" * 64}"\r\nPREFIXED = "{C}"\r\n'
     )
-    assert (rewriting / "install/README").read_text() == f"Download {URL_19}, and check its digest is {C}.\n"
+    assert (rewriting / "install/README").read_text() == f"Check that its digest is {C}, and download {URL_19}.\n"
     assert release_pins.read(rewriting / "pins/tool.toml", "up/stream").current == "1.9"
     # The rewritten file holds the new release, so check passes.
     assert github_releases.main("check", [], now=NOW) == 0
@@ -628,6 +629,41 @@ def test_bump_refuses_an_ambiguous_digest(
     monkeypatch.setattr(github_releases, "datetime", _FixedNow)
     assert github_releases.run(["bump"]) == 1
     assert capsys.readouterr().err == (
-        f"Two assets of release 1.8 in pins/tool.toml have the digest {'a' * 64}, but their assets in release 1.9 "
-        "don't, so github-releases bump can't tell which digest replaces it\n"
+        f"Moving pins/tool.toml from release 1.8 to 1.9 would replace {'a' * 64} with both {'b' * 64} and "
+        f"{'c' * 64}, so github-releases bump can't tell which to write\n"
+    )
+
+
+def test_bump_refuses_two_new_urls_for_one_old_one(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Both patterns match the old tool asset, but different new assets.
+    (rewriting / "pyproject.toml").write_text(REWRITE_PYPROJECT.replace('["tool-*.vsix"]', '["tool-*", "*.vsix"]'))
+    release = _release("1.9", "2026-11-10T00:00:00Z")
+    release["assets"] = [{"name": "tool-1.9.zip", "digest": C}, {"name": "app-1.9.vsix", "digest": C}]
+    _install(monkeypatch, FakeGitHub([release, REWRITE_RELEASES[1]]))
+    monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    assert github_releases.run(["bump"]) == 1
+    assert capsys.readouterr().err == (
+        f"Moving pins/tool.toml from release 1.8 to 1.9 would replace {URL_18} with both "
+        "https://github.com/up/stream/releases/download/1.9/tool-1.9.zip and "
+        "https://github.com/up/stream/releases/download/1.9/app-1.9.vsix, so github-releases bump can't tell "
+        "which to write\n"
+    )
+
+
+def test_check_needs_the_whole_url(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The file holds only the URL of the asset's signature, which starts with the asset's URL.
+    (rewriting / "install/README").write_text(f"{URL_18}.sig {A}\nSee {URL_18}-notes.\n")
+    _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
+    monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    assert github_releases.run(["check"]) == 1
+    assert capsys.readouterr().err.startswith(f"install/README doesn't contain {URL_18}, ")
+
+
+def test_download_url_encodes_the_tag_and_name() -> None:
+    assert github_releases.download_url("o/r", "v1#patch", "a b?.zip") == (
+        "https://github.com/o/r/releases/download/v1%23patch/a%20b%3F.zip"
     )

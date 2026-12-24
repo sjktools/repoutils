@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from repoutils import config, github, pull_request, release_pins, text_files
 from repoutils.docstrings import summary
@@ -159,8 +160,16 @@ def assets(upstream: Upstream, release: Release) -> dict[str, str]:
 
 
 def download_url(repo: str, tag: str, name: str) -> str:
-    """The URL that asset name of release tag of repo downloads from."""
-    return f"https://github.com/{repo}/releases/download/{tag}/{name}"
+    """The URL that asset name of release tag of repo downloads from, with
+    the tag and name percent-encoded, so that a ``#`` or ``?`` in either stays
+    in the path."""
+    return f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{quote(name, safe='')}"
+
+
+def _holds_url(text: str, url: str) -> bool:
+    """Whether text holds url other than as the start of a longer URL, such as
+    one ending in ``.sig``. A full stop after it, ending a sentence, is fine."""
+    return re.search(re.escape(url) + r"(?!\.?[\w%~-])", text) is not None
 
 
 def _hex(digest: str) -> str:
@@ -193,9 +202,10 @@ def rewritten(upstream: Upstream, pins: release_pins.Pins) -> dict[Path, str]:
     if pins.current is None:
         return texts
     for name, digest in pins.releases[pins.current].items():
-        for wanted in (download_url(upstream.repo, pins.current, name), _hex(digest)):
-            for path, text in texts.items():
-                if wanted not in text:
+        url = download_url(upstream.repo, pins.current, name)
+        for path, text in texts.items():
+            for wanted, held in ((url, _holds_url(text, url)), (_hex(digest), _hex(digest) in text)):
+                if not held:
                     raise RuntimeError(
                         f"{path} doesn't contain {wanted}, which {upstream.file} has in use for {name} "
                         f"of release {pins.current}, so {SECTION} bump can't rewrite it"
@@ -207,8 +217,8 @@ def _replacements(upstream: Upstream, pins: release_pins.Pins, tag: str, digests
     """The strings that bumping pins to release tag, with digests, replaces in
     upstream's ``rewrite`` files, as old to new: each asset's download URL and
     hexadecimal digest, with old and new assets paired by pattern. Raises
-    RuntimeError if two old assets have the same digest but new ones don't,
-    as bump then can't tell which new digest replaces it."""
+    RuntimeError if one old string would need two new ones, such as when two
+    old assets have the same digest but their new ones don't."""
     if pins.current is None:
         raise RuntimeError(
             f"{upstream.file} has no release in use, so {SECTION} bump can't tell what to replace in "
@@ -219,15 +229,16 @@ def _replacements(upstream: Upstream, pins: release_pins.Pins, tag: str, digests
     new = _by_pattern(upstream, list(digests), f"Release {tag} of {upstream.repo}")
     replacements: dict[str, str] = {}
     for pattern in upstream.assets:
-        replacements[download_url(upstream.repo, pins.current, old[pattern])] = download_url(
-            upstream.repo, tag, new[pattern]
-        )
-        old_hex, new_hex = _hex(old_assets[old[pattern]]), _hex(digests[new[pattern]])
-        if replacements.setdefault(old_hex, new_hex) != new_hex:
-            raise RuntimeError(
-                f"Two assets of release {pins.current} in {upstream.file} have the digest {old_hex}, but their "
-                f"assets in release {tag} don't, so {SECTION} bump can't tell which digest replaces it"
-            )
+        old_url = download_url(upstream.repo, pins.current, old[pattern])
+        for before, after in (
+            (old_url, download_url(upstream.repo, tag, new[pattern])),
+            (_hex(old_assets[old[pattern]]), _hex(digests[new[pattern]])),
+        ):
+            if replacements.setdefault(before, after) != after:
+                raise RuntimeError(
+                    f"Moving {upstream.file} from release {pins.current} to {tag} would replace {before} with both "
+                    f"{replacements[before]} and {after}, so {SECTION} bump can't tell which to write"
+                )
     return replacements
 
 

@@ -54,7 +54,7 @@ current = "4.20.0"
 - `current` is the tag of the release in use.
 - Each `releases` table maps the name of each asset of a release to its SHA-256 digest, in the form that the GitHub API gives.
 - The file keeps the earlier releases, newest first, so that the project can go back to one.
-- An asset of a release downloads from `https://github.com/<repo>/releases/download/<tag>/<name>`.
+- An asset of a release downloads from `https://github.com/<repo>/releases/download/<tag>/<name>`, with `<tag>` and `<name>` percent-encoded.
 
 A project with a `[tool.repoutils.github-releases]` table has the standard recipes `github-releases-check` and `github-releases-bump`, which run `check` and `bump` with the arguments they are given.
 `github-releases-check` is not in the standard `check` recipe, because a new release would then make unrelated pull requests fail.
@@ -75,12 +75,13 @@ rewrite = ["install/setup.py"]
 
 When `bump` moves the table to a newer release, it replaces these strings in each file in `rewrite`, for each asset, all in one pass:
 
-- The download URL of the old asset, `https://github.com/<repo>/releases/download/<old tag>/<old name>`, becomes the download URL of the new asset.
+- The download URL of the old asset, `https://github.com/<repo>/releases/download/<old tag>/<old name>` with the tag and name percent-encoded, becomes the download URL of the new asset.
 - The hexadecimal SHA-256 digest of the old asset becomes the digest of the new asset.
   The digest has no `sha256:` prefix, so `bump` replaces both a bare digest and one with the prefix.
 
 The replacement is plain text, so it works in a file of any type.
 A full download URL or a 64-digit digest does not match other text by accident.
+A file holds a URL only where the URL is not the start of a longer one, such as the URL of a `.sig` file.
 `bump` never replaces a version or a tag on its own, because a short string like that can match other text.
 If the file also needs the version, derive it from the URL.
 
@@ -145,6 +146,6 @@ jobs:
   Make the action the only step of the job, because the action checks out the default branch into the workspace with the token.
 - Store the token in an environment that only the default branch can deploy to.
   The token needs the Contents `write` and Pull requests `write` permissions.
-  If a pins file is in `.github/workflows`, the token also needs the Workflows `write` permission.
+  If the pins file or a file in `rewrite` is in `.github/workflows`, the token also needs the Workflows `write` permission.
   The action fails when its `token` input is empty.
 - Do not use the `GITHUB_TOKEN` of the workflow to open the pull request, because GitHub starts no CI for a pull request that a `GITHUB_TOKEN` opens.

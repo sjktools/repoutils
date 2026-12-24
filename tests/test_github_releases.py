@@ -594,6 +594,11 @@ def test_bump_pr_commits_the_rewritten_files(
     assert URL_19 in _git(project, "show", f"{branch}:install/setup.py")
 
 
+def _snapshot(root: Path) -> dict[str, bytes]:
+    """Every rewrite file and the pins file, as bytes, to check that a refused bump changes none of them."""
+    return {name: (root / name).read_bytes() for name in ("install/setup.py", "install/README", "pins/tool.toml")}
+
+
 def _two_asset_release(tool: str, notes: str) -> dict[str, Any]:
     release = _release("1.9", "2026-11-10T00:00:00Z")
     return {**release, "assets": [{"name": "tool-1.9.vsix", "digest": tool}, {"name": "notes.txt", "digest": notes}]}
@@ -627,7 +632,9 @@ def test_bump_refuses_an_ambiguous_digest(
         (rewriting / "install" / name).write_text(f"{URL_18}\n{A}\n{NOTES_18}\n")
     _install(monkeypatch, FakeGitHub([_two_asset_release(B, C), REWRITE_RELEASES[1]]))
     monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    before = _snapshot(rewriting)
     assert github_releases.run(["bump"]) == 1
+    assert _snapshot(rewriting) == before
     assert capsys.readouterr().err == (
         f"Moving pins/tool.toml from release 1.8 to 1.9 would replace {'a' * 64} with both {'b' * 64} and "
         f"{'c' * 64}, so github-releases bump can't tell which to write\n"
@@ -643,7 +650,9 @@ def test_bump_refuses_two_new_urls_for_one_old_one(
     release["assets"] = [{"name": "tool-1.9.zip", "digest": C}, {"name": "app-1.9.vsix", "digest": C}]
     _install(monkeypatch, FakeGitHub([release, REWRITE_RELEASES[1]]))
     monkeypatch.setattr(github_releases, "datetime", _FixedNow)
+    before = _snapshot(rewriting)
     assert github_releases.run(["bump"]) == 1
+    assert _snapshot(rewriting) == before
     assert capsys.readouterr().err == (
         f"Moving pins/tool.toml from release 1.8 to 1.9 would replace {URL_18} with both "
         "https://github.com/up/stream/releases/download/1.9/tool-1.9.zip and "
@@ -656,7 +665,9 @@ def test_check_needs_the_whole_url(
     rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # The file holds only the URL of the asset's signature, which starts with the asset's URL.
-    (rewriting / "install/README").write_text(f"{URL_18}.sig {A}\nSee {URL_18}-notes.\n")
+    (rewriting / "install/README").write_text(
+        f"{URL_18}.sig {A}\nSee {URL_18}-notes, {URL_18}/x, {URL_18}?x, {URL_18}#x.\n"
+    )
     _install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
     monkeypatch.setattr(github_releases, "datetime", _FixedNow)
     assert github_releases.run(["check"]) == 1

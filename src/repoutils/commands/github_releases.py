@@ -168,8 +168,9 @@ def download_url(repo: str, tag: str, name: str) -> str:
 
 def _holds_url(text: str, url: str) -> bool:
     """Whether text holds url other than as the start of a longer URL, such as
-    one ending in ``.sig``. A full stop after it, ending a sentence, is fine."""
-    return re.search(re.escape(url) + r"(?!\.?[\w%~-])", text) is not None
+    one ending in ``.sig``, ``/more``, ``?query`` or ``#part``. A full stop
+    after it, ending a sentence, is fine."""
+    return re.search(re.escape(url) + r"(?![/?#]|\.?[\w%~-])", text) is not None
 
 
 def _hex(digest: str) -> str:

@@ -45,6 +45,7 @@ The `long-files` and `added-strings` actions check out the PR's head into `head/
 ## Claude workflows
 
 `claude.yml` and `claude-code-review.yml` run Claude Code when a comment starts with `@claude` (with the `CLAUDE_CODE_OAUTH_TOKEN` secret).
+`claude.yml` also runs it when a new issue's description starts with `@claude`, but not when an issue is assigned, as `claude-code-action` checks the description for `@claude` only when the issue is opened.
 Their `route` jobs run `repoutils claude-route` through the `claude-route` action, with the runner's `python3`, installing nothing.
 On a PR that changes either workflow, its self-test posts its report with the `post-comment` action, which hides the earlier reports.
 The self-test's prompt comes from `repoutils claude-self-test-prompt` through the `claude-self-test-prompt` action, in the same way as `claude-route`.

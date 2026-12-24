@@ -38,6 +38,7 @@ def test_last_result_wins(tmp_path: Path) -> None:
         [{"type": "result", "result": None}],
         [{"type": "result", "result": ""}],
         [{"type": "result", "result": "\n"}],
+        [{"type": "result", "result": " \r\n\t"}],
         [{"type": "result", "result": "report"}, {"type": "result", "result": 3}],
         ["result", 1],
         {"type": "result", "result": "not in a list"},
@@ -61,7 +62,7 @@ def test_unreadable_files(tmp_path: Path) -> None:
 
 
 def test_run_prints_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    file = write(tmp_path, [{"type": "result", "result": "All passed.\n\n"}])
+    file = write(tmp_path, [{"type": "result", "result": "\nAll passed. \r\n\n"}])
     argv = ["--workflow", "claude.yml", "--execution-file", file, "--run-url", RUN_URL]
     assert run(argv) == 0
     assert capsys.readouterr().out == "### Self-test of claude.yml\n\nAll passed.\n"

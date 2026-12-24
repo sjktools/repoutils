@@ -45,9 +45,7 @@ def claude_result(execution_file: str) -> str:
 
 def report(workflow: str, execution_file: str, run_url: str) -> str:
     """The self-test report of workflow, from execution_file, linking to run_url if it holds none."""
-    result = (
-        claude_result(execution_file).strip("\n") or f"Claude produced no report. See the [workflow run]({run_url})."
-    )
+    result = claude_result(execution_file).strip() or f"Claude produced no report. See the [workflow run]({run_url})."
     return f"### Self-test of {workflow}\n\n{result}\n"
 
 

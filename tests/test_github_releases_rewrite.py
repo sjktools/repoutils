@@ -302,8 +302,8 @@ def test_bump_refuses_a_digest_another_table_rewrites(
     assert github_releases.run(["bump", "tool"]) == 1
     assert _snapshot(rewriting) == before
     assert capsys.readouterr().err == (
-        f"[tool.repoutils.github-releases.other] also rewrites install/README, and has an asset in use with the "
-        f"digest {'a' * 64}, so github-releases bump can't tell which of its occurrences are tool's\n"
+        f"[tool.repoutils.github-releases.other] also rewrites install/README, and has {'a' * 64} in use, which "
+        f"holds {'a' * 64}, so github-releases bump of tool would change it too\n"
     )
 
 
@@ -349,3 +349,61 @@ def test_bump_allows_another_table_without_the_digest(
     install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
     assert github_releases.main("bump", ["tool"], now=NOW) == 0
     assert URL_19 in (rewriting / "install/README").read_text()
+
+
+def test_bump_refuses_a_url_another_table_rewrites(
+    rewriting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The other table pins the signature, whose URL starts with the tool's URL, in the same file.
+    other = 'repo = "up/stream"\nfile = "pins/other.toml"\nassets = ["*.sig"]\nrewrite = ["install/README"]\n'
+    (rewriting / "pyproject.toml").write_text(f"{REWRITE_PYPROJECT}\n[tool.repoutils.github-releases.other]\n{other}")
+    pins = release_pins.Pins("up/stream")
+    release_pins.add(pins, "1.8", {"tool-1.8.vsix.sig": B})
+    (rewriting / "pins/other.toml").write_text(release_pins.render(pins))
+    install(monkeypatch, FakeGitHub(REWRITE_RELEASES))
+    monkeypatch.setattr(github_releases, "datetime", FixedNow)
+    before = _snapshot(rewriting)
+    assert github_releases.run(["bump", "tool"]) == 1
+    assert _snapshot(rewriting) == before
+    assert capsys.readouterr().err == (
+        f"[tool.repoutils.github-releases.other] also rewrites install/README, and has {URL_18}.sig in use, which "
+        f"holds {URL_18}, so github-releases bump of tool would change it too\n"
+    )
+
+
+def test_write_all_keeps_putting_files_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Putting back b fails, but a is still put back, and the write's own error is raised.
+    (tmp_path / "a").write_text("old", encoding="utf-8")
+    (tmp_path / "b").write_text("old", encoding="utf-8")
+    real_write_bytes = Path.write_bytes
+
+    def write(path: Path, text: str) -> None:
+        if path.name == "c":
+            raise OSError("disk full")
+        path.write_text(text, encoding="utf-8")
+
+    def write_bytes(path: Path, data: bytes) -> int:
+        if path.name == "b":
+            raise OSError("read-only")
+        return real_write_bytes(path, data)
+
+    monkeypatch.setattr(text_files, "write", write)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(OSError, match="disk full"):
+        github_releases._write_all({tmp_path / "b": "new", tmp_path / "a": "new", tmp_path / "c": "new"})
+    assert (tmp_path / "a").read_text(encoding="utf-8") == "old"
+
+
+def test_write_all_keeps_a_dangling_symlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+
+    def write(path: Path, text: str) -> None:
+        if path.name == "b":
+            raise OSError("disk full")
+        path.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr(text_files, "write", write)
+    with pytest.raises(OSError, match="disk full"):
+        github_releases._write_all({tmp_path / "link": "new", tmp_path / "b": "new"})
+    assert (tmp_path / "link").is_symlink()
+    assert not (tmp_path / "target").exists()

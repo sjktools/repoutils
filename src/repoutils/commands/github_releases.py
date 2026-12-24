@@ -12,6 +12,7 @@ pinned assets' download URLs and digests, which ``bump`` rewrites too.
 Stdlib-only, like every repoutils module."""
 
 import argparse
+import contextlib
 import fnmatch
 import os
 import re
@@ -281,40 +282,44 @@ def check(upstream: Upstream, token: str, now: datetime) -> bool:
     return True
 
 
-def _shared_digests(upstream: Upstream, others: list[Upstream], replacements: dict[str, str]) -> None:
+def _shared_strings(upstream: Upstream, others: list[Upstream], replacements: dict[str, str]) -> None:
     """Raise RuntimeError if another of others rewrites one of upstream's
-    ``rewrite`` files and has an asset in use with a digest that bumping
-    upstream replaces, as the file then holds that digest for both, and bump
-    can't tell which occurrences are upstream's."""
+    ``rewrite`` files and has an asset in use whose download URL or digest
+    holds a string that bumping upstream replaces, such as the same digest, or
+    a URL that upstream's URL starts, as bump would then change it too."""
     mine = {path.resolve(): path for path in upstream.rewrite}
     for other in others:
         shared = [mine[path] for path in (p.resolve() for p in other.rewrite) if path in mine]
         if other.name == upstream.name or not shared:
             continue
         pins = release_pins.read(other.file, other.repo)
-        for digest in pins.releases[pins.current].values() if pins.current else ():
-            if _hex(digest) in replacements:
-                raise RuntimeError(
-                    f"[tool.repoutils.{SECTION}.{config.toml_key(other.name)}] also rewrites {shared[0]}, and has an "
-                    f"asset in use with the digest {_hex(digest)}, so {SECTION} bump can't tell which of its "
-                    f"occurrences are {upstream.name}'s"
-                )
+        for name, digest in pins.releases[pins.current].items() if pins.current else ():
+            for theirs in (download_url(other.repo, str(pins.current), name), _hex(digest)):
+                if clash := next((old for old in replacements if old in theirs), None):
+                    raise RuntimeError(
+                        f"[tool.repoutils.{SECTION}.{config.toml_key(other.name)}] also rewrites {shared[0]}, and "
+                        f"has {theirs} in use, which holds {clash}, so {SECTION} bump of {upstream.name} would "
+                        "change it too"
+                    )
 
 
 def _write_all(writes: dict[Path, str]) -> None:
-    """Write each file's text, and if a write fails, or is interrupted, put
-    back every file as it was, so that the pins file and the files in
-    ``rewrite`` never disagree."""
+    """Write each file's text, and if a write fails, or is interrupted, try
+    to put back every file as it was, so that the pins file and the files in
+    ``rewrite`` don't disagree. A file that can't be put back doesn't stop
+    the others from being put back."""
     before = {path: path.read_bytes() if path.exists() else None for path in writes}
     try:
         for path, text in writes.items():
             text_files.write(path, text)
     except BaseException:
         for path, data in before.items():
-            if data is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(data)
+            with contextlib.suppress(OSError):
+                if data is None:
+                    # A dangling symlink stays, and only the file the write created through it goes.
+                    path.resolve().unlink(missing_ok=True)
+                else:
+                    path.write_bytes(data)
         raise
 
 
@@ -341,7 +346,7 @@ def bump(
     # Checked before changing anything, so a file that can't be rewritten leaves the pins file as it is too.
     texts = rewritten(upstream, found.pins)
     replacements = _replacements(upstream, found.pins, release.tag, digests) if texts else {}
-    _shared_digests(upstream, others or [], replacements)
+    _shared_strings(upstream, others or [], replacements)
     branch, base = f"{BRANCH_PREFIX}{upstream.name}/{release.tag}", ""
     if pr:
         if existing := pull_request.open_pr(repo, branch, token, pull_request.current_branch(root)):

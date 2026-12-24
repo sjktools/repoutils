@@ -95,8 +95,8 @@ These rules apply to a table with `rewrite`:
   Write the first pins file by hand, with the release that the files in `rewrite` hold.
 - `check` also fails if a file in `rewrite` does not contain the download URL and the digest of each asset of the release in use.
   This is an error, so `check` fails with `--exit-zero` too.
-- `bump` fails if another table also lists a file in `rewrite` and has an asset in use with a digest that `bump` would replace, because `bump` then cannot tell which occurrences of the digest belong to which table.
-- If writing the pins file or a file in `rewrite` fails, `bump` puts back every file as it was.
+- `bump` fails if another table also lists a file in `rewrite` and has an asset in use whose download URL or digest contains a string that `bump` would replace, such as the same digest, because `bump` would then change that asset's string too.
+- If writing the pins file or a file in `rewrite` fails, `bump` tries to put back every file as it was.
 - `bump` keeps the line endings of each file in `rewrite`.
 - With `--pr`, `bump` commits the files in `rewrite` and the pins file together.
 

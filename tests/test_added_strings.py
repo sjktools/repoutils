@@ -430,7 +430,14 @@ class OwnConfigTests(TestCase):
 
     @override
     def setUp(self) -> None:
-        self.type_checking, self.noqa = load_config(Path(__file__).parent.parent).rules
+        (
+            self.type_checking,
+            self.noqa,
+            self.type_ignore,
+            self.no_cover,
+            self.no_branch,
+            self.mypy_directive,
+        ) = load_config(Path(__file__).parent.parent).rules
 
     def test_type_checking(self) -> None:
         for line in ("if TYPE_CHECKING:", "    if TYPE_CHECKING:", "if typing.TYPE_CHECKING:"):
@@ -452,6 +459,7 @@ class OwnConfigTests(TestCase):
             "import x  # type: ignore # noqa: F401",
             "import x  # this mentions # noqa and more",
             'x = 1  # see "# noqa" docs',
+            'x = """one "quote"""  # noqa: E501',
         ):
             with self.subTest(line):
                 self.assertTrue(self.noqa.matches(line))
@@ -460,8 +468,88 @@ class OwnConfigTests(TestCase):
             "x = '# noqa'",
             'x = "a \\" # noqa"',
             '"""Docs that mention # noqa."""',
+            'x = """one "quote # noqa end"""',
+            "x = '''one 'quote # noqa end'''",
             "x = 1  # see noqa docs",
             "# noqanot",
         ):
             with self.subTest(line):
                 self.assertFalse(self.noqa.matches(line))
+
+    def test_type_ignore(self) -> None:
+        for line in (
+            "x = f()  # type: ignore",
+            "x = f()  # type: ignore[attr-defined]",
+            "x = f()  #type:ignore",
+            'x = "a#b"  # type: ignore',
+            "x = f()  # noqa: E501 # type: ignore",
+            'x = """one "quote"""  # type: ignore',
+        ):
+            with self.subTest(line):
+                self.assertTrue(self.type_ignore.matches(line))
+        for line in (
+            'x = "# type: ignore"',
+            "x = '# type: ignore[misc]'",
+            '"""Docs that mention # type: ignore."""',
+            'x = """one "quote # type: ignore end"""',
+            "x = 1  # see type ignore docs",
+            "x = f()  # type: ignored",
+            "x = f()  # pyright: ignore",
+        ):
+            with self.subTest(line):
+                self.assertFalse(self.type_ignore.matches(line))
+
+    def test_pragma_no_cover(self) -> None:
+        for line in (
+            "if x:  # pragma: no cover",
+            "    raise  # pragma: no cover - unreachable",
+            "if x:  #pragma:nocover",
+            "if x:  # PRAGMA NO COVER",
+            'x = "a#b"  # pragma: no cover',
+            "x = 1  # noqa: E501 # pragma: no cover",
+            "if x:  # pragma: no coverage",
+            'x = """one "quote"""  # pragma: no cover',
+        ):
+            with self.subTest(line):
+                self.assertTrue(self.no_cover.matches(line))
+        for line in (
+            'x = "# pragma: no cover"',
+            '"""Docs that mention # pragma: no cover."""',
+            "if x:  # pragma: no branch",
+            'x = """one "quote # pragma: no cover end"""',
+        ):
+            with self.subTest(line):
+                self.assertFalse(self.no_cover.matches(line))
+
+    def test_pragma_no_branch(self) -> None:
+        for line in (
+            "if x:  # pragma: no branch",
+            "while x:  #pragma:nobranch",
+            "if x:  # PRAGMA NO BRANCH",
+            "if x:  # pragma: no branches",
+            'x = """one "quote"""  # pragma: no branch',
+        ):
+            with self.subTest(line):
+                self.assertTrue(self.no_branch.matches(line))
+        for line in (
+            "x = '# pragma: no branch'",
+            "if x:  # pragma: no cover",
+            'x = """one "quote # pragma: no branch end"""',
+        ):
+            with self.subTest(line):
+                self.assertFalse(self.no_branch.matches(line))
+
+    def test_mypy_directive(self) -> None:
+        for line in ("# mypy: ignore-errors", "# mypy: disable-error-code=misc"):
+            with self.subTest(line):
+                self.assertTrue(self.mypy_directive.matches(line))
+        for line in (
+            'x = "# mypy: ignore-errors"',
+            "x = 1  # mypy: ignore-errors",
+            "    # mypy: ignore-errors",
+            "#mypy: strict",
+            "# mypy:strict",
+            "# see mypy: docs",
+        ):
+            with self.subTest(line):
+                self.assertFalse(self.mypy_directive.matches(line))

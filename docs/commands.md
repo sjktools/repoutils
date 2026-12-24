@@ -274,7 +274,7 @@ Check `uvx microsandbox list` for leftover VMs after each run.
 
 | Command | What it does |
 | --- | --- |
-| <a id="post-comment"></a>`post-comment` | Posts a Markdown file to an issue or a pull request, and edits the previous comment (posting nothing with `--update-only` when none exists), hides it when you pass `--hide-previous`, or leaves it as it is when you pass `--keep-previous` (see [Marker comments from an external script](marker-comments.md)). |
+| <a id="post-comment"></a>`post-comment` | Posts a Markdown file to an issue or a pull request, and edits the previous comment (posting nothing with `--update-only` when none exists), hides it when you pass `--hide-previous`, or leaves it as it is when you pass `--keep-previous` (see [Marker comments from an external script](marker-comments.md), and [Posting another job's report](pr-comments.md#posting-another-jobs-report) for its composite action). |
 | <a id="find-comment"></a>`find-comment` | Prints JSON that tells whether an issue or a pull request has a comment with the marker of `post-comment`, and exits with `0` whether or not it finds one (see [Marker comments from an external script](marker-comments.md)). |
 | <a id="added-strings"></a>`added-strings` | Lists the added lines in a pull request that match strings configured in `pyproject.toml` (such as `# noqa:`), or posts the list to the pull request. |
 | <a id="post-patch-coverage"></a>`post-patch-coverage` | Formats the Markdown patch coverage report from `diff-cover`, adds the project coverage and the change from the base commit, posts the report to a pull request, and warns when coverage drops or falls below a limit. |

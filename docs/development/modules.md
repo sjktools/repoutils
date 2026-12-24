@@ -140,7 +140,7 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/readme_hook.py` is a hatchling metadata hook that makes `README.md` the long description, with its relative links pointed at the build's tag or commit on GitHub.
   It reads the commit with `build_info_hook.py`, which it loads from beside itself, for the same reason.
   repoutils' own build runs it by path, and other projects use it through the `repoutils-readme` entry point.
-- `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one.
+- `src/repoutils/justfile_standard.py` is the standard justfile recipes that `check-justfile` checks for, with the text it prints for a missing one, and the standard `repoutils` variable.
   A test checks that this repository's `justfile` has each recipe's text, so change the two together.
 - `src/repoutils/justfile_expressions.py` reads the expressions in the output of `just --dump --dump-format json`, and tells `check-justfile` whether the eager `git-config-setup` assignment runs a `uv run` that can update `uv.lock`.
   It splits the command into words with `shlex`, and into shell commands at `;`, `&`, `|`, parentheses, redirections and line breaks.

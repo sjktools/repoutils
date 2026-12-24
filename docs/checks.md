@@ -226,6 +226,8 @@ The command fails in these cases:
 - `fix` runs a recipe that fixes something, but `check` does not run the recipe that checks the same thing.
   The pairs are `fmt` and `fmt-check`, `just-fmt` and `just-fmt-check`, `lint-fix` and `lint`, `actions-lock` and `actions-lock-check`, `requirements-fix` and `requirements-check`, `doubled-spaces-fix` and `doubled-spaces-check`, `pins-fix` and `check-pins`, and `templates-fmt` and `templates-fmt-check`.
 - The justfile has no `repoutils` variable.
+- A standard recipe whose standard text runs the `repoutils` variable runs plain `uv run repoutils` instead, which installs the whole project and its `dev` group.
+  Options between `uv run` and `repoutils`, as in `uv run --group dev repoutils ruff-check`, do not count, because a recipe can need them.
 - No `eager` assignment in the justfile runs `repoutils git-config-setup` with `shell()`.
 - The `eager` assignment that runs `repoutils git-config-setup` runs `uv run` in a way that can update `uv.lock` (see [The eager assignment and `uv.lock`](#the-eager-assignment-and-uvlock)).
 - The directory of the justfile has no `.git-blame-ignore-revs` file.
@@ -234,6 +236,13 @@ The command fails in these cases:
 
 The command does not compare the body or the doc comment of any other recipe with the standard recipe, because a project can have a reason to change them.
 It does not check the value of the `repoutils` variable either, because projects run `repoutils` in different ways.
+The standard variable runs `repoutils` from the `repoutils` dependency group alone, without the project or its `dev` group:
+
+```just
+repoutils := "uv run --project " + quote(justfile_directory()) + " --only-group repoutils repoutils"
+```
+
+The justfile of `repoutils` itself runs `uv run --no-dev repoutils` instead, because `repoutils` has no `repoutils` dependency group.
 
 Pass `--extras` to also list what the justfile has beyond the standard:
 
@@ -245,7 +254,8 @@ A recipe that an alias with a standard name points to counts as standard.
 The output of `just` gives the target of an alias without the path of its module, so an alias can point to more than one recipe of the same name.
 The list then gives each of those recipes, and names the alias that may point to it.
 The list is for information, so it never changes the exit code.
-For each missing recipe, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
+For each missing recipe, for a standard recipe that runs plain `uv run repoutils`, and for an `actions-lock` recipe that does not run `repoutils actions-lock`, the command prints the standard text of the recipe, with the `default-branch` of the project, so that you can paste it into the justfile.
+The command also prints the standard `repoutils` variable when the justfile has none.
 The command also prints the standard `eager` assignment when the justfile has none that runs `repoutils git-config-setup`, or has one that can update `uv.lock`.
 The command matches that assignment loosely, because projects run `repoutils` in different ways.
 The command accepts the `repoutils` variable followed by a string that starts with ` git-config-setup`, or a single string that runs `repoutils git-config-setup`.

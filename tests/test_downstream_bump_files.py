@@ -393,7 +393,7 @@ def test_bump_pr_updates_justfile_for_repoutils(
     assert "justfile" in capsys.readouterr().out
     committed = git(down, "show", "downstream/repoutils-0.4.0:justfile")
     assert "pins-fix:" in committed
-    assert "uv run repoutils actions-lock" in committed
+    assert "{{ repoutils }} actions-lock" in committed
     body = str(fakes.created[0]["body"])
     assert "- `justfile`: add `pins-fix` recipe" in body
     assert "- `justfile`: add `pins-fix` to `fix`" in body

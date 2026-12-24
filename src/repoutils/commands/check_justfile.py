@@ -13,6 +13,9 @@ always come from the current directory's ``pyproject.toml``, even with
 - if ``fix`` reaches a recipe that fixes something, such as ``fmt``,
   ``check`` reaches the recipe that checks it, such as ``fmt-check``.
 - a ``repoutils`` variable exists, whatever its value.
+- no standard recipe whose standard text runs that variable runs plain
+  ``uv run repoutils`` instead, which installs the whole project and its dev
+  group.
 - an ``eager`` assignment runs ``repoutils git-config-setup`` with ``shell()``,
   so every recipe run sets up the repository's local Git config.
 - no such assignment runs ``uv run`` without ``--frozen``, ``--locked``,
@@ -27,8 +30,9 @@ always come from the current directory's ``pyproject.toml``, even with
 
 It doesn't compare any other recipe's body or doc comment with the standard
 one, as a project may have a reason to change them. For each missing recipe,
-and for an ``actions-lock`` that doesn't run ``repoutils actions-lock``, it
-prints the standard text, ready to paste, and the same for a missing eager
+for one that runs ``uv run repoutils`` and for an ``actions-lock`` that doesn't
+run ``repoutils actions-lock``, it prints the standard text, ready to paste, and
+the same for a missing ``repoutils`` variable, and for a missing eager
 assignment or one that can update ``uv.lock``.
 
 Which recipes are standard depends on the features in ``[tool.repoutils]
@@ -79,6 +83,8 @@ from repoutils.justfile_standard import (
     RECIPES,
     SETUP,
     VARIABLE,
+    VARIABLE_REFERENCE,
+    VARIABLE_TEXT,
     Recipe,
 )
 
@@ -150,6 +156,7 @@ _SETUP_ARGS_RE = re.compile(r"\s+git-config-setup(\s|$)")
 _SETUP_COMMAND_RE = re.compile(r"\brepoutils\s+git-config-setup(\s|$)")
 _ACTIONS_LOCK_ARGS_RE = re.compile(r"\s+actions-lock(\s|$)")
 _ACTIONS_LOCK_COMMAND_RE = re.compile(r"\brepoutils\s+actions-lock(\s|$)")
+_UV_RUN_REPOUTILS_RE = re.compile(r"\buv\s+run\s+repoutils(\s|$)")
 # A recipe line that is a shell comment, after any of just's `@` and `-` prefixes.
 _COMMENT_RE = re.compile(r"[@\-\s]*#")
 
@@ -183,8 +190,24 @@ def runs_actions_lock(body: Any) -> bool:
     ``repoutils`` variable followed by `` actions-lock``, and options may
     follow. A line that is only a shell comment doesn't count.
     """
+    return any(_runs_command(parts, _ACTIONS_LOCK_COMMAND_RE, _ACTIONS_LOCK_ARGS_RE) for parts in _lines(body))
+
+
+def runs_uv_run_repoutils(body: Any) -> bool:
+    """Whether a recipe's body, as the dump gives it, runs ``uv run repoutils`` as text, rather than the variable.
+
+    Only that plain form counts, as one with options, such as ``uv run --group
+    dev repoutils ruff-check``, may need them. A line that is only a shell
+    comment doesn't count.
+    """
+    return any(isinstance(part, str) and _UV_RUN_REPOUTILS_RE.search(part) for parts in _lines(body) for part in parts)
+
+
+def _lines(body: Any) -> list[list[Any]]:
+    """The parts of each line of a recipe's body that isn't only a shell comment, with interpolations split up."""
     if not isinstance(body, list):
-        return False
+        return []
+    found: list[list[Any]] = []
     for line in body:
         if not isinstance(line, list) or (line and isinstance(line[0], str) and _COMMENT_RE.match(line[0])):
             continue
@@ -194,9 +217,8 @@ def runs_actions_lock(body: Any) -> bool:
                 parts.extend(_parts(fragment[0]))
             else:
                 parts.append(fragment)
-        if _runs_command(parts, _ACTIONS_LOCK_COMMAND_RE, _ACTIONS_LOCK_ARGS_RE):
-            return True
-    return False
+        found.append(parts)
+    return found
 
 
 def _table(dump: dict[str, Any], key: str, default: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -386,11 +408,18 @@ def problems(justfile: Justfile, settings: Settings) -> tuple[list[str], list[Re
                 found.append(f"`fix` reaches `{fixer}`, so `check` must reach `{checker}`.")
     if VARIABLE not in justfile.variables:
         found.append(f"There's no `{VARIABLE}` variable.")
+    for recipe in standard:
+        if VARIABLE_REFERENCE in recipe.text and any(
+            runs_uv_run_repoutils(justfile.bodies.get(name)) for name in justfile.resolve(recipe.name)
+        ):
+            found.append(f"`{recipe.name}` runs `uv run repoutils` rather than `{VARIABLE_REFERENCE}`.")
+            missing.append(recipe)
     if "actions-lock" not in settings.omit and justfile.resolve("actions-lock"):
         targets = justfile.resolve("actions-lock") | justfile.reached("actions-lock")
         if not any(runs_actions_lock(justfile.bodies.get(name)) for name in targets):
             found.append("`actions-lock` doesn't run `repoutils actions-lock`.")
-            missing.append(BY_NAME["actions-lock"])
+            if BY_NAME["actions-lock"] not in missing:
+                missing.append(BY_NAME["actions-lock"])
     return found, missing
 
 
@@ -492,6 +521,8 @@ def main(
         print("\nThe standard text of the missing or outdated recipes, to paste into the justfile:")
         for recipe in missing:
             print(f"\n{settings.text(recipe)}", end="")
+    if VARIABLE not in justfile.variables:
+        print(f"\nThe standard `{VARIABLE}` variable, to paste into the justfile:\n\n{VARIABLE_TEXT}", end="")
     if print_setup:
         print(f"\nThe standard eager assignment, to paste into the justfile:\n\n{SETUP}", end="")
     print(

@@ -18,9 +18,10 @@ from repoutils.commands.check_justfile import (
     read_justfile,
     runs_actions_lock,
     runs_setup,
+    runs_uv_run_repoutils,
     setup_problems,
 )
-from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP, SETUP_COMMENT
+from repoutils.justfile_standard import BY_NAME, FIX_CHECK_PAIRS, RECIPES, SETUP, SETUP_COMMENT, VARIABLE_TEXT
 
 ROOT = Path(__file__).resolve().parent.parent
 ALL_FEATURES = Settings(features=frozenset({*config.FEATURES, config.GITHUB_RELEASES}))
@@ -39,7 +40,7 @@ def dump(
     """JSON shaped like the parts of `just --dump --dump-format json` the command reads."""
     assignments: dict[str, object] = {name: {"name": name, "eager": False} for name in variables}
     assignments.update({f"_{index}": {"eager": True, "value": value} for index, value in enumerate(eager)})
-    default_bodies: dict[str, object] = {"actions-lock": [["uv run repoutils actions-lock"]]}
+    default_bodies: dict[str, object] = {"actions-lock": [[[["variable", "repoutils"]], " actions-lock"]]}
     if bodies is not None:
         default_bodies.update(bodies)
     return json.dumps(
@@ -405,6 +406,54 @@ def test_runs_actions_lock(body: object, runs: bool) -> None:
     assert runs_actions_lock(body) is runs
 
 
+@pytest.mark.parametrize(
+    ("body", "runs"),
+    [
+        ([["uv run repoutils check-pins"]], True),
+        ([["@uv  run repoutils"]], True),
+        ([["echo ok"], ["cd x && uv run repoutils check-links --fix"]], True),
+        ([["uv run repoutils ", [["variable", "args"]]]], True),
+        ([[[["concatenate", "uv run repoutils", " check-pins"]]]], True),
+        ([[[["variable", "repoutils"]], " check-pins"]], False),
+        ([["uv run --group dev repoutils ruff-check ."]], False),
+        ([["uv run repoutils-other"]], False),
+        ([["# uv run repoutils check-pins"]], False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_runs_uv_run_repoutils(body: object, runs: bool) -> None:
+    assert runs_uv_run_repoutils(body) is runs
+
+
+def test_uv_run_repoutils_check() -> None:
+    recipes = standard_recipes()
+    bodies: dict[str, object] = {
+        "check-pins": [["uv run repoutils check-pins"]],
+        # The standard lint recipe doesn't run the variable, as ruff is in the dev group.
+        "lint": [["uv run repoutils ruff-check ."]],
+        "actions-lock": [["uv run repoutils actions-lock"]],
+    }
+    assert problems(parse_dump(dump(recipes, bodies=bodies)), ALL_FEATURES) == (
+        [
+            "`check-pins` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+            "`actions-lock` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        ],
+        [BY_NAME["check-pins"], BY_NAME["actions-lock"]],
+    )
+    # Through an alias too, and actions-lock is listed once when it breaks both rules.
+    del recipes["check-pins"]
+    recipes["pins"] = []
+    bodies = {"pins": [["uv run repoutils check-pins"]], "actions-lock": [["uv run repoutils lock"]]}
+    found, missing = problems(parse_dump(dump(recipes, {"check-pins": "pins"}, bodies=bodies)), ALL_FEATURES)
+    assert found == [
+        "`check-pins` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        "`actions-lock` runs `uv run repoutils` rather than `{{ repoutils }}`.",
+        "`actions-lock` doesn't run `repoutils actions-lock`.",
+    ]
+    assert missing == [BY_NAME["check-pins"], BY_NAME["actions-lock"]]
+
+
 def test_actions_lock_body_check() -> None:
     recipes = standard_recipes()
     bad = parse_dump(dump(recipes, bodies={"actions-lock": [["gh actions-lock"]]}))
@@ -750,6 +799,7 @@ def test_main_prints_no_text_when_no_recipe_is_missing(
     out = capsys.readouterr().out
     assert "- There's no `repoutils` variable.\n" in out
     assert "standard text" not in out
+    assert f"\nThe standard `repoutils` variable, to paste into the justfile:\n\n{VARIABLE_TEXT}\nList " in out
 
 
 def test_main_checks_the_justfile_given(

@@ -1,0 +1,69 @@
+name: Bundle automated fixes
+description: >-
+  Commits the checkout's changes with `repoutils autofix bundle`, and uploads
+  the commits since a start commit as a Git bundle artifact, for the push-bundle
+  action to push.
+
+# The producing half of push-bundle, for a job that runs a branch's code and so
+# holds no token that can push. Runs repoutils from this action's own commit,
+# with the runner's python3, installing nothing. Configure Git's user.name and
+# user.email first. If the head is still the start commit, it uploads nothing,
+# and the head output is empty.
+inputs:
+  start:
+    description: The commit the bundle builds on, which the push job pushes onto (default, the run's commit).
+    required: false
+    default: ${{ github.sha }}
+  paths:
+    description: Paths to stage, one per line (default, every tracked file that changed).
+    required: false
+    default: ""
+  message:
+    description: The commit message.
+    required: false
+    default: "chore: apply automated fixes"
+  artifact:
+    description: The name of the artifact to upload. Pass the same name to the push-bundle action.
+    required: false
+    default: fixes
+  bundle:
+    description: The bundle's file name in the artifact (default, the artifact's name with .bundle).
+    required: false
+    default: ""
+outputs:
+  head:
+    description: The head commit it bundled, or empty if it uploaded nothing.
+    value: ${{ steps.bundle.outputs.head }}
+
+runs:
+  using: composite
+  steps:
+    - name: Commit and bundle
+      id: bundle
+      shell: bash
+      env:
+        START: ${{ inputs.start }}
+        PATHS: ${{ inputs.paths }}
+        MESSAGE: ${{ inputs.message }}
+        ARTIFACT: ${{ inputs.artifact }}
+        BUNDLE: ${{ inputs.bundle }}
+        PYTHONPATH: ${{ github.action_path }}/../../../src
+        PYTHONSAFEPATH: "1"
+      run: |
+        args=()
+        while IFS= read -r path; do
+          [ -n "$path" ] && args+=(--path "$path")
+        done <<< "$PATHS"
+        dir="$RUNNER_TEMP/autofix-bundle/$ARTIFACT"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        python3 -m repoutils autofix bundle "$dir/${BUNDLE:-$ARTIFACT.bundle}" \
+          --start "$START" --message "$MESSAGE" "${args[@]}" >> "$GITHUB_OUTPUT"
+
+    - name: Upload the bundle
+      if: steps.bundle.outputs.head
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.bundle.outputs.dir }}
+        retention-days: 1
+        if-no-files-found: error

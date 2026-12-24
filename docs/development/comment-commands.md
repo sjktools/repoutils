@@ -28,7 +28,7 @@ A fix run started by hand without a number needs the branch to have exactly one 
 Each fix run gets one new comment on the PR saying how it went: whether it pushed fixes, found nothing to fix, failed or couldn't start.
 The new comment hides the earlier ones, as GitHub notifies nobody of an edit.
 If GitHub refuses to start a run, the comment gives GitHub's reason, and says how to fix an `actions.lock` that doesn't list every action `fix.yml` uses.
-`fix-push.yml`'s `report` job posts it with the `post-comment` action, and `autofix-start` posts it only if that job didn't succeed.
+`fix-push.yml`'s `report` job writes it with the `autofix-report` action and posts it with the `post-comment` action, and `autofix-start` posts it only if that job didn't succeed.
 `autofix-comment.yml` runs from `main` with `main`'s lock, so it relocks the branch itself in two cases.
 One is when GitHub refuses to start `fix.yml` for an incomplete `actions.lock`.
 The other is when `fix.yml` fails at `Set up job` on a missing lockfile pin.
@@ -45,7 +45,7 @@ Those jobs use no cache either, as a second line of defence.
 `AUTOFIX_TOKEN` lives in the `autofix` environment, which only `main` can deploy to, as with `release`.
 It needs Workflows write as well as Contents write, as a fix may change `actions.lock`.
 So only `fix-push.yml`'s path rule keeps a bundle from changing the workflows themselves.
-`fix.yml` checks its own run with the `autofix-check` action and merges the base with the `autofix-merge` action.
+`fix.yml` checks its own run with the `autofix-check` action, merges the base with the `autofix-merge` action, and commits and uploads its fixes with the `autofix-bundle` action.
 `fix-push.yml`'s `resolve` job checks the fix run with the `autofix-resolve` action.
 `repoutils autofix <PR>` starts a fix run as the comment does, for a caller that wants to start the workflow directly and wait for the result.
 It finds the push run that GitHub starts by `fix-push.yml`'s run name, which names the fix run.

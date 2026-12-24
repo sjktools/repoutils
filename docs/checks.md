@@ -308,6 +308,9 @@ The standard `blame-ignore-revs-check` recipe, which `check` runs, needs the ful
 - `HEAD` otherwise.
 
 `long-files` and `added-strings` read the pull request's base from `GITHUB_BASE_REF` in the same way.
+The standard `diff-cover` recipe compares with its `base` argument when the argument is not empty.
+Otherwise it compares with `origin/<branch>` on a pull request, from `GITHUB_BASE_REF`, or else with `origin/<default-branch>`, from the `default-branch` setting.
+The standard `patch-coverage` recipe passes its `base` argument to `diff-cover` unchanged.
 The CI job that runs `just check` needs the full history:
 
 ```yaml
@@ -332,13 +335,6 @@ It fails when a standard workflow breaks one of these rules:
   The standard jobs are the jobs of the same workflow in `repoutils` itself.
   In `ci.yml`, the `release` job is standard only with `pypi-publication`, and the `screenshots` and `post-screenshots` jobs only with `screenshots`.
   `repoutils` takes no screenshots, so its `ci.yml` has neither job: copy them from the example in [Screenshots](pr-comments.md#screenshots).
-- It sets `PYTHONUNBUFFERED: "1"` in a top-level `env` block.
-  On a runner, standard output is a pipe rather than a terminal, so Python buffers it until the buffer fills or the step ends.
-  Setting `PYTHONUNBUFFERED: "1"` at the top level keeps the output of Python tools (such as `pytest`, `mypy` and `hatchling`) appearing live in the log.
-- It sets `permissions: {}` at the top level, so each job needs its own `permissions` block to get any `GITHUB_TOKEN` permissions.
-  Without the top-level block, a job without its own block gets the default permissions of the repository, which can include write access.
-  This matters most in workflows that run on comments, which anyone can post.
-  The command checks only the top-level block, not the blocks of the jobs.
 
 The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
 A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.
@@ -361,12 +357,20 @@ Each part of the group has a reason:
   A group keeps only one pending run, even without `cancel-in-progress`.
   So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
 
-The command also fails when any workflow, standard or not, does not lay out its jobs in the block style of YAML:
+The command also fails when any workflow, standard or not, breaks one of these rules:
 
-- The workflow has no top-level `jobs:` on a line of its own, such as `jobs: {build: {runs-on: ubuntu-latest}}`.
-- A job is a flow mapping on one line, such as `build: {runs-on: ubuntu-latest}`.
+- It sets `PYTHONUNBUFFERED: "1"` in a top-level `env` block.
+  On a runner, standard output is a pipe rather than a terminal, so Python buffers it until the buffer fills or the step ends.
+  Setting `PYTHONUNBUFFERED: "1"` at the top level keeps the output of Python tools (such as `pytest`, `mypy` and `hatchling`) appearing live in the log.
+- It sets `permissions: {}` at the top level, so each job needs its own `permissions` block to get any `GITHUB_TOKEN` permissions.
+  Without the top-level block, a job without its own block gets the default permissions of the repository, which can include write access.
+  This matters most in workflows that run on comments, which anyone can post.
+  The command checks only the top-level block, not the blocks of the jobs.
+- It lays out its jobs in the block style of YAML.
+  The command fails if the workflow has no top-level `jobs:` on a line of its own, such as `jobs: {build: {runs-on: ubuntu-latest}}`, or if a job is a flow mapping on one line, such as `build: {runs-on: ubuntu-latest}`.
+  The commands of `repoutils` read workflows without a YAML parser, so they cannot read the jobs of any other layout.
 
-The commands of `repoutils` read workflows without a YAML parser, so they cannot read the jobs of any other layout.
+A workflow that `[tool.repoutils.workflows] omit` lists is not standard, but it must still meet these rules.
 
 The command does not compare anything else in a workflow, because projects differ in their branches, steps and other jobs.
 
@@ -391,8 +395,8 @@ The list is for information, so it never changes the exit code.
 | File | `name` | Actions |
 | --- | --- | --- |
 | `ci.yml` | `CI` | `install-gh-actions-lock`, `export-secrets-test`, `push-bundle`, `coverage-report`, `post-patch-coverage`, `post-coverage-status`, `long-files`, `added-strings`, `dependabot-fix`, `setup-uv-just`, `release-tag` with `pypi-publication`, and `take-screenshots` and `post-screenshots` with `screenshots` |
-| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just` |
-| `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `post-comment` |
+| `fix.yml` | `PR Fixes` | `autofix-check`, `autofix-merge`, `install-gh-actions-lock`, `setup-uv-just`, `autofix-bundle` |
+| `fix-push.yml` | `PR Fixes Push` | `autofix-resolve`, `push-bundle`, `autofix-report`, `post-comment` |
 | `autofix-comment.yml` | `PR Fixes on comment` | `autofix-start`, `autofix-relock` |
 | `claude.yml` | `Claude Code` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `claude-self-test-report`, `post-comment` |
 | `claude-code-review.yml` | `Claude Code Review` | `claude-route`, `claude-self-test-prompt`, `claude-code`, `claude-self-test-report`, `post-comment` |

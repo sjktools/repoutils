@@ -135,7 +135,6 @@ jobs:
         if: always() && steps.self-test-report.outputs.report-file != ''
         uses: $/.github/actions/post-comment
         with:
-          pr: ${{ github.event.pull_request.number }}
           body: ${{ steps.self-test-report.outputs.report-file }}
           name: self-test-claude-code-review.yml
           hide-previous: "true"

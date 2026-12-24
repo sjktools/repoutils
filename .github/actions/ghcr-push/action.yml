@@ -1,0 +1,210 @@
+name: Push a container image to GHCR
+description: >-
+  Logs in to ghcr.io, takes a local image or loads one from an artifact, tags
+  it with the commit SHA, `latest` and an optional extra tag, pushes the tags,
+  and gives the digest that the registry stored.
+
+# A publish job runs this after the job that built and tested the image, so it
+# pushes the image that was tested rather than building it again. That job saves
+# the image with `docker save` and uploads the archive as an artifact. Give this
+# job packages: write, for the token's push to ghcr.io.
+#
+# A deploy job that pulls `<image>@<digest>` (the `ref` output) gets exactly the
+# image that this pushed, even if a later run moves `latest`.
+inputs:
+  image:
+    description: >-
+      The image's name on ghcr.io, without a tag. The default is
+      ghcr.io/<owner>/<repository>, in lowercase, as GHCR requires.
+    required: false
+    default: ""
+  local-image:
+    description: >-
+      The local image to push, such as myapp:ci. With artifact, the default is
+      the image that the archive holds, if it holds only one.
+    required: false
+    default: ""
+  artifact:
+    description: The artifact that holds a `docker save` archive of the image, if it isn't already local.
+    required: false
+    default: ""
+  archive:
+    description: The archive's file name in the artifact (default, the artifact's name with .tar).
+    required: false
+    default: ""
+  run-id:
+    description: >-
+      The workflow run that uploaded the artifact (default, this run). The job
+      then needs actions read.
+    required: false
+    default: ""
+  sha:
+    description: The commit to tag the image with.
+    required: false
+    default: ${{ github.sha }}
+  sha-prefix:
+    description: A prefix for the commit's tag, such as sha-.
+    required: false
+    default: ""
+  latest:
+    description: "`true` to also tag and push latest, or `false`."
+    required: false
+    default: "true"
+  extra-tag:
+    description: >-
+      Another tag to push, such as the version of a v* tag push, or empty for
+      none.
+    required: false
+    default: ""
+  token:
+    description: The token to log in with, which needs packages write.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  digest:
+    description: The digest of the pushed image, as the registry stored it, such as sha256:<hex>.
+    value: ${{ steps.push.outputs.digest }}
+  ref:
+    description: The image's name with its digest, <image>@sha256:<hex>, to pull exactly the pushed image.
+    value: ${{ steps.push.outputs.ref }}
+  tags:
+    description: The tags that were pushed, one per line, each as <image>:<tag>.
+    value: ${{ steps.push.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      id: inputs
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        REPOSITORY: ${{ github.repository }}
+        LOCAL_IMAGE: ${{ inputs.local-image }}
+        ARTIFACT: ${{ inputs.artifact }}
+        ARCHIVE: ${{ inputs.archive }}
+        SHA: ${{ inputs.sha }}
+        SHA_PREFIX: ${{ inputs.sha-prefix }}
+        LATEST: ${{ inputs.latest }}
+        EXTRA_TAG: ${{ inputs.extra-tag }}
+      run: |
+        image=${IMAGE:-ghcr.io/${REPOSITORY,,}}
+        case "$image" in
+          ghcr.io/*) ;;
+          *) echo "::error::image must be on ghcr.io, not $image."; exit 1 ;;
+        esac
+        if [[ "$image" == *[A-Z]* || "$image" == *:* || "$image" == *@* ]]; then
+          echo "::error::image must be lowercase, with no tag or digest, not $image."
+          exit 1
+        fi
+        if [ -z "$LOCAL_IMAGE" ] && [ -z "$ARTIFACT" ]; then
+          echo "::error::Give local-image, artifact or both."
+          exit 1
+        fi
+        if [ -n "$ARCHIVE" ] && [ -z "$ARTIFACT" ]; then
+          echo "::error::archive needs artifact."
+          exit 1
+        fi
+        if [ -z "$SHA" ]; then
+          echo "::error::sha is empty."
+          exit 1
+        fi
+        tags=("$SHA_PREFIX$SHA")
+        case "$LATEST" in
+          true) tags+=(latest) ;;
+          false) ;;
+          *) echo "::error::latest must be true or false, not $LATEST."; exit 1 ;;
+        esac
+        [ -n "$EXTRA_TAG" ] && tags+=("$EXTRA_TAG")
+        # Docker's rule for a tag.
+        tag_re='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+        for tag in "${tags[@]}"; do
+          if ! [[ "$tag" =~ $tag_re ]]; then
+            echo "::error::$tag isn't a valid tag."
+            exit 1
+          fi
+        done
+        echo "image=$image" >> "$GITHUB_OUTPUT"
+        {
+          echo "tags<<EOF"
+          printf '%s\n' "${tags[@]}"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    # Without a run ID, no token, so the artifact comes from this run without
+    # the job needing actions read.
+    - name: Download the image
+      if: inputs.artifact != ''
+      uses: actions/download-artifact@v8.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/ghcr-push
+        run-id: ${{ inputs.run-id || github.run_id }}
+        github-token: ${{ inputs.run-id && github.token || '' }}
+
+    - name: Load the image
+      id: load
+      shell: bash
+      env:
+        ARTIFACT: ${{ inputs.artifact }}
+        ARCHIVE: ${{ inputs.archive }}
+        LOCAL_IMAGE: ${{ inputs.local-image }}
+      run: |
+        if [ -z "$ARTIFACT" ]; then
+          echo "local=$LOCAL_IMAGE" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        output=$(docker load --input "$RUNNER_TEMP/ghcr-push/${ARCHIVE:-$ARTIFACT.tar}")
+        echo "$output"
+        if [ -n "$LOCAL_IMAGE" ]; then
+          echo "local=$LOCAL_IMAGE" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # `docker load` prints a line per image: "Loaded image: <name>" for a
+        # tagged one, and "Loaded image ID: <id>" for an untagged one.
+        mapfile -t loaded < <(sed -n -E 's/^Loaded image( ID)?: //p' <<< "$output")
+        if [ "${#loaded[@]}" -ne 1 ]; then
+          echo "::error::The archive holds ${#loaded[@]} images, not one, so give local-image."
+          exit 1
+        fi
+        echo "local=${loaded[0]}" >> "$GITHUB_OUTPUT"
+
+    - name: Log in to ghcr.io
+      uses: docker/login-action@v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - name: Push the image
+      id: push
+      shell: bash
+      env:
+        IMAGE: ${{ steps.inputs.outputs.image }}
+        TAGS: ${{ steps.inputs.outputs.tags }}
+        LOCAL: ${{ steps.load.outputs.local }}
+      run: |
+        mapfile -t tags <<< "$TAGS"
+        pushed=()
+        for tag in "${tags[@]}"; do
+          docker tag "$LOCAL" "$IMAGE:$tag"
+          docker push "$IMAGE:$tag"
+          pushed+=("$IMAGE:$tag")
+        done
+        # Read the digest back from the registry, which is what a pull by
+        # digest gets, rather than trusting the local image's ID.
+        digest=$(docker buildx imagetools inspect "${pushed[0]}" --format '{{json .Manifest}}' |
+          python3 -I -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
+        if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::The registry gave $digest, not a sha256 digest."
+          exit 1
+        fi
+        echo "Pushed $IMAGE@$digest"
+        {
+          echo "digest=$digest"
+          echo "ref=$IMAGE@$digest"
+          echo "tags<<EOF"
+          printf '%s\n' "${pushed[@]}"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"

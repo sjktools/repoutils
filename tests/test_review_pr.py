@@ -18,8 +18,8 @@ from repoutils import (
     pr_conversation,
     pr_review_comment,
 )
-from repoutils.checkout import git_env
 from repoutils.commands import agy_sandbox, review_pr
+from tests.agent_repo_support import git, seed_origin
 
 URL = "https://github.com/o/r/pull/7"
 OWNER = {"author_association": "OWNER"}
@@ -38,12 +38,6 @@ def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
         return tuple(default)
 
     monkeypatch.setattr(agent_trust, "repo_trusted_bots", fake_trusted_bots)
-
-
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=root, env=git_env(), check=True, capture_output=True, text=True
-    ).stdout.strip()
 
 
 CONTEXT = pr_review_comment.ReviewContext("main", "2026-01-02T10:00:00Z", False)
@@ -81,37 +75,23 @@ def _pr(
 def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, str]:
     """A bare repository with main, a PR commit at refs/pull/7/head, and a newer commit on main.
     Returns ``(bare_path, pr_head_sha, merge_base_sha)``."""
-    monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
-        monkeypatch.setenv(f"{name}_NAME", "a")
-        monkeypatch.setenv(f"{name}_EMAIL", "a@b")
-    bare = tmp_path / "origin.git"
-    seed = tmp_path / "seed"
-    _git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(bare))
-    seed.mkdir()
-    _git(seed, "init", "--quiet", "--initial-branch=main")
-    (seed / "app.py").write_text("x = 1\n")
-    (seed / "justfile").write_text("set minimum-version := '1.58.0'\n")
-    (seed / "uv.lock").write_text("")
-    (seed / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
-    _git(seed, "add", "--all")
-    _git(seed, "commit", "--quiet", "--message", "base")
-    merge_base_sha = _git(seed, "rev-parse", "HEAD")
-    _git(seed, "push", "--quiet", str(bare), "main")
+    bare, seed = seed_origin(tmp_path, monkeypatch, "base")
+    merge_base_sha = git(seed, "rev-parse", "HEAD")
+    git(seed, "push", "--quiet", str(bare), "main")
 
     # Create a PR branch from merge_base_sha and push to refs/pull/7/head.
-    _git(seed, "checkout", "--quiet", "-b", "feature")
+    git(seed, "checkout", "--quiet", "-b", "feature")
     (seed / "app.py").write_text("x = 2\n")
-    _git(seed, "commit", "--quiet", "--all", "--message", "pr change")
-    pr_head_sha = _git(seed, "rev-parse", "HEAD")
-    _git(seed, "push", "--quiet", str(bare), "HEAD:refs/pull/7/head")
+    git(seed, "commit", "--quiet", "--all", "--message", "pr change")
+    pr_head_sha = git(seed, "rev-parse", "HEAD")
+    git(seed, "push", "--quiet", str(bare), "HEAD:refs/pull/7/head")
 
     # Advance main so merge-base differs from origin/main.
-    _git(seed, "checkout", "--quiet", "main")
+    git(seed, "checkout", "--quiet", "main")
     (seed / "other.py").write_text("y = 1\n")
-    _git(seed, "add", "other.py")
-    _git(seed, "commit", "--quiet", "--message", "main moves ahead")
-    _git(seed, "push", "--quiet", str(bare), "main")
+    git(seed, "add", "other.py")
+    git(seed, "commit", "--quiet", "--message", "main moves ahead")
+    git(seed, "push", "--quiet", str(bare), "main")
 
     real_run_cmd = issue_agent.run_cmd
 
@@ -522,7 +502,7 @@ def test_main_isolated_and_posts_hide_previous(
 
     def fake_agy(repo_dir: Path, prompt: str, **kw: Any) -> agent_harness.AgentRun:
         calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
-        assert _git(repo_dir, "rev-parse", "HEAD") == pr_head_sha
+        assert git(repo_dir, "rev-parse", "HEAD") == pr_head_sha
         assert (repo_dir / "app.py").read_text() == "x = 2\n"
         response = (
             "Thinking...\n"

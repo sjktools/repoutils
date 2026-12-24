@@ -92,7 +92,7 @@ It lists every added line that matches any configured pattern in `strings`.
 Each entry in `strings` specifies either `string` (a literal substring) or `regex` (a Python regular expression).
 The default `message` asks the author to verify that the matched text is necessary.
 Unlike a literal substring, a regular expression can match code syntax without matching documentation or test strings that mention that syntax.
-For example, `^\s*if TYPE_CHECKING\b` matches only the `if TYPE_CHECKING` statement, and `repoutils` uses a regular expression in its own `pyproject.toml` for `# noqa` comments.
+For example, `^\s*if TYPE_CHECKING\b` matches only the `if TYPE_CHECKING` statement, and `repoutils` uses a regular expression in its own `pyproject.toml` for `# noqa`, `# type: ignore` and `# pragma: no cover` comments.
 For a `regex` entry, `name` sets the label shown in the report instead of the raw regular expression.
 
 The `include` and `exclude` settings take glob patterns for file paths, where `*` matches across `/`.

@@ -11,6 +11,7 @@ import pytest
 from repoutils import agent_trust, agy_agent, github, github_comments, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
 from repoutils.commands import implement_issue, plan_issue
+from tests.agent_repo_support import git, seed_origin
 
 URL = "https://github.com/o/r/issues/7"
 OWNER = {"author_association": "OWNER"}
@@ -27,12 +28,6 @@ def _plan_model(plan_model_asks: list[bool]) -> None:
 def _default_trusted_bots(monkeypatch: pytest.MonkeyPatch) -> None:
     """Trust the default bots without reading the repository's pyproject.toml from GitHub."""
     monkeypatch.setattr(agent_trust, "repo_trusted_bots", lambda repo, token: agent_trust.DEFAULT_TRUSTED_BOTS)
-
-
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=root, env=git_env(), check=True, capture_output=True, text=True
-    ).stdout.strip()
 
 
 def _pull(url: str, state: str = "OPEN") -> dict[str, str]:
@@ -92,22 +87,8 @@ def no_links(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A bare repository on main, which the faked `gh repo clone` clones."""
-    monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
-        monkeypatch.setenv(f"{name}_NAME", "a")
-        monkeypatch.setenv(f"{name}_EMAIL", "a@b")
-    bare = tmp_path / "origin.git"
-    seed = tmp_path / "seed"
-    _git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(bare))
-    seed.mkdir()
-    _git(seed, "init", "--quiet", "--initial-branch=main")
-    (seed / "app.py").write_text("x = 1\n")
-    (seed / "justfile").write_text("set minimum-version := '1.58.0'\n")
-    (seed / "uv.lock").write_text("")
-    (seed / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
-    _git(seed, "add", "--all")
-    _git(seed, "commit", "--quiet", "--message", "start")
-    _git(seed, "push", "--quiet", str(bare), "main")
+    bare, seed = seed_origin(tmp_path, monkeypatch, "start")
+    git(seed, "push", "--quiet", str(bare), "main")
     real_run_cmd = issue_agent.run_cmd
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
@@ -180,8 +161,8 @@ def test_main_pushes_and_opens_a_draft(
             "draft": True,
         }
     ]
-    assert _git(origin, "show", "repoutils/issue-7:app.py") == "x = 2"
-    assert _git(origin, "log", "-1", "--format=%B", "repoutils/issue-7").startswith("Add a thing\n\nCloses #7")
+    assert git(origin, "show", "repoutils/issue-7:app.py") == "x = 2"
+    assert git(origin, "log", "-1", "--format=%B", "repoutils/issue-7").startswith("Add a thing\n\nCloses #7")
 
 
 @pytest.mark.usefixtures("no_links", "origin")
@@ -538,7 +519,7 @@ def test_main_rejects_replan_and_reuse_plan_together(capsys: pytest.CaptureFixtu
 def test_main_plan_isolated_plans_posts_refetches_and_implements(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     stored_comments: list[dict[str, Any]] = []
     monkeypatch.setattr(issue_agent, "fetch_open_issue", lambda repo, num, tok: (ISSUE, list(stored_comments)))
@@ -619,7 +600,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
 def test_main_plan_reuses_current_plan(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     current_comment = {
         "body": plan_issue.format_plan_comment(marker, head_sha, "## Current Plan"),
@@ -648,7 +629,7 @@ def test_main_plan_reuses_current_plan(
 def test_main_plan_replans_outdated_without_showing_old_plan(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     old_comment = {
         "body": f"{marker}\n## Stale Legacy Plan\n",
@@ -693,7 +674,7 @@ def test_main_plan_replans_outdated_without_showing_old_plan(
 def test_main_plan_leaves_out_another_authors_superseded_plan(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     bobs_plan = {
         "body": f"{marker}\n## Bob's Old Plan\n",
@@ -740,7 +721,7 @@ def test_main_plan_leaves_out_another_authors_superseded_plan(
 def test_main_plan_replan_and_reuse_plan_overrides(
     origin: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     legacy_comment = {
         "body": f"{marker}\n## Legacy Plan\n",
@@ -812,7 +793,7 @@ def test_main_plan_dry_run_passes_unposted_plan_and_strips_old_plan(
     capsys: pytest.CaptureFixture[str],
     plan_model_asks: list[bool],
 ) -> None:
-    head_sha = _git(origin, "rev-parse", "main")
+    head_sha = git(origin, "rev-parse", "main")
     marker = plan_issue.plan_marker()
     old_plan = {
         "body": f"{marker}\n## Old Plan\n",

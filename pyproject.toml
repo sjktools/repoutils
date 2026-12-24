@@ -83,6 +83,7 @@ limits = { "tests/*" = 700 }
 # that's in two places. Lower it as the duplicates go, so new copies can't come back.
 [tool.repoutils.duplicate-code]
 min-similarity-lines = 13
+paths = ["src", "tests"]
 
 # The strings `repoutils added-strings` points out when a PR adds them, as
 # coding agents often add them where they aren't needed. Regexes, so that a
@@ -104,6 +105,27 @@ name = "if TYPE_CHECKING:"
 regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:noqa)\b'''
 name = "# noqa"
 
+# The same kind of comment. mypy also reads `# type: ignore` after a later #.
+[[tool.repoutils.added-strings.strings]]
+regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*type:\s*ignore\b'''
+name = "# type: ignore"
+
+# coverage.py's default exclusions, which also allow no colon, no spaces and
+# upper case, as in `#pragma:nocover` or `# PRAGMA NO COVER`.
+[[tool.repoutils.added-strings.strings]]
+regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:cover)\b'''
+name = "# pragma: no cover"
+
+[[tool.repoutils.added-strings.strings]]
+regex = '''^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*#(?:.*#)?\s*(?i:pragma)[:\s]?\s*(?i:no)\s*(?i:branch)\b'''
+name = "# pragma: no branch"
+
+# mypy's inline configuration, which turns checks off for the whole file. It's
+# a comment on a line of its own.
+[[tool.repoutils.added-strings.strings]]
+regex = '^\s*#\s*mypy:'
+name = "# mypy:"
+
 # The repository settings `repoutils repo-settings` checks or changes.
 [tool.repoutils.repo-settings]
 issues = true
@@ -122,16 +144,21 @@ require-web-commit-signoff = false
 
 # The Actions settings `repoutils actions-settings` checks or changes. The
 # GITHUB_TOKEN stays read-only, as each job asks for what it needs.
+# Every outside contributor's PR waits for approval before its workflows run,
+# as this public repository holds release and downstream secrets.
 [tool.repoutils.actions-settings]
 allowed-actions = "all"
 default-token-permissions = "read"
-fork-pr-approval = "first-time-contributors"
-retention-days = 90
+fork-pr-approval = "all-external-contributors"
+retention-days = 30
+can-approve-pull-requests = false
 
 [tool.repoutils.actions-settings.oidc]
 immutable-subject = true
 
 # The security settings `repoutils security-settings` checks or changes.
+# Private vulnerability reporting is free for a public repository, and the
+# only private channel for a security report.
 # Secret and push protection are free for a public repository and have no
 # effect on CI. CodeQL default setup raises code scanning alerts, which we
 # dismiss where they don't apply. Its CodeQL check fails on a new alert of high
@@ -139,7 +166,7 @@ immutable-subject = true
 # Immutable releases stop a published release's assets and tag from changing,
 # alongside the v* tag rulesets.
 [tool.repoutils.security-settings]
-private-vulnerability-reporting = false
+private-vulnerability-reporting = true
 dependabot-alerts = true
 dependabot-security-updates = true
 codeql-default-setup = true

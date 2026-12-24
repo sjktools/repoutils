@@ -67,6 +67,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`testpypi`](docs/commands.md#testpypi) | Starts the Publish workflow on the branch of a pull request, which publishes a dev version of the branch to TestPyPI. |
 | [`claude-route`](docs/commands.md#claude-route) | Reads a comment from standard input and prints `review`, `other` or `none` to route between the Claude workflows. |
 | [`claude-self-test-prompt`](docs/commands.md#claude-self-test-prompt) | Prints the prompt of a self-test of `claude.yml` or `claude-code-review.yml`. |
+| [`claude-self-test-report`](docs/commands.md#claude-self-test-report) | Prints the report of a self-test of `claude.yml` or `claude-code-review.yml`, from the output of Claude Code. |
 | [`comment-command`](docs/commands.md#comment-command) | Reads a comment from standard input and prints `true` or `false` for whether it is a given command, such as `/autofix`. |
 | [`push-bundle`](docs/commands.md#push-bundle) | Checks that a Git bundle adds commits to a start commit, and pushes it to a branch with a lease. |
 | [`bump-version`](docs/commands.md#bump-version) | Bumps the version of the project in `pyproject.toml` and `uv.lock`, or opens a pull request that bumps it. |

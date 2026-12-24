@@ -149,7 +149,7 @@ This page describes what each module of repoutils does, for contributors and cod
   It also holds the standard `.github/jactionlint.yaml`, which `check-workflows` requires too.
   It also gives each one's job IDs, which `check-workflows` requires, and which `--extras` reads to list the jobs beyond them.
   It also marks `ci.yml` as a workflow that must cancel a PR's superseded runs, which `check-workflows` checks in its top-level `concurrency`.
-  It also requires every standard workflow to set `PYTHONUNBUFFERED: "1"` in its top-level `env`, and `permissions: {}` at the top level.
+  It also gives `ENV`, the top-level `env` entry (`PYTHONUNBUFFERED: "1"`) that `check-workflows` requires of every workflow, standard or not, along with `permissions: {}` at the top level.
   A test checks that this repository's workflows meet it and have exactly its jobs, so change the two together.
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.

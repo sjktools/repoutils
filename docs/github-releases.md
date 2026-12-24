@@ -127,7 +127,7 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     environment: github-releases-bump
-    # GITHUB_RELEASES_BUMP_TOKEN does the writing.
+    # RELEASES_BUMP_TOKEN does the writing.
     permissions:
       contents: read
     timeout-minutes: 5
@@ -135,7 +135,7 @@ jobs:
     steps:
       - uses: sjktools/repoutils/.github/actions/github-releases-bump@v<version>
         with:
-          token: ${{ secrets.GITHUB_RELEASES_BUMP_TOKEN }}
+          token: ${{ secrets.RELEASES_BUMP_TOKEN }}
 ```
 
 - Save the workflow as `.github/workflows/bump-github-releases.yml`, with the `name` `Bump GitHub releases`.

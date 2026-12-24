@@ -178,10 +178,13 @@ Run `repoutils downstream upgrade-issues` in the checkout of the upstream projec
 For each repository that the `DOWNSTREAM_REPOS` Actions variable of the upstream repository names, the command does the following:
 
 - It creates the label `upgrade:<name>` if the repository does not have it.
-- It creates an issue with the label, titled `Tracking issue for next upgrade of <name>`, if no issue with the label is open.
+- It creates an issue with the label, titled `Tracking issue for next upgrade of <name> (next version after <version>)`, if no issue with the label is open.
+  `<version>` is the tag of the latest GitHub release of the upstream repository, without a leading `v`, because the next release can bump any part of the version.
+  If the upstream repository has no release, the title ends after `<name>`.
   GitHub can create the issue without the label, even when the token has the Issues `write` permission.
   The command then adds the label to the issue.
   If GitHub refuses that too, or drops the label again, the command fails for that repository, so add the label by hand.
+  The error includes the response from GitHub, which can name a missing permission.
 - It prints the URL of each open issue with the label, followed by `(found)` or `(created)`.
 
 Then add the changes that each downstream project needs to its issue.
@@ -252,6 +255,7 @@ To set up the workflow for another package:
    On a private downstream repository, it also needs the Commit statuses `read` and Checks `read` permissions, so that `downstream finish` can read the checks.
    It also needs the Issues `write` permission on each downstream repository, so that `upgrade-issues.yml` can create the upgrade issues and their label.
    That permission also lets `downstream bump` find the upgrade issues of a private downstream repository.
+   If the package's repository is private, the token also needs the Contents `read` permission on it, so that `upgrade-issues.yml` can read its latest release for the title of a new upgrade issue.
    It also needs the Workflows `write` permission on each downstream repository where the pull request changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses the actions of the package.
    A fine-grained token has one resource owner, so downstream repositories of a second owner need a second token.
    For each owner, use a copy of the workflow with its own variable, environment and token.

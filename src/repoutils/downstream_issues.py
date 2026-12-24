@@ -32,9 +32,26 @@ class Issue:
         return f"https://github.com/{self.repo}/issues/{self.number}"
 
 
-def title(upstream: str) -> str:
-    """The title of an upgrade issue that upgrade_issues creates."""
-    return f"Tracking issue for next upgrade of {upstream.rsplit('/', 1)[-1]}"
+def title(upstream: str, current: str | None = None) -> str:
+    """The title of an upgrade issue that upgrade_issues creates, naming
+    current, the upstream's latest release, if it has one. The next release
+    may bump any part of the version, so the title can't name it."""
+    name = upstream.rsplit("/", 1)[-1]
+    after = f" (next version after {current})" if current else ""
+    return f"Tracking issue for next upgrade of {name}{after}"
+
+
+def latest_release(upstream: str, token: str) -> str | None:
+    """The version of upstream's latest GitHub release, its tag without a
+    leading v, or None if it has none. GitHub also answers 404 when the
+    token can't read upstream, so then it reads upstream itself, which
+    raises instead."""
+    url = f"{github.API_URL}/repos/{upstream}"
+    found: dict[str, Any] | None = github.get_or_none(f"{url}/releases/latest", token)
+    if found is None:
+        github.request("GET", url, token)
+        return None
+    return str(found["tag_name"]).removeprefix("v")
 
 
 def variable(upstream: str, token: str) -> str:
@@ -71,16 +88,17 @@ def ensure_label(repo: str, token: str, upstream: str) -> bool:
     return True
 
 
-def ensure_issues(repo: str, token: str, upstream: str) -> list[Issue]:
+def ensure_issues(repo: str, token: str, upstream: str, current: str | None = None) -> list[Issue]:
     """The open issues in repo with upstream's upgrade label, after creating
-    the label if repo lacks it, and an issue with it if none is open."""
+    the label if repo lacks it, and an issue with it if none is open, titled
+    with current, the upstream's latest release."""
     if ensure_label(repo, token, upstream):
         print(f"Created the label {downstream_prs.upgrade_label(upstream)} in {repo}")
     found = downstream_prs.upgrade_issues(repo, token, upstream)
     if found:
         return [Issue(repo, number, created=False) for number in found]
     label = downstream_prs.upgrade_label(upstream)
-    fields = {"title": title(upstream), "labels": [label]}
+    fields = {"title": title(upstream, current), "labels": [label]}
     created: dict[str, Any] = github.request("POST", f"{github.API_URL}/repos/{repo}/issues", token, json_body=fields)
     issue = Issue(repo, int(created["number"]), created=True)
     # GitHub drops the labels of a new issue, without an error, unless it
@@ -92,9 +110,10 @@ def ensure_issues(repo: str, token: str, upstream: str) -> list[Issue]:
         try:
             added: list[dict[str, Any]] = github.request("POST", url, token, json_body={"labels": [label]})
         except urllib.error.HTTPError as e:
-            e.close()
+            # GitHub's message names a missing permission.
             raise RuntimeError(
-                f"GitHub created {issue.url} without the label {label}, and refused to add it (HTTP {e.code}), "
+                f"GitHub created {issue.url} without the label {label}, and refused to add it "
+                f"(HTTP {e.code}: {github.http_detail(e)}), "
                 "so `downstream bump` won't find it: add the label to it by hand"
             ) from e
         if not _has(label, added):
@@ -115,10 +134,14 @@ def upgrade_issues(repositories: list[str], token: str, upstream: str, *, list_o
     and print each one. With list_only, create nothing, and print each open
     upgrade issue, or that the repository has none. Goes on to the next
     repository if one fails, and returns 1 if any failed, else 0."""
-    report = _list if list_only else _report
+    current = None if list_only else latest_release(upstream, token)
     failed = 0
     for repo in repositories:
-        failed |= github.guarded(f"{repo} failed: ", functools.partial(report, repo, token, upstream))
+        if list_only:
+            report = functools.partial(_list, repo, token, upstream)
+        else:
+            report = functools.partial(_report, repo, token, upstream, current)
+        failed |= github.guarded(f"{repo} failed: ", report)
     return failed
 
 
@@ -135,6 +158,6 @@ def _list(repo: str, token: str, upstream: str) -> None:
         print(f"{repo} has no open upgrade issue, and lacks the label {downstream_prs.upgrade_label(upstream)}")
 
 
-def _report(repo: str, token: str, upstream: str) -> None:
-    for issue in ensure_issues(repo, token, upstream):
+def _report(repo: str, token: str, upstream: str, current: str | None) -> None:
+    for issue in ensure_issues(repo, token, upstream, current):
         print(f"{issue.url} ({'created' if issue.created else 'found'})")

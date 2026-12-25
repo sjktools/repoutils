@@ -164,14 +164,15 @@ def own_packages(text: str) -> set[str]:
 def local_packages(text: str) -> set[str]:
     """The packages in uv.lock that come from a local directory or file that
     isn't editable, such as the checkout of a package that ``repoutils create``
-    makes a project depend on. Call it only on text that read_uv_lock has read."""
-    return {
-        package["name"]
-        for package in tomllib.loads(text).get("package", [])
-        if isinstance(package, dict)
-        and isinstance(source := package.get("source"), dict)
-        and ("directory" in source or "path" in source)
-    }
+    makes a project depend on. A package that uv.lock also has from another
+    source, as under other markers, isn't one, as the installed copy may be
+    that one. Call it only on text that read_uv_lock has read."""
+    local: set[str] = set()
+    other: set[str] = set()
+    for package in tomllib.loads(text).get("package", []):
+        if isinstance(package, dict) and isinstance(source := package.get("source"), dict):
+            (local if "directory" in source or "path" in source else other).add(package["name"])
+    return local - other
 
 
 def repository(distribution: Distribution) -> str | None:

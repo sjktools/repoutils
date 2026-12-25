@@ -210,6 +210,20 @@ def test_a_dirty_build_from_a_local_path_only_warns(project: Path, source: str) 
     ]
 
 
+def test_a_dirty_build_also_locked_from_an_index_still_fails(project: Path) -> None:
+    uv_lock = project / "uv.lock"
+    uv_lock.write_text(
+        UV_LOCK
+        + '\n[[package]]\nname = "example-tool"\nversion = "1.2.0"\nsource = { directory = "../tool" }\n'
+        # A package with no source is neither local nor from elsewhere.
+        + '\n[[package]]\nname = "sourceless"\nversion = "1.0"\n'
+    )
+    install(project.parent / "site", "example-tool", "1.2.0", info={"commit": COMMIT, "dirty": True})
+    assert check(project, site(project)).problems == [
+        f"example-tool 1.2.0 was built with uncommitted changes to {COMMIT[:12]}"
+    ]
+
+
 @pytest.mark.parametrize("info", [None, {"commit": None, "dirty": None}])
 def test_without_build_info_the_tag_is_checked_with_a_warning(project: Path, info: object) -> None:
     install(project.parent / "site", "example-tool", "1.2.0", info=info)

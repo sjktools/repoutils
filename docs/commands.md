@@ -3,6 +3,12 @@
 This page describes each command in more detail than the table in the [README](../README.md#commands).
 Run `repoutils <command> --help` to show the options for one command.
 
+## New projects
+
+| Command | What it does |
+| --- | --- |
+| <a id="create"></a>`create` | Makes a new project that uses repoutils in a new directory, whose name is the project's name. It checks for its prerequisites before it changes anything, then runs `git init -b main`, writes the files, locks the dependencies and the actions, stages the files, runs what `just ci` runs except `lock-check`, and commits on `main`. If a step fails, it leaves the directory in place, uncommitted, and exits with code `1`. It does not create the GitHub repository or change its settings, and prints the steps for that instead (see [Making a new project](create.md)). |
+
 ## Repository hygiene
 
 | Command | What it does |

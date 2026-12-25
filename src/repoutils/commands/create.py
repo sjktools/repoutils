@@ -1,0 +1,295 @@
+"""Make a new project that uses repoutils, in a new directory, ready for its
+first push.
+
+The directory's name is the project's name. Before it changes anything, the
+command checks that the directory doesn't exist and its parent does, that the
+name is a valid distribution name, that Git has `user.name` and `user.email`,
+and that uv, just, and gh (logged in, with the gh-actions-lock extension) are
+installed. It then runs `git init -b main`, writes the skeleton, locks it,
+pins its actions, stages it, runs what `just ci` runs but `lock-check`, and
+commits it on `main`. If a step fails, it leaves the directory as it is,
+uncommitted, and exits 1.
+
+It never creates the GitHub repository or changes GitHub's settings: it prints
+the steps for that, in the order they must happen.
+
+The project depends on the repoutils that runs the command: a release from
+PyPI, a dev build from TestPyPI, a build of a commit from that commit in Git,
+or a checkout with uncommitted changes from its path.
+"""
+
+import argparse
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from repoutils import build_info, justfile_standard, release_versions, skeleton
+from repoutils.checkout import git_env
+from repoutils.docstrings import summary
+
+# Runs a command in a directory, capturing its output if capture is true, or
+# else letting it print to the terminal.
+Runner = Callable[[list[str], Path, bool], subprocess.CompletedProcess[str]]
+
+# The variables a command the command runs mustn't see: PYTHONPATH, which the
+# justfile's `repoutils` variable sets to repoutils' own src/, would run that
+# copy instead of the new project's, and VIRTUAL_ENV names another project's
+# environment.
+_HIDDEN = ("PYTHONPATH", "VIRTUAL_ENV")
+# The ci recipe's dependencies that run before the commit. lock-check is left
+# out, as the command has just locked, and build and smoke run after the
+# commit, as smoke compares the wheel's commit with the checkout's.
+_AFTER_COMMIT = ("build", "smoke")
+_SKIPPED = ("lock-check",)
+_VERSION_RE = re.compile(r"\b(\d+(?:\.\d+)+)\b")
+
+
+def _run(args: list[str], cwd: Path, capture: bool) -> subprocess.CompletedProcess[str]:
+    env = {name: value for name, value in git_env().items() if name not in _HIDDEN}
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=capture, text=True, check=False)
+
+
+class CreateError(Exception):
+    """The command can't make the project, or a step failed."""
+
+
+@dataclass(frozen=True)
+class Request:
+    """What the command line asks for, but the project's name, which is the directory's."""
+
+    directory: Path
+    kind: str = skeleton.LIBRARY
+    features: frozenset[str] = frozenset()
+    license: str = skeleton.DEFAULT_LICENSE
+    description: str = skeleton.DESCRIPTION
+    # The oldest Python, as a minor version of 3, or None for the default.
+    python: int | None = None
+    # The GitHub user or organization, or None for gh's user.
+    owner: str | None = None
+
+
+def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
+    """Where a new project can get the repoutils that info describes."""
+    if info.version is None:
+        raise CreateError("can't tell which version of repoutils this is, so a new project can't depend on it")
+    if info.commit is None:
+        raise CreateError(f"repoutils {info.version} records no commit, so a new project can't reference its actions")
+    if release_versions.is_dev(info.version):
+        return skeleton.RepoutilsSource("testpypi", info.version, info.commit)
+    if info.dirty and info.checkout is not None:
+        return skeleton.RepoutilsSource("path", info.version, info.commit, info.checkout)
+    if info.dirty:
+        raise CreateError(
+            f"repoutils {info.version} was built with uncommitted changes, so no index or commit has it:"
+            " run the command from the checkout instead"
+        )
+    if build_info.is_release(info):
+        return skeleton.RepoutilsSource("pypi", info.version)
+    return skeleton.RepoutilsSource("git", info.version, info.commit)
+
+
+def _output(runner: Runner, args: list[str], cwd: Path) -> str | None:
+    """What args prints, stripped, or None if it fails."""
+    result = runner(args, cwd, True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _at_least(runner: Runner, tool: str, minimum: str, cwd: Path) -> str | None:
+    """Why tool's version is older than minimum, if it is or can't be told."""
+    printed = _output(runner, [tool, "--version"], cwd)
+    match = _VERSION_RE.search(printed or "")
+    if match is None:
+        return f"`{tool} --version` gave no version"
+    found = tuple(int(part) for part in match[1].split("."))
+    if found < tuple(int(part) for part in minimum.split(".")):
+        return f"{tool} is {match[1]}, but a new project needs {minimum} or later"
+    return None
+
+
+def prerequisites(runner: Runner, cwd: Path, pins: skeleton.Pins) -> tuple[str, str]:
+    """Git's user.name and user.email, raising CreateError with every missing prerequisite."""
+    problems: list[str] = []
+    missing = [tool for tool in ("git", "uv", "just", "gh") if shutil.which(tool) is None]
+    problems += [f"{tool} isn't installed, or isn't on PATH" for tool in missing]
+    identity = ("", "")
+    if "git" not in missing:
+        name = _output(runner, ["git", "config", "user.name"], cwd)
+        email = _output(runner, ["git", "config", "user.email"], cwd)
+        problems += [
+            f"Git has no {key}: set it with `git config --global {key} ...`"
+            for key, value in (("user.name", name), ("user.email", email))
+            if not value
+        ]
+        identity = (name or "", email or "")
+    for tool, minimum in (("uv", pins.uv), ("just", pins.just)):
+        if tool not in missing and (problem := _at_least(runner, tool, minimum, cwd)) is not None:
+            problems.append(problem)
+    if "gh" not in missing:
+        if runner(["gh", "auth", "status"], cwd, True).returncode != 0:
+            problems.append("gh isn't logged in to GitHub: run `gh auth login`")
+        extensions = _output(runner, ["gh", "extension", "list"], cwd)
+        if extensions is None or "actions-lock" not in extensions:
+            problems.append("gh has no gh-actions-lock extension: run `gh extension install github/gh-actions-lock`")
+    if problems:
+        raise CreateError("can't make the project:\n" + "\n".join(f"- {problem}" for problem in problems))
+    return identity
+
+
+def check_directory(directory: Path) -> None:
+    """Raise CreateError unless directory doesn't exist and its parent does."""
+    if os.path.lexists(directory):
+        raise CreateError(f"{directory} already exists")
+    if not directory.parent.is_dir():
+        raise CreateError(f"{directory.parent} isn't a directory")
+
+
+def ci_recipes(features: frozenset[str]) -> tuple[list[str], list[str]]:
+    """The ci recipe's dependencies in a project with features, but
+    `lock-check`: those that run before the commit, and those after it."""
+    ci = next(recipe for recipe in justfile_standard.RECIPES if recipe.name == "ci")
+    included = {
+        recipe.name for recipe in justfile_standard.RECIPES if recipe.feature is None or recipe.feature in features
+    }
+    recipes = [name for name in ci.dependencies if name in included and name not in _SKIPPED]
+    return [name for name in recipes if name not in _AFTER_COMMIT], [name for name in recipes if name in _AFTER_COMMIT]
+
+
+def _step(runner: Runner, args: list[str], directory: Path) -> None:
+    print(f"$ {shlex.join(args)}")
+    code = runner(args, directory, False).returncode
+    if code != 0:
+        raise CreateError(f"`{shlex.join(args)}` failed with exit code {code}")
+
+
+def build(directory: Path, options: skeleton.Options, rendered: dict[str, str], runner: Runner) -> None:
+    """Make the project in directory, which mustn't exist, and commit it on main."""
+    before, after = ci_recipes(options.features)
+    directory.mkdir()
+    _step(runner, ["git", "init", "-q", "-b", "main"], directory)
+    print(f"Writing {len(rendered) + 1} files")
+    skeleton.write(directory, rendered)
+    _step(runner, ["uv", "lock"], directory)
+    # PyPI may have newer dev tools than repoutils' own lock, whose minimums
+    # the template has, and requirements-check fails until they move.
+    _step(runner, ["just", "requirements-fix"], directory)
+    _step(runner, ["just", "actions-lock"], directory)
+    _step(runner, ["git", "add", "-A"], directory)
+    _step(runner, ["just", *before], directory)
+    version = options.repoutils.version
+    _step(runner, ["git", "commit", "-q", "-m", f"Create {options.name} with repoutils {version}"], directory)
+    if after:
+        try:
+            _step(runner, ["just", *after], directory)
+        except CreateError:
+            # Take the commit back, keeping its files staged, so that a failed
+            # project is never committed.
+            runner(["git", "update-ref", "-d", "HEAD"], directory, False)
+            raise
+
+
+def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
+    """What to do on GitHub, in order."""
+    repository = f"{options.owner}/{options.name}"
+    steps = [
+        f"Create the GitHub repository {repository} and push main, so that the first pull request's base has a"
+        f" coverage status, such as with `gh repo create {repository} --source {directory} --push`"
+        " and `--public` or `--private`.",
+        "Run `just github-settings-ensure` to create the environments, rulesets, labels and deploy keys, and to"
+        " change the repository, security and Actions settings.",
+        "Set the secrets and variables that pyproject.toml's [tool.repoutils.secrets] and"
+        " [tool.repoutils.variables] list, and run `just github-settings-check` to find any that are missing.",
+    ]
+    if skeleton.PYPI_PUBLICATION in options.features:
+        steps.append(
+            f"Add {repository}'s publish-pypi.yml as a trusted publisher of {options.name}, with the environment"
+            " pypi on PyPI, and testpypi on TestPyPI."
+        )
+    steps.append(
+        f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
+        " so that its releases open pull requests that bump the project."
+    )
+    return [f"{number}. {step}" for number, step in enumerate(steps, 1)]
+
+
+def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
+    directory = request.directory.absolute()
+    try:
+        check_directory(directory)
+        skeleton.module_name(directory.name)
+        pins = skeleton.read_pins()
+        author_name, author_email = prerequisites(runner, directory.parent, pins)
+        owner = request.owner or _output(runner, ["gh", "api", "user", "--jq", ".login"], directory.parent)
+        if not owner:
+            raise CreateError("can't find gh's user: give the owner with --owner")
+        options = skeleton.Options(
+            name=directory.name,
+            owner=owner,
+            repoutils=source(build_info.read() if info is None else info),
+            kind=request.kind,
+            features=request.features,
+            license=request.license,
+            description=request.description,
+            python=request.python,
+            author_name=author_name,
+            author_email=author_email,
+        )
+        rendered = skeleton.render(options, pins)
+    except (CreateError, ValueError) as error:
+        print(f"repoutils create: {error}", file=sys.stderr)
+        return 1
+    try:
+        build(directory, options, rendered, runner)
+    except CreateError as error:
+        print(f"repoutils create: {error}, so {directory} is left as it is, uncommitted", file=sys.stderr)
+        return 1
+    print(
+        f"\nMade {options.name} in {directory}, with repoutils {options.repoutils.version}"
+        f" from {options.repoutils.kind}. Next, on GitHub:\n"
+    )
+    print("\n".join(next_steps(options, directory)))
+    return 0
+
+
+def _python(value: str) -> int:
+    match = re.fullmatch(r"3\.(\d+)", value)
+    if match is None:
+        raise argparse.ArgumentTypeError(f"{value!r} isn't a Python version of the form 3.N")
+    return int(match[1])
+
+
+def run(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="repoutils create", description=summary(__doc__))
+    parser.add_argument("directory", type=Path, help="the new project's directory, which mustn't exist yet")
+    parser.add_argument(
+        "--kind",
+        choices=skeleton.KINDS,
+        default=skeleton.LIBRARY,
+        help="an app has a command, in [project.scripts] and __main__.py (default: %(default)s)",
+    )
+    for feature, text in (
+        (skeleton.PYPI_PUBLICATION, "build the project, and publish it to TestPyPI and PyPI"),
+        (skeleton.SCREENSHOTS, "take screenshots and post them to pull requests, with a placeholder script"),
+        (skeleton.DJLINT, "lint and format templates with djLint"),
+    ):
+        parser.add_argument(f"--{feature}", action="store_true", help=f"{text} (the {feature} feature)")
+    parser.add_argument(
+        "--license", choices=skeleton.LICENSES, default=skeleton.DEFAULT_LICENSE, help="(default: %(default)s)"
+    )
+    parser.add_argument(
+        "--description", default=skeleton.DESCRIPTION, help="a one-line description (default: a placeholder)"
+    )
+    parser.add_argument(
+        "--python",
+        type=_python,
+        help="the oldest Python the project supports, such as 3.13 (default: the minor version before the latest)",
+    )
+    parser.add_argument("--owner", help="the GitHub user or organization of the repository (default: gh's user)")
+    args = parser.parse_args(argv)
+    features = frozenset(feature for feature in skeleton.FEATURES if getattr(args, feature.replace("-", "_")))
+    return main(Request(args.directory, args.kind, features, args.license, args.description, args.python, args.owner))

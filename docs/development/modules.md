@@ -161,6 +161,12 @@ This page describes what each module of repoutils does, for contributors and cod
   The new project takes its versions of uv, just and Python, its dev group's minimums and its actions' refs from this repository's `pyproject.toml`, `justfile` and workflows.
   So Bump uv, Bump just and Dependabot keep them current, with nothing to change in the templates.
   A build has copies of those files in `repoutils/_repo/`, which `[tool.hatch.build.targets.wheel.force-include]` adds.
+- `src/repoutils/commands/create.py` is `repoutils create`, which writes the files that `skeleton.py` renders into a new directory and runs the steps that make them a commit.
+  It runs every external command through one runner function that the tests replace.
+  That function hides `PYTHONPATH`, `VIRTUAL_ENV` and Git's repository variables from the command.
+  `source()` chooses where the new project gets repoutils from, by the build info of the repoutils that runs it.
+  The commit comes before `just build smoke`, as `smoke` compares the wheel's commit with the checkout's.
+  A failed `smoke` deletes the branch again and leaves the files staged.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
 - `README.md` gives a one-line summary of each command, and the files in `docs/` describe the commands in more detail.

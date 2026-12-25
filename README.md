@@ -33,6 +33,12 @@ That command installs only `repoutils`, verifies its hashes against `uv.lock`, a
 
 Run `repoutils --help` to list all commands, and run `repoutils <command> --help` to show the options for one command.
 
+### New projects
+
+| Command | What it does |
+| --- | --- |
+| [`create`](docs/commands.md#create) | Makes a new project that uses repoutils in a new directory, checks it, and commits it on `main`, ready for its first push. |
+
 ### Repository hygiene
 
 | Command | What it does |
@@ -153,6 +159,7 @@ The `[tool.repoutils]` tables of `pyproject.toml` hold the settings of the comma
 These documents describe the commands in more detail:
 
 - [Commands](docs/commands.md): the full description of each command, with the GitHub token that it needs.
+- [Making a new project](docs/create.md): `create` and the steps that follow it.
 - [Checks](docs/checks.md): `check-prose`, `check-doubled-spaces`, `check-links`, `check-justfile`, `check-workflows`, `check-pins`, the `setup-uv-just` action, and `just-version` with the `just-bump` action.
 - [Pull request comments](docs/pr-comments.md): posting from a trusted checkout, `added-strings`, `post-coverage-status`, `post-patch-coverage`, the actions for these four and `post-screenshots`.
 - [Marker comments from an external script](docs/marker-comments.md): `find-comment` and `post-comment`.

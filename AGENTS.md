@@ -29,6 +29,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
 - The other modules in `src/repoutils/` hold code that is kept apart from a command for length, or that several commands share.
 - `src/repoutils/justfile_standard.py` and `src/repoutils/workflows_standard.py` are the standard recipes and workflows that `check-justfile` and `check-workflows` check for.
   A test checks that this repository's `justfile` and workflows meet them, so change each standard and this repository together.
+- `src/repoutils/skeleton.py` renders the files of a new project that uses repoutils, from the templates in `src/repoutils/templates/`.
+  Its workflow templates are adapted copies of this repository's workflows, so when you change a standard workflow, change its template too.
 - `README.md` gives a one-line summary of each command, and `docs/commands.md` has its full description, in the same groups as `cli.GROUPS`.
   The other files in `docs/` describe the commands in more detail, and `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.

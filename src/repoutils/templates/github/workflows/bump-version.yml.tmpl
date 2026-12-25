@@ -1,0 +1,40 @@
+name: Bump Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump level'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  bump-version:
+    runs-on: ubuntu-latest
+    # GH_ACTIONS_TOKEN is in the release environment, which only main can
+    # deploy to, so run this workflow from main.
+    environment: release
+    # GH_ACTIONS_TOKEN does the writing.
+    permissions:
+      contents: read
+    timeout-minutes: 10
+
+    steps:
+      # Runs repoutils from the action's commit with the runner's python3, installing
+      # nothing, so nothing from a cache runs alongside GH_ACTIONS_TOKEN.
+      - name: Open the version bump pull request
+        uses: sjktools/repoutils/.github/actions/bump-version@@ref@
+        with:
+          bump: ${{ inputs.bump }}
+          token: ${{ secrets.GH_ACTIONS_TOKEN }}
+          auto-merge: squash

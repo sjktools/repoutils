@@ -1,0 +1,190 @@
+name: Publish
+
+# A v* tag push builds the release once, publishes it to TestPyPI, checks it
+# installs from there, and only then publishes the same files to PyPI and
+# checks it installs from PyPI. If a job fails, fix the cause and use "Re-run
+# failed jobs" on that run, which reuses the build job's files. That is safe
+# even if a failed publish job's upload got through: uv publish --check-url
+# skips any file the index already has with the same hash (keeping the
+# attestation its first upload carried), and uploads the rest. Don't re-run
+# all jobs once a publish job has uploaded anything: that rebuilds the files,
+# and if a rebuild doesn't match what the index has, uv publish stops with a
+# hash mismatch, as neither index accepts a file twice with different contents.
+#
+# A manual run (Actions > Publish > Run workflow, on any branch) publishes a
+# test release of that branch to TestPyPI only, as a dev version of the next
+# patch release numbered by the run's ID, e.g. 0.2.1.dev41908943359, as
+# TestPyPI never accepts the same version twice. It never reaches the PyPI
+# jobs, even on a tag. On a PR from this repo, the owner can start one for the
+# PR's branch by commenting "/testpypi" (testpypi-comment.yml).
+#
+# TestPyPI and PyPI trusted publishing both name this file, so renaming it
+# means updating both trusted publishers.
+#
+# Both publish jobs share their setup, attest and check steps in the
+# prepare-publish composite action of repoutils, whose
+# steps run inside the job, so they still sign as this workflow. The
+# The build job runs the build-dist composite action, which the Attestations
+# workflow (attestations.yml) also runs, with prepare-publish, on PRs that
+# change this file or the actions, without publishing.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Runs for the same tag or branch wait for each other. None is cancelled, as a
+# cancelled publish can leave a release half done, and queue: max keeps every
+# waiting run, as each publishes its own version.
+concurrency:
+  group: publish-pypi.yml-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  # Builds in its own job, without the publish jobs' id-token: write, so the
+  # build steps can't mint a token to publish or sign with.
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # Checks a tag push's tag matches the version, sets a manual run's dev
+      # version (see above), builds with uv and uploads dist/.
+      - name: Build distributions
+        id: build
+        uses: sjktools/repoutils/.github/actions/build-dist@@ref@
+        with:
+          uv-version: "@uv-version@"
+
+  publish-testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    # The url is what the deployment's "View deployment" link opens: this
+    # release's own page, rather than the project's latest release.
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/@name@/${{ needs.build.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # Installs uv and just, downloads dist/, attests it and checks every
+      # file has an attestation, with this workflow's identity.
+      - name: Prepare publish
+        uses: sjktools/repoutils/.github/actions/prepare-publish@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+
+      # --check-url skips files TestPyPI already has with the same hash, so
+      # re-running this job after an upload that got through is safe.
+      - name: Publish to TestPyPI
+        run: >-
+          uv publish --verbose
+          --publish-url=https://test.pypi.org/legacy/
+          --check-url=https://test.pypi.org/simple/
+
+  # Checks the release installs from TestPyPI and runs, as users get it with uvx.
+  verify-testpypi:
+    needs: [build, publish-testpypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # No cache, so nothing a cache entry holds can reach what this publishes.
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+          enable-cache: "false"
+
+      - name: Check release installs from TestPyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: just check-release "$VERSION" https://test.pypi.org/simple/
+
+  # Publishes the same files TestPyPI got, with fresh attestations, and only
+  # for a tag push: a manual run stops after verifying TestPyPI.
+  publish-pypi:
+    needs: [build, verify-testpypi]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    # As for publish-testpypi, "View deployment" opens this release's page.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/@name@/${{ needs.build.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # Installs uv and just, downloads dist/, attests it and checks every
+      # file has an attestation, with this workflow's identity.
+      - name: Prepare publish
+        uses: sjktools/repoutils/.github/actions/prepare-publish@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+
+      # --check-url skips files PyPI already has with the same hash, so
+      # re-running this job after an upload that got through is safe.
+      - name: Publish to PyPI
+        run: uv publish --verbose --check-url=https://pypi.org/simple/
+
+  # Checks the release installs from PyPI and runs, as users get it with uvx.
+  verify-pypi:
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # No cache, so nothing a cache entry holds can reach what this publishes.
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+          enable-cache: "false"
+
+      - name: Check release installs from PyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: just check-release "$VERSION"

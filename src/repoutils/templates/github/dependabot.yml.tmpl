@@ -1,0 +1,39 @@
+# .github/workflows/actions.lock pins the actions the workflows use to commits;
+# Dependabot regenerates its entries along with each bump. The cooldown skips releases younger than a week, so a
+# compromised release has time to be noticed and pulled before it lands here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # `repoutils check-dependabot` requires this ignore, as `downstream bump`
+    # moves repoutils' actions along with the package.
+    ignore:
+      - dependency-name: "sjktools/repoutils*"
+    labels:
+      - dependencies
+      - type:maintenance
+
+  # Updates the dependency groups, in one PR.
+  - package-ecosystem: uv
+    directory: /
+    # bump-uv.yml runs four hours later, to bump uv to the version this run used.
+    schedule:
+      interval: weekly
+      day: monday
+      time: "02:00"
+    cooldown:
+      default-days: 7
+    groups:
+      dependencies:
+        patterns:
+          - "*"
+    # As above, `downstream bump` bumps repoutils with its actions.
+    ignore:
+      - dependency-name: "repoutils"
+    labels:
+      - dependencies
+      - type:maintenance

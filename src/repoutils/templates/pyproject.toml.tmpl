@@ -1,0 +1,337 @@
+[project]
+name = "@name@"
+version = "0.1.0"
+description = "@description@"
+requires-python = ">=@requires-python@"
+license = "@license@"
+license-files = ["LICENSE"]
+# @if author
+authors = [{ name = @author-name-toml@, email = @author-email-toml@ }]
+# @endif
+# @if pypi-publication
+# The long description comes from README.md through the readme hook (see
+# `[tool.hatch.metadata.hooks.repoutils-readme]`).
+dynamic = ["readme"]
+# @endif
+# @if !pypi-publication
+readme = "README.md"
+# @endif
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Repository = "https://github.com/@owner@/@name@"
+# @if app
+
+[project.scripts]
+@name@ = "@module@.cli:main"
+# @endif
+
+[build-system]
+# @if pypi-publication
+# repoutils' build hooks, pinned to the version the repoutils dependency group
+# locks, which `repoutils downstream bump` moves with it.
+requires = ["hatchling", "@repoutils-build-requirement@"]
+# @endif
+# @if !pypi-publication
+requires = ["hatchling"]
+# @endif
+build-backend = "hatchling.build"
+
+# The package, named, as hatchling only finds one whose name matches the project's.
+[tool.hatch.build.targets.wheel]
+packages = ["src/@module@"]
+# @if pypi-publication
+
+# Makes README.md the long description, with its relative links pointed at
+# the release's tag on GitHub, as PyPI has no repository to resolve them against.
+[tool.hatch.metadata.hooks.repoutils-readme]
+
+# Records the commit each build comes from.
+[tool.hatch.build.hooks.repoutils-build-info]
+file = "src/@module@/build_info.json"
+# @endif
+
+[dependency-groups]
+dev = [
+    { include-group = "repoutils" },
+@dev-dependencies@
+]
+# Only repoutils, which CI jobs that hold write-capable tokens install alone.
+repoutils = [
+    "@repoutils-requirement@",
+]
+# @if screenshots
+# Playwright, for `just screenshots` and CI's take-screenshots action.
+screenshots = [
+    "playwright",
+]
+# @endif
+
+[tool.repoutils]
+default-branch = "main"
+# The optional repoutils features this project uses, which decide the standard justfile recipes and workflows.
+features = [@features@]
+
+[tool.repoutils.long-files]
+include = ["*.py"]
+limit = 600
+limits = { "tests/*" = 700 }
+
+# `just duplicate-code-check` fails on a block of more than this many lines
+# that's in two places. Lower it as the duplicates go, so new copies can't come back.
+[tool.repoutils.duplicate-code]
+min-similarity-lines = 20
+paths = ["src", "tests"]
+
+# The repository settings `repoutils repo-settings` checks or changes.
+[tool.repoutils.repo-settings]
+issues = true
+projects = false
+wiki = false
+discussions = false
+pull-requests = true
+merge-commit = { allow = false }
+squash-merge = { allow = true, title = "pr-title", message = "blank" }
+rebase-merge = { allow = false }
+allow-auto-merge = true
+allow-update-branch = true
+delete-branch-on-merge = true
+
+# The Actions settings `repoutils actions-settings` checks or changes. The
+# GITHUB_TOKEN stays read-only, as each job asks for what it needs.
+[tool.repoutils.actions-settings]
+allowed-actions = "all"
+default-token-permissions = "read"
+fork-pr-approval = "all-external-contributors"
+can-approve-pull-requests = false
+
+# The secrets `repoutils secrets` checks the repository has.
+[tool.repoutils.secrets]
+# @if screenshots
+# ci.yml's post-screenshots job posts the screenshots with SCREENSHOTS_TOKEN.
+actions = ["CLAUDE_CODE_OAUTH_TOKEN", "SCREENSHOTS_TOKEN"]
+# @endif
+# @if !screenshots
+actions = ["CLAUDE_CODE_OAUTH_TOKEN"]
+# @endif
+dependabot = ["DEPENDABOT_FIX_TOKEN"]
+# @if pypi-publication
+# Only main's workflows can reach these: ci.yml's release job pushes v* tags
+# with the deploy key, and bump-version.yml uses GH_ACTIONS_TOKEN.
+environments.release = ["GH_ACTIONS_TOKEN", "RELEASE_DEPLOY_KEY"]
+# @endif
+# fix-push.yml pushes /autofix's commits to a PR's branch with this.
+environments.autofix = ["AUTOFIX_TOKEN"]
+# bump-uv.yml opens its PR, which changes workflows, with this.
+environments.uv-bump = ["UV_BUMP_TOKEN"]
+# bump-just.yml opens its PR with this.
+environments.just-bump = ["JUST_BUMP_TOKEN"]
+# dependabot-merge.yml syncs and merges Dependabot's PRs, which change
+# workflows, with this.
+environments.dependabot-merge = ["DEPENDABOT_MERGE_TOKEN"]
+
+# The variables `repoutils variables` checks the repository has, names only.
+# SECRETS_EXPORT_KEY is the key export-secrets.yml encrypts to (and ci.yml's
+# secrets-export job checks), as USER/SHA256:fingerprint. MACOS_CI set to
+# `false`, in any case, skips ci.yml's macOS tests, and any other value runs them.
+[tool.repoutils.variables]
+actions = ["MACOS_CI", "SECRETS_EXPORT_KEY"]
+# @if pypi-publication
+
+# The deployment environments `repoutils environments` checks or creates. Only
+# main can deploy to the environments that hold write-capable secrets, so a
+# branch's own copy of a workflow can't read them.
+[tool.repoutils.environments.release]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+# @endif
+
+[tool.repoutils.environments.autofix]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+
+[tool.repoutils.environments.uv-bump]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+
+[tool.repoutils.environments.just-bump]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+
+[tool.repoutils.environments.dependabot-merge]
+deployment-branches = "selected"
+allowed-branches = ["main"]
+allowed-tags = []
+# @if pypi-publication
+
+# publish-pypi.yml's environments. Only a v* tag (a release) may deploy to
+# pypi, so a run of a branch's copy of the workflow can't publish to PyPI
+# through trusted publishing; testpypi stays open for /testpypi.
+[tool.repoutils.environments.pypi]
+deployment-branches = "selected"
+allowed-branches = []
+allowed-tags = ["v*"]
+
+[tool.repoutils.environments.testpypi]
+deployment-branches = "all"
+
+# The deploy keys `repoutils deploy-keys` checks or creates. ci.yml's release
+# job pushes v* tags with release's private half, which only the release
+# environment holds.
+[tool.repoutils.deploy-keys.release]
+write = true
+secret = { environment = "release", name = "RELEASE_DEPLOY_KEY" }
+# @endif
+
+# The rulesets `repoutils rulesets` checks or creates. main changes only by a
+# squash-merged PR whose CI passed. Admins may bypass that for a PR, but
+# nobody can push to main directly or delete it.
+[tool.repoutils.rulesets.main]
+include = ["~DEFAULT_BRANCH"]
+bypass = [{ role = "admin", mode = "pull-request" }]
+
+[tool.repoutils.rulesets.main.rules]
+deletion = true
+non-fast-forward = true
+
+[tool.repoutils.rulesets.main.rules.pull-request]
+allowed-merge-methods = ["squash"]
+
+[tool.repoutils.rulesets.main.rules.required-status-checks]
+strict-required-status-checks-policy = true
+required-status-checks = [
+    # check-and-build fails unless every Linux test job succeeded, so they
+    # aren't named here. check-and-build doesn't wait for the macOS job.
+    { context = "test (macos-latest, @latest-python@)", app = "github-actions" },
+    { context = "check-and-build", app = "github-actions" },
+    { context = "coverage", app = "github-actions" },
+]
+# @if pypi-publication
+
+# Release tags. Nobody can move or delete a v* tag, admins included, and only
+# deploy keys can create one, which is how ci.yml's release job tags a
+# release. They're two rulesets because a bypass covers every rule in its ruleset.
+[tool.repoutils.rulesets.release-tags-immutable]
+target = "tag"
+include = ["v*"]
+
+[tool.repoutils.rulesets.release-tags-immutable.rules]
+update = true
+deletion = true
+
+[tool.repoutils.rulesets.release-tags-create]
+target = "tag"
+include = ["v*"]
+bypass = [{ deploy-keys = true }]
+
+[tool.repoutils.rulesets.release-tags-create.rules]
+creation = true
+# @endif
+
+# The issue and PR labels `repoutils labels` checks or creates;
+# .github/dependabot.yml applies two.
+[[tool.repoutils.labels]]
+name = "type:bug"
+color = "d73a4a"
+description = "Something behaves wrongly"
+
+[[tool.repoutils.labels]]
+name = "type:feature"
+color = "0e5a8a"
+description = "New capability"
+
+[[tool.repoutils.labels]]
+name = "type:improvement"
+color = "1d76db"
+description = "Makes something that already works better"
+
+[[tool.repoutils.labels]]
+name = "type:maintenance"
+color = "5319e7"
+description = "Refactors, dead code, CI, dependencies; no visible change"
+
+[[tool.repoutils.labels]]
+name = "type:docs"
+color = "0075ca"
+description = "Documentation only"
+
+[[tool.repoutils.labels]]
+name = "question"
+color = "d876e3"
+description = "Further information is requested"
+
+[[tool.repoutils.labels]]
+name = "dependencies"
+color = "0366d6"
+description = "Dependabot's dependency updates"
+
+# The issues that track what the next upgrade of repoutils needs, which
+# repoutils' `downstream upgrade-issues` opens.
+[[tool.repoutils.labels]]
+name = "upgrade:repoutils"
+color = "c5def5"
+description = "What the next upgrade of repoutils needs"
+
+# Refuse uv versions older than CI's, which may resolve or write uv.lock differently.
+# Keep in step with the setup-uv `version` in .github/workflows.
+[tool.uv]
+required-version = ">=@uv-version@"
+# Development (the dev group's wheels in uv.lock) is supported on macOS and
+# Linux x86_64/aarch64 only. `repoutils check-lock-platforms` checks uv.lock keeps to these.
+environments = [
+    "sys_platform == 'darwin'",
+    "sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+]
+
+@uv-sources@
+[tool.ruff]
+line-length = 120
+target-version = "@ruff-target@"
+
+[tool.ruff.lint]
+select = ["B", "C4", "E", "F", "W", "I", "PERF", "RUF", "SIM", "UP", "PGH004", "PLC0415", "PLW1514"]
+# PLW1514 (`open` and `Path.read_text` without an `encoding`) is in preview.
+# explicit-preview-rules keeps preview to the rules selected by their full code.
+preview = true
+explicit-preview-rules = true
+
+[tool.mypy]
+files = ["src", "tests"]
+strict = true
+mypy_path = "src"
+explicit_package_bases = true
+warn_unreachable = true
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "@requires-python@"
+typeCheckingMode = "strict"
+extraPaths = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["@module@"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.coverage.xml]
+output = "coverage.xml"
+# @if djlint
+
+# `just templates-lint` and `just templates-fmt` run djlint on the project's templates.
+[tool.djlint]
+profile = "jinja"
+# @endif

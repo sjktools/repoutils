@@ -19,6 +19,12 @@ This page describes this repository's CI workflow and the rules that every workf
   A change to the Linux test matrix then needs no ruleset change.
   Moving the macOS job to a newer Python version renames its check, so the ruleset needs the new name.
 - Coverage, which doesn't wait for the tests.
+- `create`, which builds the wheel and runs `repoutils create` from it, for a library with no features and for an app with every feature.
+  The new project gets repoutils from the run's commit as a Git source, and the composite actions at that commit's SHA.
+  So its `just check` checks the templates against the commit's standards, and a PR that changes a standard and its template together passes.
+  The job uses the read-only `github.token` for `gh actions-lock`, and passes `--owner`, as that token can't read the user that `gh api user` reads.
+  It needs network access to PyPI and GitHub.
+  `main`'s ruleset doesn't require it.
 
 On a Dependabot pull request, the test jobs, `check-and-build` and `coverage` wait for `dependabot-fix`.
 They skip when `dependabot-fix` makes a fix, as `dependabot-push` then pushes a new head that its own run tests.

@@ -81,9 +81,13 @@ def test_repoutils_own_workflows_have_the_standard_jobs() -> None:
     found: dict[str, list[str]] = {}
     for job in workflow_jobs(ROOT):
         found.setdefault(job.file, []).append(job.id)
+    # test-macos is repoutils' own, and so is create, which tests `repoutils create`.
     found["ci.yml"].remove("test-macos")
+    found["ci.yml"].remove("create")
     assert found == {workflow.file: list(workflow.standard_jobs(settings.features)) for workflow in settings.standard()}
-    assert extras(ROOT, settings) == ["`.github/workflows/ci.yml` (CI) has more jobs than the standard: `test-macos`"]
+    assert extras(ROOT, settings) == [
+        "`.github/workflows/ci.yml` (CI) has more jobs than the standard: `test-macos`, `create`"
+    ]
 
 
 def test_repoutils_own_ruleset_requires_check_and_build_and_test_macos() -> None:

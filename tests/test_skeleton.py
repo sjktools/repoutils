@@ -3,6 +3,7 @@ import itertools
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -392,3 +393,13 @@ def test_the_standard_recipes_are_all_there() -> None:
         if recipe.feature is None or recipe.feature in skeleton.FEATURES
     ]
     assert names == expected
+
+
+def test_the_screenshots_placeholder_saves_a_png(tmp_path: Path) -> None:
+    rendered = render(Options("new-project", "owner", RELEASE, features=frozenset({skeleton.SCREENSHOTS})))
+    write(tmp_path, rendered)
+    subprocess.run([sys.executable, "-I", skeleton.SCREENSHOTS_SCRIPT], cwd=tmp_path, check=True, capture_output=True)
+    png = (tmp_path / "screenshots/placeholder.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert png[12:24] == b"IHDR" + (320).to_bytes(4) + (200).to_bytes(4)
+    assert png.endswith(b"IEND\xaeB`\x82")

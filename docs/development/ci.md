@@ -21,6 +21,8 @@ This page describes this repository's CI workflow and the rules that every workf
 - Coverage, which doesn't wait for the tests.
 - `create`, which builds the wheel and runs `repoutils create` from it, for a library with no features and for an app with every feature.
   The new project gets repoutils from the run's commit as a Git source, and the composite actions at that commit's SHA.
+  On a pull request, that commit is the pull request's head, and not the merge commit that the other jobs test, as `gh actions-lock` refuses a commit that no branch or tag of the repository has.
+  So the job skips a pull request from a fork.
   So its `just check` checks the templates against the commit's standards, and a PR that changes a standard and its template together passes.
   The job uses the read-only `github.token` for `gh actions-lock`, and passes `--owner`, as that token can't read the user that `gh api user` reads.
   It needs network access to PyPI and GitHub.

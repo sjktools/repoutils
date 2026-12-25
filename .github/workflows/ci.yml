@@ -166,6 +166,78 @@ jobs:
           python3 -m repoutils autofix check-branch --help
           python3 -m repoutils autofix merge --help
 
+  # Runs `repoutils create` from this commit's wheel, end to end, for a library
+  # with no features and an app with every feature. So the project it makes
+  # gets repoutils from this commit as a git source, with the composite actions
+  # at this commit's SHA, and its `just check` checks the templates against
+  # this commit's standards: a PR that changes a standard and its template
+  # together passes. create runs `uv lock`, `just actions-lock`, `just sync
+  # check coverage` and, with pypi-publication, `just build smoke` in the new
+  # project, so the job needs PyPI and GitHub.
+  #
+  # On a PR, it builds the PR's head, not the merge commit that the other jobs
+  # test: gh actions-lock refuses a commit that no branch or tag of
+  # sjktools/repoutils has, as it may be an impostor. So it skips a fork's PR,
+  # whose head is on the fork's branch only.
+  create:
+    needs: dependabot-fix
+    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: demo-lib
+            options: --kind library
+          - name: demo-app
+            options: --kind app --pypi-publication --screenshots --djlint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up uv and just
+        uses: $/.github/actions/setup-uv-just
+
+      # For create's `just actions-lock` and the new project's actions-lock-check.
+      - name: Install gh-actions-lock
+        uses: $/.github/actions/install-gh-actions-lock
+
+      - name: Build the wheel
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+
+      # GH_TOKEN is the job's read-only token, which is all gh actions-lock
+      # needs to resolve and verify the actions' commits. That token can't read
+      # GitHub's user endpoint, so --owner names the owner. The project is made
+      # outside this checkout, so it is its own Git repository.
+      - name: Run repoutils create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.name }}
+          OPTIONS: ${{ matrix.options }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          git config --global user.name "repoutils CI"
+          git config --global user.email "ci@example.invalid"
+          wheel=$(echo "$RUNNER_TEMP"/dist/repoutils-*.whl)
+          # OPTIONS is a list of options, so it's split on spaces.
+          # shellcheck disable=SC2086
+          uvx --from "$wheel" repoutils create --owner "$OWNER" $OPTIONS "$RUNNER_TEMP/$NAME"
+
+      - name: Show the new project
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          cd "$RUNNER_TEMP/$NAME"
+          git log --stat
+          git status --short
+          grep -n -A1 "tool.uv.sources" pyproject.toml
+
   coverage:
     needs: dependabot-fix
     if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}

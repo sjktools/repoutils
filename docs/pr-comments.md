@@ -235,6 +235,7 @@ Run it in the coverage job after the tests write `coverage.xml`, with the projec
 The action does these steps:
 
 - It runs `just diff-cover` to write `patch-coverage.md` and `patch-coverage.json`, comparing with the base branch of the pull request, or on a push with the first parent of the commit.
+  A root commit, such as the first push of a new repository, has no parent, so its patch is empty.
 - It uploads the `coverage-status` artifact, and on a `pull_request` run the `patch-coverage` artifact.
 - On a pull request, it runs `repoutils wait-for-base-coverage` for the base commit, for up to `wait-timeout` seconds (default 600).
 - It runs `repoutils post-patch-coverage --output` to write the patch coverage comment to the job summary, so the job summary has the comment on a pull request from a fork or from Dependabot as well.

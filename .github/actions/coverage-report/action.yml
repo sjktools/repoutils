@@ -26,7 +26,8 @@ inputs:
     description: >-
       The branch or commit whose merge base with HEAD diff-cover compares
       with. By default, a pull request's base branch, or else HEAD's first
-      parent, so on a push it reports the lines the commit changes.
+      parent, so on a push it reports the lines the commit changes (none on
+      a root commit, which has no parent).
     required: false
     default: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD^' }}
   base:
@@ -95,7 +96,13 @@ runs:
       shell: bash
       env:
         COMPARE_BRANCH: ${{ inputs.compare-branch }}
-      run: just diff-cover "$COMPARE_BRANCH" --format markdown:patch-coverage.md,json:patch-coverage.json
+      # A root commit, such as a new repository's first push, has no HEAD^ to
+      # compare with, so its patch is empty: HEAD compared with itself.
+      run: |
+        if [ "$COMPARE_BRANCH" = "HEAD^" ] && ! git rev-parse --verify --quiet 'HEAD^' >/dev/null; then
+          COMPARE_BRANCH=HEAD
+        fi
+        just diff-cover "$COMPARE_BRANCH" --format markdown:patch-coverage.md,json:patch-coverage.json
 
     # Only once the tests pass, as a failed run's coverage isn't the commit's.
     - name: Upload coverage reports

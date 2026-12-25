@@ -66,6 +66,8 @@ class LockedPackage:
     # Whether uv.lock has it from an editable or virtual source: the project
     # itself, or a member of its workspace.
     own: bool = False
+    # Whether uv.lock has it from a local directory or file (see local_packages).
+    local: bool = False
 
 
 @dataclass
@@ -159,6 +161,20 @@ def own_packages(text: str) -> set[str]:
     }
 
 
+def local_packages(text: str) -> set[str]:
+    """The packages in uv.lock that come from a local directory or file that
+    isn't editable, such as the checkout of a package that ``repoutils create``
+    makes a project depend on. A package that uv.lock also has from another
+    source, as under other markers, isn't one, as the installed copy may be
+    that one. Call it only on text that read_uv_lock has read."""
+    local: set[str] = set()
+    other: set[str] = set()
+    for package in tomllib.loads(text).get("package", []):
+        if isinstance(package, dict) and isinstance(source := package.get("source"), dict):
+            (local if "directory" in source or "path" in source else other).add(package["name"])
+    return local - other
+
+
 def repository(distribution: Distribution) -> str | None:
     """The owner/name of the GitHub repository that a distribution's
     ``Repository`` project URL names, in lower case, or None."""
@@ -201,9 +217,13 @@ def build_info(distribution: Distribution, name: str) -> tuple[str, bool] | None
     raise LockError(f'{name}\'s {path} isn\'t of the form {{"commit": ..., "dirty": ...}}')
 
 
-def check_package(name: str, versions: list[str], distribution: Distribution, actions: list[LockedAction]) -> Result:
+def check_package(
+    name: str, versions: list[str], distribution: Distribution, actions: list[LockedAction], local: bool = False
+) -> Result:
     """Compare one installed package, at one of uv.lock's versions of it,
-    with the actions from its repository."""
+    with the actions from its repository. A local package (see
+    local_packages) built with uncommitted changes gets a warning rather than
+    a problem, as a local checkout is expected to have them."""
     result = Result()
     locked = distribution.version
     if locked not in versions:
@@ -228,7 +248,12 @@ def check_package(name: str, versions: list[str], distribution: Distribution, ac
             result.matched.append(f"{name} {locked}'s actions are at {tag}")
         return result
     commit, dirty = info
-    if dirty:
+    if dirty and local:
+        result.warnings.append(
+            f"warning: {name} {locked} comes from a local path with uncommitted changes to {commit[:12]},"
+            " which its actions at that commit don't have"
+        )
+    elif dirty:
         result.problems.append(f"{name} {locked} was built with uncommitted changes to {commit[:12]}")
     result.problems.extend(
         f"actions.lock: {action.key} is at commit {action.commit[:12]}, but uv.lock's {name} {locked} "
@@ -255,12 +280,13 @@ def locked_packages(root: Path, path: list[str] | None = None) -> dict[str, list
     by_repo: dict[str, list[LockedPackage]] = defaultdict(list)
     locked = read_uv_lock(uv_text, UV_LOCK)
     own = own_packages(uv_text)
+    local = local_packages(uv_text)
     for name, versions in sorted(locked.items()):
         distribution = _find(name, path)
         repo = repository(distribution) if distribution is not None else None
         if distribution is None or repo is None:
             continue
-        by_repo[repo].append(LockedPackage(name, versions, distribution, repo, name in own))
+        by_repo[repo].append(LockedPackage(name, versions, distribution, repo, name in own, name in local))
     return dict(by_repo)
 
 
@@ -357,7 +383,11 @@ def check(root: Path, path: list[str] | None = None) -> Result:
             if pkg.repo not in repos:
                 continue
             found = check_package(
-                pkg.name, pkg.versions, pkg.distribution, [action for action in actions if action.repo == pkg.repo]
+                pkg.name,
+                pkg.versions,
+                pkg.distribution,
+                [action for action in actions if action.repo == pkg.repo],
+                pkg.local,
             )
             result.problems += found.problems
             result.warnings += found.warnings

@@ -590,6 +590,7 @@ It reads only local files:
 2. It finds each action from that repository that a workflow uses directly in `.github/workflows/actions.lock`, the lock file that [`gh actions-lock`](https://github.com/github/gh-actions-lock) writes.
 3. It finds the `build_info.json` file of the package through the `RECORD` file of the installed wheel, so the hook can write the file anywhere in the package.
 4. It fails if the commit of an action differs from the commit in `build_info.json`, or if `dirty` is `true`.
+   For a package that `uv.lock` has from a local directory or file that is not editable, `dirty` set to `true` gives a warning instead, as a project that `create` makes from a checkout with uncommitted changes depends on one.
 
 If the package has no `build_info.json`, or its `commit` is `null`, `check-pins` checks only that the ref of each action is `v<version>`, and prints a warning.
 When `uv.lock` exists, `check-pins` also scans Markdown files for pinned composite-action references (`owner/repo/.github/actions/<action>@v<version>`) from the repository of any installed package in `uv.lock`, except the project's own repository, whose documents can name a version it hasn't released yet.

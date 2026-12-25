@@ -22,6 +22,9 @@ class Command:
 
 
 GROUPS: dict[str, list[Command]] = {
+    "New projects": [
+        Command("create", "create", "Make a new project that uses repoutils, and commit it, ready for its first push"),
+    ],
     "Repo hygiene": [
         Command(
             "check-whitespace",

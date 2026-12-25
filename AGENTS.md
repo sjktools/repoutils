@@ -31,6 +31,8 @@ It supports Python 3.12 and later, so don't use newer syntax or `typing` feature
   A test checks that this repository's `justfile` and workflows meet them, so change each standard and this repository together.
 - `src/repoutils/skeleton.py` renders the files of a new project that uses repoutils, from the templates in `src/repoutils/templates/`.
   Its workflow templates are adapted copies of this repository's workflows, so when you change a standard workflow, change its template too.
+  The same goes for every standard that a template must meet, such as `check-dependabot`'s or `check-labels`'s: change the template with the standard, and `tests/test_skeleton.py` checks that the rendered files still meet it.
+  `repoutils create` (`src/repoutils/commands/create.py`) writes those files into a new project.
 - `README.md` gives a one-line summary of each command, and `docs/commands.md` has its full description, in the same groups as `cli.GROUPS`.
   The other files in `docs/` describe the commands in more detail, and `docs/configuration.md` shows an example of each `[tool.repoutils]` table.
 - `tests/test_<module>.py` tests each module, and `tests/test_cli.py` runs every command through `cli.main()`.

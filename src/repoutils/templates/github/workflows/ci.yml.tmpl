@@ -1,0 +1,546 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+# A push to a pull request cancels the CI run of its earlier commit, whose
+# jobs (above all the macOS tests, which wait for one of few runners) would
+# hold up the run of the new commit. Any other run has a group of its own and
+# always finishes, as a group keeps only one pending run: `main`'s commits
+# each need their coverage status and release job.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  # Unit tests on every supported Python version on Linux. uv installs the
+  # matrix's Python, which overrides .python-version.
+  #
+  # On a Dependabot PR, the tests, check-and-build and coverage wait for
+  # dependabot-fix, and skip when it made a fix, as dependabot-push then pushes
+  # a new head, whose own run tests it. They still run when dependabot-fix
+  # fails, or is skipped, as it is on every other run.
+  test:
+    needs: dependabot-fix
+    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
+    strategy:
+      fail-fast: false
+      # main's ruleset doesn't name these jobs: check-and-build fails unless
+      # every one of them succeeded.
+      matrix:
+        # Not Windows: [tool.uv] environments leaves it out of uv.lock.
+        os: [ubuntu-latest]
+        python-version: [@python-versions@]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # Installs the uv and just that the project pins, and runs `just sync`.
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+          python-version: ${{ matrix.python-version }}
+          sync: "true"
+
+      - name: Run tests
+        run: just test
+
+  # The unit tests on macOS, on the latest Python version only. An account
+  # below Enterprise runs at most 5 macOS jobs at once, and they often wait
+  # for a runner. Bugs that only one Python version has show up on Linux.
+  # Move this job to a newer version when test's list gains one.
+  # Setting the MACOS_CI variable to `false` (in any case) skips this job, while GitHub's
+  # macOS runners are too scarce to use. GitHub counts the skipped job as
+  # passing the check that main's ruleset requires, which is why the job is
+  # its own and not part of test's matrix, whose skipped entries report no
+  # check at all.
+  test-macos:
+    name: test (macos-latest, @latest-python@)
+    needs: dependabot-fix
+    if: ${{ vars.MACOS_CI != 'false' && !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      # Installs the uv and just that the project pins, and runs `just sync`.
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+          python-version: "@latest-python@"
+          sync: "true"
+
+      - name: Run tests
+        run: just test
+
+  build:
+    # Named apart from attestations.yml's build job, as main's ruleset requires
+    # this check by name (see pyproject.toml). It doesn't wait for test-macos,
+    # which main's ruleset requires on its own, and which MACOS_CI can skip.
+    #
+    # It runs even when a test job fails, and then fails itself, as GitHub
+    # counts a skipped job as passing the check that main's ruleset requires.
+    # So the ruleset needs to name only this job, and not each test job.
+    #
+    # It skips only once dependabot-push has pushed dependabot-fix's commit, so
+    # if that push fails, this job fails on the skipped tests, rather than every
+    # required check passing for a head that nothing tested.
+    name: check-and-build
+    needs: [dependabot-push, test]
+    if: ${{ !cancelled() && needs.dependabot-push.result != 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+
+    steps:
+      - name: Check that the tests succeeded
+        if: ${{ needs.test.result != 'success' }}
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "::error::test: $TEST_RESULT"
+          exit 1
+
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          # Full history, for `just check`'s blame-ignore-revs-check.
+          fetch-depth: 0
+
+      # `just sync` comes after lock-check, as it would update uv.lock.
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+
+      - name: Check lockfile is up to date
+        run: just lock-check
+
+      - name: Install dependencies
+        run: just sync
+
+      # For `just check`'s actions-lock-check.
+      - name: Install gh-actions-lock
+        uses: sjktools/repoutils/.github/actions/install-gh-actions-lock@@ref@
+
+      # GH_TOKEN is the job's read-only token, which is all gh actions-lock
+      # needs to verify each locked commit against the action's repository.
+      - name: Run checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: just check
+
+      # @if pypi-publication
+      - name: Build package
+        run: just build
+
+      - name: Smoke-test the wheel
+        run: just smoke
+      # @endif
+
+  coverage:
+    needs: dependabot-fix
+    if: ${{ !cancelled() && !(needs.dependabot-fix.result == 'success' && needs.dependabot-fix.outputs.head) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # For wait-for-base-coverage to read the base commit's check runs and
+      # statuses, and post-patch-coverage its coverage/project status.
+      checks: read
+      statuses: read
+    # The tests, then up to 10 minutes waiting for the base's coverage status.
+    timeout-minutes: 45
+    outputs:
+      # So post-patch-coverage posts the report even if a later step fails.
+      patch-report: ${{ steps.report.outputs.patch-report }}
+      # And so post-coverage-status posts the coverage statuses.
+      coverage-report: ${{ steps.report.outputs.coverage-report }}
+
+    steps:
+      # Full history so diff-cover can find the merge base with the PR's base branch.
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up uv and just
+        uses: sjktools/repoutils/.github/actions/setup-uv-just@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+          sync: "true"
+
+      - name: Report coverage
+        run: |
+          trap 'mkdir -p "$RUNNER_TEMP/step-summaries" && cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/step-summaries/coverage.md"' EXIT
+          just coverage --cov-report="markdown-append:${GITHUB_STEP_SUMMARY}"
+
+      # Patch coverage, the artifacts the posting jobs read, the wait for the
+      # PR base's coverage status, and the patch coverage comment in the job
+      # summary, so it's there for fork and Dependabot PRs too.
+      - name: Report and upload the coverage
+        id: report
+        uses: sjktools/repoutils/.github/actions/coverage-report@@ref@
+
+      # GitHub's API doesn't serve step summaries, so each step that writes one
+      # copies it to step-summaries/ for this artifact.
+      - name: Upload the step summaries
+        if: always()
+        uses: actions/upload-artifact@@ref@
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
+
+  # Post the patch-coverage artifact (diff-cover's Markdown report) to the PR
+  # as a github-actions[bot] comment, or edit the one posted before, so it's
+  # seen without opening the coverage job's summary. It adds the
+  # project's coverage from the coverage-status artifact, and its change from
+  # the base's coverage/project status, which the coverage job waited for, and
+  # warns when either falls short (never failing for that). Runs whenever
+  # the coverage job uploaded the report.
+  # Only for PRs from this repo: on a fork's or Dependabot's PR, GITHUB_TOKEN
+  # is read-only. The action's post input checks that itself, so the job's if
+  # only saves starting a runner. Queued per PR, and posts only if the run's
+  # commit is still the PR's head, so an older commit's run that finishes last
+  # can't overwrite a newer report. Needs no secrets, and installs nothing alongside its token:
+  # the post-patch-coverage action runs repoutils from source (stdlib only)
+  # with the runner's python3, and reads the settings of the PR's base.
+  post-patch-coverage:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.patch-report == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      # To read the base commit's coverage/project status.
+      statuses: read
+    concurrency:
+      group: post-patch-coverage-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+
+    steps:
+      # The PR's base, not the PR: the job only reads the coverage job's
+      # artifacts, so it needs none of the PR's files.
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Post patch coverage to the PR
+        uses: sjktools/repoutils/.github/actions/post-patch-coverage@@ref@
+
+  # Posts the coverage job's figures as two commit statuses, always success:
+  # coverage/project, with the change from the PR's base (or on main, the
+  # commit's parent) when that has one, and coverage/patch. On a PR they go on
+  # its head, and on main on the commit, so main's keep a history of coverage.
+  # Only where GITHUB_TOKEN can post them, so not on a fork's or Dependabot's PR.
+  # The action's post input checks that itself, so the job's if only saves
+  # starting a runner.
+  # A token with statuses: write can post a status named like any required
+  # check, so, like post-patch-coverage, this job installs nothing: the
+  # post-coverage-status action runs repoutils from source with the runner's
+  # python3, reading the settings of the PR's base.
+  post-coverage-status:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.coverage-report == 'success' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    timeout-minutes: 10
+
+    steps:
+      # On a PR, its base, not the PR, as the job only reads the coverage job's
+      # artifacts. On main, the commit.
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+
+      - name: Post coverage as commit statuses
+        uses: sjktools/repoutils/.github/actions/post-coverage-status@@ref@
+
+  # Lists the files over pyproject.toml's line limit, for information only, in
+  # the job summary and, on PRs, as a github-actions[bot] comment edited in
+  # place, with the files the PR changes first. The report is cheap to make and
+  # repoutils needs only the standard library, so one job both makes and posts
+  # it: only same-repo, non-Dependabot PRs post; queued per PR; posts only if
+  # the run's commit is still the PR's head; installs nothing. The long-files
+  # action runs repoutils from source with the runner's python3, and reads the
+  # PR's checkout only as data.
+  long-files:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: long-files-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+
+    steps:
+      - name: List long files
+        uses: sjktools/repoutils/.github/actions/long-files@@ref@
+
+      # GitHub's API doesn't serve step summaries, so each step that writes one
+      # copies it to step-summaries/ for this artifact.
+      - name: Upload the step summaries
+        if: always()
+        uses: actions/upload-artifact@@ref@
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
+
+  # Lists the lines a PR adds that have a string pyproject.toml configures (such
+  # as `# noqa:`), for information only, in the job summary and as a
+  # github-actions[bot] comment edited in place. Like long-files: only
+  # same-repo, non-Dependabot PRs post; queued per PR; posts only if the run's
+  # commit is still the PR's head; installs nothing; the added-strings action
+  # reads the PR's checkout only as data.
+  added-strings:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: added-strings-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+
+    steps:
+      - name: List added strings
+        uses: sjktools/repoutils/.github/actions/added-strings@@ref@
+
+      # GitHub's API doesn't serve step summaries, so each step that writes one
+      # copies it to step-summaries/ for this artifact.
+      - name: Upload the step summaries
+        if: always()
+        uses: actions/upload-artifact@@ref@
+        with:
+          name: step-summaries-${{ github.job }}
+          path: ${{ runner.temp }}/step-summaries/
+          if-no-files-found: ignore
+
+  # Checks that the Export Secrets workflow's export still works, so a broken age pin,
+  # a change to `secrets export` or a wrong or replaced SECRETS_EXPORT_KEY shows
+  # up here rather than in a backup run. `secrets export --self-test` round-trips
+  # made-up secrets (never real ones) through the pinned age, encrypting to a
+  # throwaway age key and to the GitHub key SECRETS_EXPORT_KEY names. It
+  # references no secrets.
+  secrets-export:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+
+    steps:
+      # Runs repoutils with the same pinned age the Export
+      # Secrets workflow installs. A fork's run doesn't get the repository's
+      # variables, so the action's require-key default needs the key only on
+      # main's runs and this repository's own non-Dependabot PRs.
+      - name: Round-trip made-up secrets through secrets export
+        uses: sjktools/repoutils/.github/actions/export-secrets-test@@ref@
+        with:
+          export-key: ${{ vars.SECRETS_EXPORT_KEY }}
+
+  # Runs on a Dependabot branch, whose bumped dependency we don't trust:
+  # checkout doesn't persist credentials, and nothing installs the project or
+  # its dependencies (the dependabot-fix action runs repoutils from source with
+  # the runner's python3), but `uv lock` may still build a bumped sdist to read
+  # its metadata. So this job never references the write-capable
+  # DEPENDABOT_FIX_TOKEN (a runner gets every secret its job uses, and code from
+  # an earlier step could read it from a later one), and the action hands its
+  # commit to dependabot-push as a Git bundle. GITHUB_TOKEN is read-only on
+  # Dependabot runs whatever this job asks for, so ask for read. The run the
+  # push triggers checks the fixed commit.
+  dependabot-fix:
+    # Only on Dependabot's PR (its author), and only on a run Dependabot started
+    # (its actor), which gets Dependabot's secrets and a read-only GITHUB_TOKEN.
+    # The run that dependabot-push's push starts has another actor, so it skips
+    # this job.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    outputs:
+      head: ${{ steps.fix.outputs.head }}
+
+    steps:
+      # The PR head from the event, which dependabot-push checks the fix is a
+      # single commit on, not the branch, which may have moved since.
+      - uses: actions/checkout@@ref@
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Fetch the base branch and history too, for dependabot-relock's merge base.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Keep version in step with pyproject.toml's [tool.uv] required-version.
+      - name: Install uv
+        uses: astral-sh/setup-uv@@ref@
+        with:
+          version: "@uv-version@"
+
+      # Re-locks with our uv, syncs the dependency minimums, and uploads any
+      # commit as the artifact dependabot-fix.
+      - name: Re-lock and sync dependency minimums
+        id: fix
+        uses: sjktools/repoutils/.github/actions/dependabot-fix@@ref@
+
+  # A fresh runner that runs no code from the Dependabot branch: it checks out
+  # the PR head, and push-bundle fetches the bundled commit onto it, checks it
+  # and pushes it. dependabot-fix ran the bumped dependency's build code, so
+  # push-bundle takes only what it is meant to change: one commit on the PR
+  # head, touching nothing but pyproject.toml and uv.lock.
+  dependabot-push:
+    needs: dependabot-fix
+    if: needs.dependabot-fix.outputs.head
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+
+    steps:
+      # The PR head from the event, not a dependabot-fix output, which code
+      # from the branch could have set.
+      - uses: actions/checkout@@ref@
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # Pushes with DEPENDABOT_FIX_TOKEN, not GITHUB_TOKEN, so the push triggers a
+      # new workflow run. The lease makes the push fail unless the branch is still
+      # at the PR head this run started from; if Dependabot has updated it, the
+      # run Dependabot's push triggers redoes the fix.
+      - name: Push the fix
+        uses: sjktools/repoutils/.github/actions/push-bundle@@ref@
+        with:
+          token: ${{ secrets.DEPENDABOT_FIX_TOKEN }}
+          artifact: dependabot-fix
+          branch: ${{ github.head_ref }}
+          start: ${{ github.event.pull_request.head.sha }}
+          expected-head: ${{ needs.dependabot-fix.outputs.head }}
+          single-commit: "true"
+          allow-paths: |
+            pyproject.toml
+            uv.lock
+  # @if pypi-publication
+
+  # Tagging and releasing need a write-capable token, so they run in their own
+  # job, only for pushes to main, and never alongside pull request code.
+  # Only a deploy key can create a v* tag (the release-tags-create ruleset), and
+  # its private half is RELEASE_DEPLOY_KEY in the release environment, which
+  # only main can deploy to. So no repository secret, and no workflow run from
+  # another branch, can tag a release. A deploy key's push triggers workflows,
+  # so the tag push still starts publish-pypi.yml.
+  release:
+    needs: [build, coverage]
+    # !cancelled(), as GitHub would otherwise skip this job for its skipped
+    # ancestor dependabot-fix.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.coverage.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      # For the GitHub release, as the deploy key pushes the tag.
+      contents: write
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      # Runs repoutils from the action's commit with the runner's python3, installing
+      # nothing, so nothing from a cache runs alongside the deploy key.
+      - name: Tag and release the version
+        uses: sjktools/repoutils/.github/actions/release-tag@@ref@
+        with:
+          deploy-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+  # @endif
+  # @if screenshots
+
+  # Takes the screenshots with `just screenshots`, in a job without write
+  # permission, and uploads them as the screenshots artifact.
+  screenshots:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+
+      - name: Take the screenshots
+        uses: sjktools/repoutils/.github/actions/take-screenshots@@ref@
+        with:
+          uv-version: "@uv-version@"
+          just-version: "@just-version@"
+
+  # Posts the screenshots artifact to the PR as a comment, or edits the one
+  # posted before. Only for PRs from this repo, which get SCREENSHOTS_TOKEN,
+  # and queued per PR, so two runs can't both post a new comment. The
+  # post-screenshots action runs repoutils from the action's commit and
+  # installs nothing.
+  post-screenshots:
+    needs: screenshots
+    if: ${{ !cancelled() && needs.screenshots.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: post-screenshots-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+
+    steps:
+      # The base commit's pyproject.toml, for its comment-prefix setting.
+      - uses: actions/checkout@@ref@
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: pyproject.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Post the screenshots to the PR
+        uses: sjktools/repoutils/.github/actions/post-screenshots@@ref@
+        with:
+          screenshots-token: ${{ secrets.SCREENSHOTS_TOKEN }}
+  # @endif

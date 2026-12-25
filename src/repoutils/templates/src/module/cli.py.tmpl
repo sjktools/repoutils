@@ -1,0 +1,13 @@
+"""The command line entry point."""
+
+import argparse
+
+import @module@
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="@name@", description=@module@.__doc__)
+    parser.add_argument("name", nargs="?", default="world", help="who to greet")
+    args = parser.parse_args(argv)
+    print(@module@.greeting(args.name))
+    return 0

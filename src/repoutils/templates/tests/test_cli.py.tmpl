@@ -1,0 +1,13 @@
+import pytest
+
+from @module@.cli import main
+
+
+def test_main_greets(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["you"]) == 0
+    assert capsys.readouterr().out == "Hello, you!\n"
+
+
+def test_main_greets_the_world_by_default(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    assert capsys.readouterr().out == "Hello, world!\n"

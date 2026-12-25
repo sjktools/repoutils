@@ -48,6 +48,14 @@ path = "src/repoutils/readme_hook.py"
 path = "src/repoutils/build_info_hook.py"
 file = "src/repoutils/build_info.json"
 
+# Copies of repoutils' own files, which `repoutils create` takes a new
+# project's pins from: the versions of uv, just and Python, the dev group's
+# minimums and the actions' refs (see src/repoutils/skeleton.py).
+[tool.hatch.build.targets.wheel.force-include]
+"pyproject.toml" = "repoutils/_repo/pyproject.toml"
+"justfile" = "repoutils/_repo/justfile"
+".github/workflows" = "repoutils/_repo/.github/workflows"
+
 [dependency-groups]
 dev = [
     "coverage>=7.18.0",

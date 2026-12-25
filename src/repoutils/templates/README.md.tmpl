@@ -1,0 +1,21 @@
+# @name@
+
+@description@
+
+## Development
+
+The project uses [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
+`just --list` lists the recipes.
+
+- `just ci` runs everything that CI's test, build and coverage jobs run.
+- `just check` runs every check without fixing anything.
+- `just fix` fixes what `just check` finds, where it can.
+- `just test` runs the tests.
+
+`just check` and `just fix` need `gh`, logged in, with the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension.
+
+[AGENTS.md](AGENTS.md) gives the conventions that every change follows.
+
+## Licence
+
+[@license@](LICENSE)

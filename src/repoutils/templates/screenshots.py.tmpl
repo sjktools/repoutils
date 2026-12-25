@@ -1,0 +1,19 @@
+"""Takes the screenshots that CI posts to pull requests, into the screenshots directory.
+
+A placeholder that takes none yet: replace it with code that starts the app
+and saves PNG files of it with Playwright (the screenshots dependency group).
+CI gives the commit that the screenshots are of in SCREENSHOTS_COMMIT_ID.
+"""
+
+import os
+import sys
+
+
+def main() -> int:
+    commit = os.environ.get("SCREENSHOTS_COMMIT_ID", "unknown")
+    print(f"No screenshots to take yet (commit {commit}).", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

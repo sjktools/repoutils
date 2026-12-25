@@ -152,6 +152,15 @@ This page describes what each module of repoutils does, for contributors and cod
   It also gives `ENV`, the top-level `env` entry (`PYTHONUNBUFFERED: "1"`) that `check-workflows` requires of every workflow, standard or not, along with `permissions: {}` at the top level.
   A test checks that this repository's workflows meet it and have exactly its jobs, so change the two together.
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
+- `src/repoutils/skeleton.py` renders the files of a new project that uses repoutils, for `repoutils create`.
+  The files come from the templates in `src/repoutils/templates/`, which have a `.tmpl` suffix so that this repository's own checks don't read them.
+  A template's `# @if <flag>` and `# @endif` lines keep the lines between them only for a project with that feature, kind or author, and `@name@` stands for a value.
+  The justfile isn't a template, as it's the standard recipes of `justfile_standard.py` for the project's features.
+  The workflow templates are adapted copies of this repository's workflows, so change a standard workflow's template with the workflow.
+  A test renders every combination of features and kinds and runs the offline checks on it, such as `check-workflows` and `check-justfile`.
+  The new project takes its versions of uv, just and Python, its dev group's minimums and its actions' refs from this repository's `pyproject.toml`, `justfile` and workflows.
+  So Bump uv, Bump just and Dependabot keep them current, with nothing to change in the templates.
+  A build has copies of those files in `repoutils/_repo/`, which `[tool.hatch.build.targets.wheel.force-include]` adds.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
 - `README.md` gives a one-line summary of each command, and the files in `docs/` describe the commands in more detail.

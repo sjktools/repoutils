@@ -28,11 +28,12 @@ The command also needs network access, for `uv lock`, `gh actions-lock` and the 
 
 1. It creates the directory and runs `git init -b main` in it.
 2. It writes the files of the project.
-3. It runs `uv lock`, then `just requirements-fix`, as PyPI can have newer development tools than the lock file of repoutils.
+3. It runs `uv lock`, which locks repoutils at the version that runs the command, as the actions are at the ref of that version.
+   Then it runs `just requirements-fix`, as PyPI can have newer development tools than the lock file of repoutils.
 4. It runs `just actions-lock`, which writes `.github/workflows/actions.lock`.
-5. It stages every file.
+5. It stages every file, including any file that the global Git excludes file of the user ignores.
 6. It runs what `just ci` runs, except `lock-check`: `just sync check coverage`.
-7. It commits the files on `main`.
+7. It commits the files on `main`, with the `user.name` and `user.email` that it checked.
 8. With `pypi-publication`, it runs `just build smoke` after the commit, as `smoke` compares the commit of the wheel with the commit of the checkout.
    If this step fails, the command deletes the commit again and leaves the files staged.
 
@@ -74,7 +75,8 @@ The project depends on the repoutils that runs the command, so that you can test
 - A release depends on that version from PyPI, and uses the composite actions of repoutils at its `v<version>` tag.
 - A development build, such as one from TestPyPI, depends on that version from TestPyPI.
 - A build of a commit after a release depends on repoutils from that commit in Git.
-- A source checkout with uncommitted changes depends on repoutils from the path of the checkout.
+- A source checkout with uncommitted changes depends on repoutils from the path of the checkout, even at a development version.
+  The actions of the project are at the commit of the checkout, without those changes, so `check-pins` warns about it.
 
 The last three use the composite actions at the commit of the build, so that commit must be on GitHub.
 The command refuses a build with uncommitted changes that is not a source checkout, as no index or commit has it.
@@ -85,7 +87,7 @@ The command prints the steps for GitHub, in this order:
 
 1. Create the GitHub repository and push `main`, for example with `gh repo create <owner>/<name> --source <directory> --push` and `--public` or `--private`.
    Push `main` first, so that the first pull request has a base with a coverage status.
-2. Run `just github-settings-ensure` to create the environments, rulesets, labels and deploy keys and to change the other settings (see [GitHub settings](github-settings.md)).
+2. In the directory of the project, run `just github-settings-ensure` to create the environments, rulesets, labels and deploy keys and to change the other settings (see [GitHub settings](github-settings.md)).
 3. Set the secrets and variables that `[tool.repoutils.secrets]` and `[tool.repoutils.variables]` list, and run `just github-settings-check` to find any that are missing (see [Secrets and variables](secrets.md)).
 4. With `pypi-publication`, add `publish-pypi.yml` of the repository as a trusted publisher of the project on PyPI with the `pypi` environment.
    Add it on TestPyPI too, with the `testpypi` environment.

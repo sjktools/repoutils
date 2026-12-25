@@ -1,3 +1,4 @@
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,9 @@ OUTPUTS: dict[tuple[str, ...], str] = {
     ("gh", "extension", "list"): "gh actions-lock\tgithub/gh-actions-lock\tv0.4.1",
     ("gh", "api", "user", "--jq", ".login"): "ada",
 }
+
+
+IDENTITY = ["git", "-c", "user.name=Ada Lovelace", "-c", "user.email=ada@example.com"]
 
 
 class Runner:
@@ -57,14 +61,20 @@ def test_makes_the_project_in_order(tmp_path: Path, capsys: pytest.CaptureFixtur
     runner = Runner()
     directory = tmp_path / "new-project"
     assert create.main(Request(directory, features=frozenset({"pypi-publication"})), runner, RELEASE) == 0
-    assert runner.steps == [
+    force_add = runner.steps[6]
+    assert force_add[:4] == ["git", "add", "-f", "--"]
+    assert {"CLAUDE.md", "uv.lock", ".github/workflows/actions.lock", "pyproject.toml", ".python-version"} <= set(
+        force_add[4:]
+    )
+    assert runner.steps[:6] + runner.steps[7:] == [
         ["git", "init", "-q", "-b", "main"],
-        ["uv", "lock"],
+        ["git", "symbolic-ref", "HEAD", "refs/heads/main"],
+        ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"],
         ["just", "requirements-fix"],
         ["just", "actions-lock"],
         ["git", "add", "-A"],
         ["just", "sync", "check", "coverage"],
-        ["git", "commit", "-q", "-m", "Create new-project with repoutils 1.2.3"],
+        [*IDENTITY, "commit", "-q", "-m", "Create new-project with repoutils 1.2.3"],
         ["just", "build", "smoke"],
     ]
     pyproject = (directory / "pyproject.toml").read_text(encoding="utf-8")
@@ -85,7 +95,7 @@ def test_without_pypi_publication_nothing_runs_after_the_commit(
     assert create.main(Request(tmp_path / "lib", owner="org"), runner, RELEASE) == 0
     assert runner.steps[-2:] == [
         ["just", "sync", "check", "coverage"],
-        ["git", "commit", "-q", "-m", "Create lib with repoutils 1.2.3"],
+        [*IDENTITY, "commit", "-q", "-m", "Create lib with repoutils 1.2.3"],
     ]
     # --owner means gh isn't asked for its user.
     assert ["gh", "api", "user", "--jq", ".login"] not in runner.calls
@@ -98,7 +108,7 @@ def test_a_failed_check_leaves_no_commit(tmp_path: Path, capsys: pytest.CaptureF
     runner = Runner(fails=lambda args: args[:2] == ["just", "sync"])
     directory = tmp_path / "proj"
     assert create.main(Request(directory), runner, RELEASE) == 1
-    assert not any(args[:2] == ["git", "commit"] for args in runner.calls)
+    assert not any("commit" in args for args in runner.calls)
     assert (directory / "pyproject.toml").is_file()
     err = capsys.readouterr().err
     assert "`just sync check coverage` failed with exit code 1" in err
@@ -111,7 +121,35 @@ def test_a_failed_smoke_takes_the_commit_back(tmp_path: Path) -> None:
     assert runner.calls[-1] == ["git", "update-ref", "-d", "HEAD"]
 
 
-@pytest.mark.parametrize("failing", [["uv", "lock"], ["just", "actions-lock"], ["git", "init", "-q", "-b", "main"]])
+def test_an_interrupted_smoke_takes_the_commit_back(tmp_path: Path) -> None:
+    def run(args: list[str], cwd: Path, capture: bool) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["just", "build"]:
+            raise KeyboardInterrupt
+        return runner(args, cwd, capture)
+
+    runner = Runner()
+    with pytest.raises(KeyboardInterrupt):
+        create.main(Request(tmp_path / "proj", features=frozenset({"pypi-publication"})), run, RELEASE)
+    assert runner.calls[-1] == ["git", "update-ref", "-d", "HEAD"]
+
+
+def test_says_so_when_the_commit_cant_be_taken_back(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = Runner(fails=lambda args: args[:2] in (["just", "build"], ["git", "update-ref"]))
+    directory = tmp_path / "proj"
+    assert create.main(Request(directory, features=frozenset({"pypi-publication"})), runner, RELEASE) == 1
+    err = capsys.readouterr().err
+    assert f"so did `git update-ref -d HEAD`, so {directory} still has the commit" in err
+    assert "uncommitted" not in err
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"],
+        ["just", "actions-lock"],
+        ["git", "init", "-q", "-b", "main"],
+    ],
+)
 def test_a_failed_step_stops(tmp_path: Path, failing: list[str]) -> None:
     runner = Runner(fails=lambda args: args == failing)
     assert create.main(Request(tmp_path / "proj"), runner, RELEASE) == 1
@@ -198,6 +236,8 @@ def test_no_gh_user(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         (build_info.BuildInfo("1.2.3", COMMIT, False, None), "git"),
         (build_info.BuildInfo("1.2.3", COMMIT, False, Path("/src/repoutils"), "v1.2.3", 0), "pypi"),
         (build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils"), "v1.2.3", 0), "path"),
+        # A checkout's changes are on no index, even at a dev version.
+        (build_info.BuildInfo("1.2.4.dev7", COMMIT, True, Path("/src/repoutils")), "path"),
     ],
 )
 def test_source(info: build_info.BuildInfo, kind: str) -> None:
@@ -258,11 +298,22 @@ def test_command_line_refuses_a_bad_python(capsys: pytest.CaptureFixture[str]) -
     assert "isn't a Python version of the form 3.N" in capsys.readouterr().err
 
 
+def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "Ada Lovelace").mkdir()
+    assert create.main(Request(tmp_path / "Ada Lovelace" / "proj"), Runner(), RELEASE) == 0
+    quoted = shlex.quote(str(tmp_path / "Ada Lovelace" / "proj"))
+    out = capsys.readouterr().out
+    assert f"--source {quoted} --push" in out
+    assert f"2. In {quoted}, run `just github-settings-ensure`" in out
+
+
 def test_runs_commands_without_pythonpath(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PYTHONPATH", "/elsewhere")
     monkeypatch.setenv("VIRTUAL_ENV", "/elsewhere/.venv")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere/.venv")
     monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
-    script = "import os; print(sorted(k for k in ('PYTHONPATH', 'VIRTUAL_ENV', 'GIT_DIR') if k in os.environ))"
+    names = ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "GIT_DIR")
+    script = f"import os; print(sorted(k for k in {names!r} if k in os.environ))"
     result = create._run([sys.executable, "-c", script], tmp_path, True)
     assert result.stdout.strip() == "[]"
 

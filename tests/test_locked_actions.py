@@ -197,6 +197,19 @@ def test_different_commit_or_dirty_build_fails(project: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("source", ['{ directory = "../tool" }', '{ path = "../tool-1.2.0.tar.gz" }'])
+def test_a_dirty_build_from_a_local_path_only_warns(project: Path, source: str) -> None:
+    uv_lock = project / "uv.lock"
+    uv_lock.write_text(UV_LOCK.replace('source = { registry = "https://pypi.org/simple" }', f"source = {source}", 1))
+    install(project.parent / "site", "example-tool", "1.2.0", info={"commit": COMMIT, "dirty": True})
+    result = check(project, site(project))
+    assert result.problems == []
+    assert result.warnings == [
+        f"warning: example-tool 1.2.0 comes from a local path with uncommitted changes to {COMMIT[:12]},"
+        " which its actions at that commit don't have"
+    ]
+
+
 @pytest.mark.parametrize("info", [None, {"commit": None, "dirty": None}])
 def test_without_build_info_the_tag_is_checked_with_a_warning(project: Path, info: object) -> None:
     install(project.parent / "site", "example-tool", "1.2.0", info=info)

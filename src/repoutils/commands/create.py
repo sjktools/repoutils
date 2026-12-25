@@ -39,9 +39,9 @@ Runner = Callable[[list[str], Path, bool], subprocess.CompletedProcess[str]]
 
 # The variables a command the command runs mustn't see: PYTHONPATH, which the
 # justfile's `repoutils` variable sets to repoutils' own src/, would run that
-# copy instead of the new project's, and VIRTUAL_ENV names another project's
-# environment.
-_HIDDEN = ("PYTHONPATH", "VIRTUAL_ENV")
+# copy instead of the new project's, and VIRTUAL_ENV and UV_PROJECT_ENVIRONMENT
+# can name another project's environment, which `uv sync` would change.
+_HIDDEN = ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 # The ci recipe's dependencies that run before the commit. lock-check is left
 # out, as the command has just locked, and build and smoke run after the
 # commit, as smoke compares the wheel's commit with the checkout's.
@@ -57,6 +57,10 @@ def _run(args: list[str], cwd: Path, capture: bool) -> subprocess.CompletedProce
 
 class CreateError(Exception):
     """The command can't make the project, or a step failed."""
+
+
+class CommittedError(CreateError):
+    """A step after the commit failed, and so did taking the commit back."""
 
 
 @dataclass(frozen=True)
@@ -80,10 +84,11 @@ def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
         raise CreateError("can't tell which version of repoutils this is, so a new project can't depend on it")
     if info.commit is None:
         raise CreateError(f"repoutils {info.version} records no commit, so a new project can't reference its actions")
-    if release_versions.is_dev(info.version):
-        return skeleton.RepoutilsSource("testpypi", info.version, info.commit)
+    # A checkout's uncommitted changes are on no index, even for a dev version.
     if info.dirty and info.checkout is not None:
         return skeleton.RepoutilsSource("path", info.version, info.commit, info.checkout)
+    if release_versions.is_dev(info.version):
+        return skeleton.RepoutilsSource("testpypi", info.version, info.commit)
     if info.dirty:
         raise CreateError(
             f"repoutils {info.version} was built with uncommitted changes, so no index or commit has it:"
@@ -172,37 +177,51 @@ def build(directory: Path, options: skeleton.Options, rendered: dict[str, str], 
     before, after = ci_recipes(options.features)
     directory.mkdir()
     _step(runner, ["git", "init", "-q", "-b", "main"], directory)
+    # A Git template's HEAD can override -b.
+    _step(runner, ["git", "symbolic-ref", "HEAD", "refs/heads/main"], directory)
     print(f"Writing {len(rendered) + 1} files")
     skeleton.write(directory, rendered)
-    _step(runner, ["uv", "lock"], directory)
+    version = options.repoutils.version
+    # The actions are at this version's ref, so lock it rather than a newer one
+    # that the project's `>=` minimum allows.
+    _step(runner, ["uv", "lock", "--upgrade-package", f"repoutils=={version}"], directory)
     # PyPI may have newer dev tools than repoutils' own lock, whose minimums
     # the template has, and requirements-check fails until they move.
     _step(runner, ["just", "requirements-fix"], directory)
     _step(runner, ["just", "actions-lock"], directory)
     _step(runner, ["git", "add", "-A"], directory)
+    # The user's global excludes file can ignore one of the project's own files, such as uv.lock.
+    files = [*rendered, skeleton.CLAUDE_MD, "uv.lock", ".github/workflows/actions.lock"]
+    _step(runner, ["git", "add", "-f", "--", *sorted(files)], directory)
     _step(runner, ["just", *before], directory)
-    version = options.repoutils.version
-    _step(runner, ["git", "commit", "-q", "-m", f"Create {options.name} with repoutils {version}"], directory)
+    identity = ["-c", f"user.name={options.author_name}", "-c", f"user.email={options.author_email}"]
+    message = f"Create {options.name} with repoutils {version}"
+    _step(runner, ["git", *identity, "commit", "-q", "-m", message], directory)
     if after:
         try:
             _step(runner, ["just", *after], directory)
-        except CreateError:
+        except BaseException:
             # Take the commit back, keeping its files staged, so that a failed
-            # project is never committed.
-            runner(["git", "update-ref", "-d", "HEAD"], directory, False)
+            # (or interrupted) project is never committed.
+            if runner(["git", "update-ref", "-d", "HEAD"], directory, False).returncode != 0:
+                raise CommittedError(
+                    f"`just {' '.join(after)}` failed, and so did `git update-ref -d HEAD`,"
+                    f" so {directory} still has the commit"
+                ) from None
             raise
 
 
 def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
     """What to do on GitHub, in order."""
     repository = f"{options.owner}/{options.name}"
+    quoted = shlex.quote(str(directory))
     steps = [
         f"Create the GitHub repository {repository} and push main, so that the first pull request's base has a"
-        f" coverage status, such as with `gh repo create {repository} --source {directory} --push`"
+        f" coverage status, such as with `gh repo create {repository} --source {quoted} --push`"
         " and `--public` or `--private`.",
-        "Run `just github-settings-ensure` to create the environments, rulesets, labels and deploy keys, and to"
-        " change the repository, security and Actions settings.",
-        "Set the secrets and variables that pyproject.toml's [tool.repoutils.secrets] and"
+        f"In {quoted}, run `just github-settings-ensure` to create the environments, rulesets, labels and deploy"
+        " keys, and to change the repository, security and Actions settings.",
+        "Set the secrets and variables that its pyproject.toml's [tool.repoutils.secrets] and"
         " [tool.repoutils.variables] list, and run `just github-settings-check` to find any that are missing.",
     ]
     if skeleton.PYPI_PUBLICATION in options.features:
@@ -245,6 +264,9 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
         return 1
     try:
         build(directory, options, rendered, runner)
+    except CommittedError as error:
+        print(f"repoutils create: {error}", file=sys.stderr)
+        return 1
     except CreateError as error:
         print(f"repoutils create: {error}, so {directory} is left as it is, uncommitted", file=sys.stderr)
         return 1

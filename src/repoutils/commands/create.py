@@ -229,11 +229,29 @@ def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
             f"Add {repository}'s publish-pypi.yml as a trusted publisher of {options.name}, with the environment"
             " pypi on PyPI, and testpypi on TestPyPI."
         )
-    steps.append(
-        f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
-        " so that its releases open pull requests that bump the project."
-    )
+    # `downstream bump` moves a project from one release to the next, so it
+    # can't start from a dev build, a commit or a path.
+    if options.repoutils.kind == "pypi":
+        steps.append(
+            f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
+            " so that its releases open pull requests that bump the project."
+        )
     return [f"{number}. {step}" for number, step in enumerate(steps, 1)]
+
+
+def source_note(source: skeleton.RepoutilsSource) -> str | None:
+    """A warning about where the project gets repoutils from, if it isn't a release."""
+    if source.kind == "path":
+        return (
+            f"The project gets repoutils from {source.path}, which only this machine has, so its CI can't run:"
+            " it's for trying out the checkout's changes. Make a project to push from a release or a pushed commit."
+        )
+    if source.kind != "pypi":
+        return (
+            f"The project gets repoutils {source.version} from {source.kind}, not a release, so"
+            " `downstream bump` can't move it to the next release until its pins are at a release."
+        )
+    return None
 
 
 def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
@@ -275,6 +293,8 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
         f" from {options.repoutils.kind}. Next, on GitHub:\n"
     )
     print("\n".join(next_steps(options, directory)))
+    if (note := source_note(options.repoutils)) is not None:
+        print(f"\n{note}")
     return 0
 
 

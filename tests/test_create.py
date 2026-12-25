@@ -298,6 +298,22 @@ def test_command_line_refuses_a_bad_python(capsys: pytest.CaptureFixture[str]) -
     assert "isn't a Python version of the form 3.N" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("info", "note"),
+    [
+        (build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils")), "which only this machine has"),
+        (build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 2), "from git, not a release"),
+    ],
+)
+def test_a_project_that_isnt_from_a_release(
+    tmp_path: Path, info: build_info.BuildInfo, note: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert create.main(Request(tmp_path / "proj"), Runner(), info) == 0
+    out = capsys.readouterr().out
+    assert note in out
+    assert "DOWNSTREAM_REPOS" not in out
+
+
 def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "Ada Lovelace").mkdir()
     assert create.main(Request(tmp_path / "Ada Lovelace" / "proj"), Runner(), RELEASE) == 0

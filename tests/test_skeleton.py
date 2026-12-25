@@ -199,7 +199,7 @@ def test_a_library_without_publication_has_no_build_hooks() -> None:
     pyproject = tomllib.loads(rendered["pyproject.toml"])
     assert pyproject["build-system"]["requires"] == ["hatchling"]
     assert pyproject["project"]["readme"] == "README.md"
-    assert "hatch" not in pyproject["tool"]
+    assert pyproject["tool"]["hatch"] == {"build": {"targets": {"wheel": {"packages": ["src/new_project"]}}}}
     assert "authors" not in pyproject["project"]
     assert "build" not in rendered["justfile"].split("\nci: ")[1]
     assert ".github/workflows/publish-pypi.yml" not in rendered
@@ -251,6 +251,35 @@ def test_the_default_python_is_the_one_before_the_latest(oldest: int, latest: in
 def test_a_name_without_an_import_name_is_refused(name: str) -> None:
     with pytest.raises(ValueError):
         module_name(name)
+
+
+def test_quotes_in_the_author_stay_valid_toml() -> None:
+    rendered = render(options(author_name='A "Quoted" \\ Person', author_email="a@example.com"), read_pins(ROOT))
+    authors = tomllib.loads(rendered["pyproject.toml"])["project"]["authors"]
+    assert authors == [{"name": 'A "Quoted" \\ Person', "email": "a@example.com"}]
+    assert 'A "Quoted" \\ Person\n' in rendered["LICENSE"]
+
+
+@pytest.mark.parametrize("name", ["my--tool", "parser"])
+def test_awkward_names_run(tmp_path: Path, name: str) -> None:
+    rendered = render(options(name=name, kind=APP), read_pins(ROOT))
+    module = module_name(name)
+    packages = tomllib.loads(rendered["pyproject.toml"])["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"]
+    assert packages == [f"src/{module}"]
+    write(tmp_path, rendered)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            f"import sys; sys.path.insert(0, 'src'); from {module}.cli import main; main(['x'])",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "Hello, x!\n"
 
 
 def test_the_import_name_turns_dashes_into_underscores() -> None:

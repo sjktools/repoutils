@@ -6,7 +6,7 @@ requires-python = ">=@requires-python@"
 license = "@license@"
 license-files = ["LICENSE"]
 # @if author
-authors = [{ name = "@author-name@", email = "@author-email@" }]
+authors = [{ name = @author-name-toml@, email = @author-email-toml@ }]
 # @endif
 # @if pypi-publication
 # The long description comes from README.md through the readme hook (see
@@ -39,6 +39,10 @@ requires = ["hatchling", "@repoutils-build-requirement@"]
 requires = ["hatchling"]
 # @endif
 build-backend = "hatchling.build"
+
+# The package, named, as hatchling only finds one whose name matches the project's.
+[tool.hatch.build.targets.wheel]
+packages = ["src/@module@"]
 # @if pypi-publication
 
 # Makes README.md the long description, with its relative links pointed at

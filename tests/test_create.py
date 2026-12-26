@@ -168,11 +168,27 @@ def test_refuses_a_broken_link(tmp_path: Path) -> None:
     assert create.main(Request(tmp_path / "link"), Runner(), RELEASE) == 1
 
 
-def test_refuses_a_missing_parent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+# Windows takes `..` out of a path itself, and making a link needs privileges there.
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX resolves .. after the directory before it")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        Path("missing"),
+        pytest.param(Path("missing") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("file") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("loop"), marks=POSIX_ONLY),
+    ],
+)
+def test_refuses_a_missing_parent(tmp_path: Path, parent: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "file").touch()
+    if parent == Path("loop"):
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")
     runner = Runner()
-    assert create.main(Request(tmp_path / "missing" / "proj"), runner, RELEASE) == 1
+    assert create.main(Request(tmp_path / parent / "proj"), runner, RELEASE) == 1
     assert runner.calls == []
-    assert "isn't a directory" in capsys.readouterr().err
+    assert f"{tmp_path / parent} isn't a directory" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["-bad", "has space", "class", "1st"])
@@ -321,6 +337,46 @@ def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert f"--source {quoted} --push" in out
     assert f"2. In {quoted}, run `just github-settings-ensure`" in out
+
+
+def test_takes_dot_dot_out_of_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "here").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    runner = Runner()
+    assert create.main(Request(Path("../proj")), runner, RELEASE) == 0
+    proj = tmp_path.resolve() / "proj"
+    assert proj.is_dir()
+    out = capsys.readouterr().out
+    assert ".." not in out
+    assert f"Made proj in {proj}," in out
+    assert f"--source {shlex.quote(str(proj))} --push" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs privileges on Windows")
+def test_resolves_a_link_before_dot_dot(tmp_path: Path) -> None:
+    (tmp_path / "real" / "sub").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "sub")
+    # normpath would give tmp_path / "proj", but the link's parent is real.
+    assert create.resolve(tmp_path / "link" / ".." / "proj") == (tmp_path / "real" / "proj").resolve()
+
+
+def test_resolves_a_directory_of_dot_dot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "here").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    assert create.resolve(Path("..")) == tmp_path.resolve()
+    assert create.resolve(Path(".")) == (tmp_path / "here").resolve()
+
+
+def test_an_error_shows_the_resolved_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "here").mkdir()
+    (tmp_path / "proj").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    assert create.main(Request(Path("../proj")), Runner(), RELEASE) == 1
+    assert f"{tmp_path.resolve() / 'proj'} already exists" in capsys.readouterr().err
 
 
 def test_runs_commands_without_pythonpath(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

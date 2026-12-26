@@ -639,7 +639,7 @@ class LockingRunner(Runner):
 def test_a_django_project_locks_with_the_cooldown_then_without_it(tmp_path: Path) -> None:
     runner = LockingRunner()
     directory = tmp_path / "swactory"
-    assert create.main(Request(directory, django=True), runner, RELEASE, NOW) == 0
+    assert create.main(Request(directory, kind="django"), runner, RELEASE, NOW) == 0
     locks = [args for args in runner.steps if args[:2] == ["uv", "lock"]]
     assert locks == [
         ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"],
@@ -662,18 +662,7 @@ def test_other_projects_lock_once(tmp_path: Path) -> None:
     ]
 
 
-def test_a_django_library_is_refused_before_any_change(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    runner = Runner()
-    directory = tmp_path / "swactory"
-    assert create.main(Request(directory, kind="library", django=True), runner, RELEASE) == 1
-    assert "a Django project must be an app" in capsys.readouterr().err
-    assert not directory.exists()
-    assert runner.steps == []
-
-
-def test_command_line_django(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_command_line_django(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[Request] = []
 
     def main(request: Request) -> int:
@@ -681,13 +670,28 @@ def test_command_line_django(
         return 0
 
     monkeypatch.setattr(create, "main", main)
-    assert cli.main(["create", "--django", str(tmp_path / "p")]) == 0
-    assert cli.main(["create", "--django", "--kind", "app", "--pypi-publication", str(tmp_path / "q")]) == 0
+    assert cli.main(["create", "--kind", "django", str(tmp_path / "p")]) == 0
+    assert cli.main(["create", "--kind", "django", "--pypi-publication", str(tmp_path / "q")]) == 0
     assert requests == [
-        Request(tmp_path / "p", django=True),
-        Request(tmp_path / "q", "app", frozenset({"pypi-publication"}), django=True),
+        Request(tmp_path / "p", "django"),
+        Request(tmp_path / "q", "django", frozenset({"pypi-publication"})),
     ]
+
+
+def test_django_is_no_option(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        cli.main(["create", "--django", "--kind", "library", str(tmp_path / "r")])
-    assert "--django makes an app, so it can't have --kind library" in capsys.readouterr().err
-    assert not (tmp_path / "r").exists()
+        cli.main(["create", "--django", str(tmp_path / "p")])
+    assert "unrecognized arguments: --django" in capsys.readouterr().err
+    assert not (tmp_path / "p").exists()
+
+
+def test_the_kind_defaults_to_library_whatever_the_features(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    requests: list[Request] = []
+
+    def main(request: Request) -> int:
+        requests.append(request)
+        return 0
+
+    monkeypatch.setattr(create, "main", main)
+    assert cli.main(["create", "--screenshots", "--djlint", str(tmp_path / "p")]) == 0
+    assert requests == [Request(tmp_path / "p", "library", frozenset({"screenshots", "djlint"}))]

@@ -14,7 +14,6 @@ from repoutils import cli, justfile_standard, skeleton, workflows_standard
 from repoutils.commands import check_pins
 from repoutils.skeleton import (
     APP,
-    KINDS,
     LIBRARY,
     Options,
     Pins,
@@ -77,7 +76,7 @@ def make(root: Path, options: Options) -> dict[str, str]:
     return rendered
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [APP, LIBRARY])
 @pytest.mark.parametrize("features", FEATURE_SETS, ids=lambda features: "+".join(sorted(features)) or "none")
 def test_a_new_project_passes_the_offline_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, features: frozenset[str]
@@ -99,7 +98,7 @@ def test_a_new_project_passes_the_offline_checks(
 
 
 DJANGO = Options(
-    "new-project", "owner", RELEASE, kind=APP, features=skeleton.DJANGO_FEATURES | {"pypi-publication"}, django=True
+    "new-project", "owner", RELEASE, kind=skeleton.DJANGO, features=skeleton.DJANGO_FEATURES | {"pypi-publication"}
 )
 
 
@@ -353,8 +352,10 @@ def options(**changes: Any) -> Options:
         (options(python=16), "oldest Python"),
         (options(author_name="A. Person"), "both"),
         (options(description='A "quoted" word.'), "double quote"),
-        (options(django=True, features=skeleton.DJANGO_FEATURES), "a Django project must be an app"),
-        (options(django=True, kind=APP, features=frozenset({"djlint"})), "a Django project must be an app"),
+        (
+            options(kind=skeleton.DJANGO, features=frozenset({"djlint"})),
+            "a Django project must have djlint, screenshots",
+        ),
     ],
 )
 def test_bad_options_are_refused(bad: Options, message: str) -> None:

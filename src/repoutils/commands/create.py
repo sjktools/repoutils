@@ -20,8 +20,8 @@ dev build from TestPyPI, a build of a commit from that commit in Git, or a
 checkout with uncommitted changes from its path. The templates always come from
 the running repoutils, so the command warns when that isn't the release.
 
-With `--django`, the project is a Django app with the djlint and screenshots
-features, and its first lock leaves out releases from the last seven days, as
+With `--kind django`, the project is a Django project, which is an app with
+the djlint and screenshots features, and its first lock leaves out releases from the last seven days, as
 Dependabot's cooldown does after that.
 """
 
@@ -88,8 +88,7 @@ class Request:
     """What the command line asks for, but the project's name, which is the directory's."""
 
     directory: Path
-    # The kind, or None for an app if django is true and a library if not.
-    kind: str | None = None
+    kind: str = skeleton.LIBRARY
     features: frozenset[str] = frozenset()
     license: str = skeleton.DEFAULT_LICENSE
     description: str = skeleton.DESCRIPTION
@@ -98,8 +97,6 @@ class Request:
     # The GitHub user or organization, or None for gh's user.
     owner: str | None = None
     repoutils_from: str = LATEST
-    # Whether to make a Django project, which is an app with skeleton.DJANGO_FEATURES.
-    django: bool = False
 
 
 def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
@@ -305,7 +302,7 @@ def build(
     # The actions are at this version's ref, so lock it rather than a newer one
     # that the project's `>=` minimum allows.
     _step(runner, ["uv", "lock", "--upgrade-package", f"repoutils=={version}"], directory)
-    if options.django:
+    if options.kind == skeleton.DJANGO:
         lock = (directory / "uv.lock").read_text(encoding="utf-8")
         _step(runner, cooldown_lock(lock, datetime.now(UTC) if now is None else now), directory)
         # uv.lock records the cutoff, which Dependabot's cooldown replaces, so
@@ -429,14 +426,13 @@ def main(
             name=directory.name,
             owner=owner,
             repoutils=repoutils,
-            kind=request.kind or (skeleton.APP if request.django else skeleton.LIBRARY),
-            features=request.features | (skeleton.DJANGO_FEATURES if request.django else frozenset()),
+            kind=request.kind,
+            features=request.features | (skeleton.DJANGO_FEATURES if request.kind == skeleton.DJANGO else frozenset()),
             license=request.license,
             description=request.description,
             python=request.python,
             author_name=author_name,
             author_email=author_email,
-            django=request.django,
         )
         rendered = skeleton.render(options, pins)
     except (CreateError, ValueError) as error:
@@ -476,8 +472,10 @@ def run(argv: Sequence[str]) -> int:
     parser.add_argument(
         "--kind",
         choices=skeleton.KINDS,
-        help=f"an app has a command, in [project.scripts] and __main__.py (default: {skeleton.LIBRARY}, or with"
-        f" --django, {skeleton.APP})",
+        default=skeleton.LIBRARY,
+        help=f"an {skeleton.APP} has a command, in [project.scripts] and __main__.py, and a {skeleton.DJANGO}"
+        f" project is an {skeleton.APP} with the {' and '.join(sorted(skeleton.DJANGO_FEATURES))} features"
+        " (default: %(default)s)",
     )
     for feature, text in (
         (skeleton.PYPI_PUBLICATION, "build the project, and publish it to TestPyPI and PyPI"),
@@ -485,12 +483,6 @@ def run(argv: Sequence[str]) -> int:
         (skeleton.DJLINT, "lint and format templates with djLint"),
     ):
         parser.add_argument(f"--{feature}", action="store_true", help=f"{text} (the {feature} feature)")
-    parser.add_argument(
-        "--django",
-        action="store_true",
-        help=f"make a Django project, which is an {skeleton.APP} with the"
-        f" {' and '.join(sorted(skeleton.DJANGO_FEATURES))} features",
-    )
     parser.add_argument(
         "--license", choices=skeleton.LICENSES, default=skeleton.DEFAULT_LICENSE, help="(default: %(default)s)"
     )
@@ -511,8 +503,6 @@ def run(argv: Sequence[str]) -> int:
         " (default: %(default)s; the templates always come from the running repoutils)",
     )
     args = parser.parse_args(argv)
-    if args.django and args.kind not in (None, skeleton.APP):
-        parser.error(f"--django makes an {skeleton.APP}, so it can't have --kind {args.kind}")
     features = frozenset(feature for feature in skeleton.FEATURES if getattr(args, feature.replace("-", "_")))
     return main(
         Request(
@@ -524,6 +514,5 @@ def run(argv: Sequence[str]) -> int:
             args.python,
             args.owner,
             args.repoutils_from,
-            args.django,
         )
     )

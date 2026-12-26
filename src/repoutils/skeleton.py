@@ -4,12 +4,12 @@ The files come from the templates in ``templates/``, which have a ``.tmpl``
 suffix so that this repository's own checks don't read them as Markdown, YAML
 or Python. A template's lines between ``# @if <flag>`` (or ``# @if !<flag>``)
 and ``# @endif`` stay only if the project has the flag (or lacks it). The flags
-are the project's features, its kind (``app`` or ``library``), ``django``
-for a Django project and ``author`` if it has one. ``@name@`` stands for a value, such as ``@module@`` for the
-import name, and a line that is only a value that is empty is dropped. A
-``uses: <action>@@ref@`` line in a workflow gets the ref: for repoutils' own
-actions, the ref of the repoutils that the project depends on, and for any
-other action, the ref that repoutils' own workflows use, which Dependabot
+are the project's features, its kind (``app``, ``library`` or ``django``),
+``app`` for a Django project too, and ``author`` if it has one. ``@name@``
+stands for a value, such as ``@module@`` for the import name, and a line that
+is only a value that is empty is dropped. A ``uses: <action>@@ref@`` line in
+a workflow gets the ref: for repoutils' own actions, the ref of the repoutils
+that the project depends on, and for any other action, the ref that repoutils' own workflows use, which Dependabot
 keeps current.
 
 The justfile isn't a template: it's the standard recipes of
@@ -47,10 +47,10 @@ DJLINT = "djlint"
 FEATURES = (PYPI_PUBLICATION, SCREENSHOTS, DJLINT)
 APP = "app"
 LIBRARY = "library"
-KINDS = (APP, LIBRARY)
-# A Django project, which `create --django` makes. It's no `[tool.repoutils]
-# features` value, as no check needs to know a project uses Django.
+# A Django project, which is an app too. It's a kind rather than a
+# `[tool.repoutils] features` value, as no check needs to know a project uses Django.
 DJANGO = "django"
+KINDS = (APP, LIBRARY, DJANGO)
 # The features a Django project has, as well as being an app.
 DJANGO_FEATURES = frozenset({SCREENSHOTS, DJLINT})
 # A Django project's runtime dependencies, and the dev group's packages for
@@ -284,8 +284,6 @@ class Options:
     author_email: str | None = None
     # The year in the licence's copyright line.
     year: int = field(default_factory=lambda: date.today().year)
-    # Whether it's a Django project, which must be an app with DJANGO_FEATURES.
-    django: bool = False
 
 
 def _template(path: str) -> str:
@@ -396,20 +394,21 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         )
     if (options.author_name is None) != (options.author_email is None):
         raise ValueError("give both the author's name and email, or neither")
-    if options.django and (options.kind != APP or not DJANGO_FEATURES <= options.features):
-        raise ValueError(f"a Django project must be an {APP} with {', '.join(sorted(DJANGO_FEATURES))}")
+    django = options.kind == DJANGO
+    if django and not DJANGO_FEATURES <= options.features:
+        raise ValueError(f"a Django project must have {', '.join(sorted(DJANGO_FEATURES))}")
     if '"' in options.description or "\\" in options.description or "\n" in options.description:
         raise ValueError("the description can't have a double quote, a backslash or a line break")
 
     flags = (
         options.features
         | {options.kind}
+        | ({APP} if django else set())
         | ({"author"} if options.author_name else set())
-        | ({DJANGO} if options.django else set())
     )
     dev = list(pins.dev) + ([DJLINT] if DJLINT in options.features else [])
-    dependencies = DJANGO_DEPENDENCIES if options.django else ()
-    if options.django:
+    dependencies = DJANGO_DEPENDENCIES if django else ()
+    if django:
         dev += [f"{package}>=0" for package in DJANGO_DEV_PACKAGES]
     values = {
         "name": options.name,
@@ -453,11 +452,11 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         ".github/dependabot.yml": "github/dependabot.yml.tmpl",
         f"src/{module}/__init__.py": "src/module/__init__.py.tmpl",
     }
-    if options.django:
+    if django:
         templates |= {path.replace("src/module/", f"src/{module}/"): f"django/{path}.tmpl" for path in DJANGO_FILES}
     else:
         templates["tests/test_module.py"] = "tests/test_module.py.tmpl"
-    if options.kind == APP:
+    if APP in flags:
         templates[f"src/{module}/cli.py"] = "src/module/cli.py.tmpl"
         templates[f"src/{module}/__main__.py"] = "src/module/__main__.py.tmpl"
         templates["tests/test_cli.py"] = "tests/test_cli.py.tmpl"
@@ -476,7 +475,7 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
     rendered[justfile_standard.IGNORE_REVS] = ""
     rendered[workflows_standard.JACTIONLINT_FILE.as_posix()] = workflows_standard.JACTIONLINT
     rendered["justfile"] = justfile(
-        options.features, pins.just, omit_dependencies=DJANGO_OMIT_DEPENDENCIES if options.django else None
+        options.features, pins.just, omit_dependencies=DJANGO_OMIT_DEPENDENCIES if django else None
     )
     return rendered
 

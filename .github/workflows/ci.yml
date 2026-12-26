@@ -192,7 +192,7 @@ jobs:
           - name: demo-app
             options: --kind app --pypi-publication --screenshots --djlint
           - name: demo-django
-            options: --django --pypi-publication
+            options: --kind django --pypi-publication
     runs-on: ubuntu-latest
     permissions:
       contents: read

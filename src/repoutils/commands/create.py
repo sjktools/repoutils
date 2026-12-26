@@ -147,11 +147,9 @@ def prerequisites(runner: Runner, cwd: Path, pins: skeleton.Pins) -> tuple[str, 
 
 
 def check_directory(directory: Path) -> None:
-    """Raise CreateError unless directory doesn't exist and its parent does."""
+    """Raise CreateError if directory exists."""
     if os.path.lexists(directory):
         raise CreateError(f"{directory} already exists")
-    if not directory.parent.is_dir():
-        raise CreateError(f"{directory.parent} isn't a directory")
 
 
 def ci_recipes(features: frozenset[str]) -> tuple[list[str], list[str]]:
@@ -262,9 +260,25 @@ def source_note(source: skeleton.RepoutilsSource) -> str | None:
     return None
 
 
+def resolve(directory: Path) -> Path:
+    """The directory's real absolute path, with no `..` or links in its parent.
+
+    The directory doesn't exist yet, so this resolves its parent and joins its
+    name. Unlike `os.path.normpath`, resolving can't take `..` after a link to
+    the wrong place. Raise CreateError unless the parent is a directory, before
+    resolving, which would drop a missing directory or a file followed by `..`.
+    """
+    directory = directory.absolute()
+    if not directory.parent.is_dir():
+        raise CreateError(f"{directory.parent} isn't a directory")
+    if directory.name == "..":
+        return directory.resolve()
+    return directory.parent.resolve() / directory.name
+
+
 def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
-    directory = request.directory.absolute()
     try:
+        directory = resolve(request.directory)
         check_directory(directory)
         skeleton.module_name(directory.name)
         pins = skeleton.read_pins()

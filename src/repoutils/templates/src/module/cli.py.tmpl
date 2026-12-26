@@ -1,3 +1,18 @@
+# @if django
+"""The command line entry point, which runs Django's management commands."""
+
+import os
+import sys
+
+from django.core.management import execute_from_command_line
+
+
+def main(argv: list[str] | None = None) -> int:
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "@module@.settings")
+    execute_from_command_line(["@name@", *(sys.argv[1:] if argv is None else argv)])
+    return 0
+# @endif
+# @if !django
 """The command line entry point."""
 
 import argparse
@@ -11,3 +26,4 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     print(_project.greeting(args.name))
     return 0
+# @endif

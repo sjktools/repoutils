@@ -1,0 +1,11 @@
+"""The project's URLs."""
+
+from django.urls import URLPattern, URLResolver, path
+
+from @module@.api import api
+from @module@.core import views
+
+urlpatterns: list[URLPattern | URLResolver] = [
+    path("", views.index, name="index"),
+    path("api/", api.urls),
+]

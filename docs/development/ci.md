@@ -20,6 +20,7 @@ This page describes this repository's CI workflow and the rules that every workf
   Moving the macOS job to a newer Python version renames its check, so the ruleset needs the new name.
 - Coverage, which doesn't wait for the tests.
 - `create`, which builds the wheel and runs `repoutils create` from it, for a library with no features and for an app with every feature.
+  It also runs it for a Django project with `pypi-publication`.
   The new project gets repoutils from the run's commit as a Git source, and the composite actions at that commit's SHA.
   On a pull request, that commit is the pull request's head, and not the merge commit that the other jobs test, as `gh actions-lock` refuses a commit that no branch or tag of the repository has.
   So the job skips a pull request from a fork.

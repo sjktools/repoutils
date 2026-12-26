@@ -31,7 +31,9 @@ It finds the latest release before it changes anything, and exits with code `1` 
 1. It creates the directory and runs `git init -b main` in it.
 2. It writes the files of the project.
 3. It runs `uv lock`, which locks repoutils at the version that the project gets (see [Which repoutils the project uses](#which-repoutils-the-project-uses)), as the actions are at the ref of that version.
+   For a Django project, it then locks twice more, to leave out the newest releases (see [Django projects](#django-projects)).
    Then it runs `just requirements-fix`, as PyPI can have newer development tools than the lock file of repoutils.
+   For a Django project, `just requirements-fix` also sets the minimum of each Django dependency to its locked version.
 4. It runs `just actions-lock`, which writes `.github/workflows/actions.lock`.
 5. It stages every file, including any file that the global Git excludes file of the user ignores.
 6. It runs what `just ci` runs, except `lock-check`: `just sync check coverage`.
@@ -61,15 +63,47 @@ The versions of uv, just and Python, the minimums of the development tools, and 
 
 | Option | What it sets | Default |
 | --- | --- | --- |
-| `--kind` | `app` gives the project a command, with a `[project.scripts]` entry and `__main__.py`. `library` gives it neither. | `library` |
+| `--kind` | `app` gives the project a command, with a `[project.scripts]` entry and `__main__.py`. `library` gives it neither. | `library`, or `app` with `--django` |
 | `--pypi-publication` | The `pypi-publication` feature: the build, the TestPyPI and PyPI publish workflow, and the release jobs. | off |
 | `--screenshots` | The `screenshots` feature, with the placeholder script. | off |
 | `--djlint` | The `djlint` feature, which lints and formats templates with djLint. | off |
+| `--django` | A Django project (see [Django projects](#django-projects)). It implies `--kind app`, `--djlint` and `--screenshots`, and the command refuses it with `--kind library`. | off |
 | `--license` | The licence: `MIT-0`, `MIT`, `Apache-2.0` or `BSD-3-Clause`. | `MIT-0` |
 | `--description` | The one-line description in `pyproject.toml` and `README.md`. | a placeholder that the prose checks accept |
 | `--python` | The oldest Python that the project supports, such as `3.13`. It can't be older than the oldest Python that repoutils supports. | the minor version before the latest one |
 | `--owner` | The GitHub user or organization of the repository, for its links. | the user that `gh` is logged in as |
 | `--repoutils-from` | Where the project gets repoutils from: `latest` for the latest release on PyPI, or `running` for the repoutils that runs the command (see [Which repoutils the project uses](#which-repoutils-the-project-uses)). | `latest` |
+
+## Django projects
+
+With `--django`, the command makes a Django project, such as `repoutils create --django swactory`.
+The project is an app with the `djlint` and `screenshots` features, with or without `--pypi-publication`.
+`django` is not a value of `[tool.repoutils] features`, as no check needs to know that a project uses Django.
+
+The project gets these files as well as those of any app:
+
+- `manage.py`, which runs the management commands of Django, as the command of the project also does.
+- `settings.py`, `urls.py` and `wsgi.py` in the package, which gunicorn serves.
+- `api.py`, with one django-ninja endpoint, `GET /api/health`.
+- The first Django app, `<import name>.core`, with a home page and its template.
+- `tests/test_django.py`, which runs the system checks of Django with `--fail-level WARNING` and tests the endpoint and the home page, and `tests/conftest.py`.
+
+`settings.py` reads the secret key, `DEBUG` and the allowed hosts from the environment variables `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` and `DJANGO_ALLOWED_HOSTS`, so that no secret is committed.
+The tests set their own values.
+whitenoise serves the static files.
+The screenshots script is the same placeholder as for any project.
+
+The dependencies are `django`, `django-ninja`, `django-stubs-ext`, `gunicorn`, `pyjwt` and `whitenoise`, and the `dev` group gets `django-stubs` and `pytest-django`.
+mypy runs with the plugin of django-stubs.
+`just check` does not run pyright, as pyright does not understand the model and manager types of Django the way that the plugin does.
+So `[tool.repoutils.justfile] omit-dependencies` leaves `pyright` out of the `check` recipe, and `check-justfile` still passes.
+
+The first lock leaves out releases from the last seven days, to match the seven-day cooldown of Dependabot.
+After `uv lock`, the command runs `uv lock --exclude-newer` with a cutoff seven days before the current time.
+The cutoff does not apply to repoutils, or to the development tools whose minimums come from the lock file of repoutils, or to the packages that they need.
+The Dependabot jobs of repoutils already waited for those versions, and the cutoff could put them below their minimums.
+The command then runs `uv lock` again without the cutoff, which keeps the versions, so that `uv.lock` does not record it.
+After that, the cooldown of Dependabot keeps new releases out.
 
 ## Which repoutils the project uses
 

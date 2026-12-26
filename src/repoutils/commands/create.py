@@ -19,6 +19,10 @@ depends on the repoutils that runs the command instead: a release from PyPI, a
 dev build from TestPyPI, a build of a commit from that commit in Git, or a
 checkout with uncommitted changes from its path. The templates always come from
 the running repoutils, so the command warns when that isn't the release.
+
+With `--django`, the project is a Django app with the djlint and screenshots
+features, and its first lock leaves out releases from the last seven days, as
+Dependabot's cooldown does after that.
 """
 
 import argparse
@@ -28,13 +32,17 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.error
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from repoutils import build_info, justfile_standard, pypi_provenance, release_versions, skeleton
 from repoutils.checkout import git_env
+from repoutils.commands.requirements_min_versions import normalize_package_name
 from repoutils.docstrings import summary
 
 # Runs a command in a directory, capturing its output if capture is true, or
@@ -52,6 +60,9 @@ _HIDDEN = ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 _AFTER_COMMIT = ("build", "smoke")
 _SKIPPED = ("lock-check",)
 _VERSION_RE = re.compile(r"\b(\d+(?:\.\d+)+)\b")
+# How old a release must be for a Django project's first lock, as Dependabot's
+# cooldown (in .github/dependabot.yml) then keeps it.
+COOLDOWN = timedelta(days=7)
 # Where the project gets repoutils from: the latest release on PyPI, or the
 # repoutils that runs the command.
 LATEST = "latest"
@@ -77,7 +88,8 @@ class Request:
     """What the command line asks for, but the project's name, which is the directory's."""
 
     directory: Path
-    kind: str = skeleton.LIBRARY
+    # The kind, or None for an app if django is true and a library if not.
+    kind: str | None = None
     features: frozenset[str] = frozenset()
     license: str = skeleton.DEFAULT_LICENSE
     description: str = skeleton.DESCRIPTION
@@ -86,6 +98,8 @@ class Request:
     # The GitHub user or organization, or None for gh's user.
     owner: str | None = None
     repoutils_from: str = LATEST
+    # Whether to make a Django project, which is an app with skeleton.DJANGO_FEATURES.
+    django: bool = False
 
 
 def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
@@ -233,8 +247,53 @@ def _step(runner: Runner, args: list[str], directory: Path) -> None:
         raise CreateError(f"`{shlex.join(args)}` failed with exit code {code}")
 
 
-def build(directory: Path, options: skeleton.Options, rendered: dict[str, str], runner: Runner) -> None:
-    """Make the project in directory, which mustn't exist, and commit it on main."""
+def dependency_closure(lock: str, roots: Iterable[str]) -> set[str]:
+    """The packages in the uv.lock text lock that roots need, roots included,
+    by their normalized names, following every extra."""
+    packages: dict[str, dict[str, Any]] = {
+        normalize_package_name(package["name"]): package for package in tomllib.loads(lock).get("package", [])
+    }
+    found: set[str] = set()
+    pending = [normalize_package_name(root) for root in roots]
+    while pending:
+        name = pending.pop()
+        if name in found or name not in packages:
+            continue
+        found.add(name)
+        package = packages[name]
+        dependencies: list[dict[str, Any]] = list(package.get("dependencies", []))
+        for extra in package.get("optional-dependencies", {}).values():
+            dependencies += extra
+        pending += [normalize_package_name(dependency["name"]) for dependency in dependencies]
+    return found
+
+
+def cooldown_lock(lock: str, now: datetime) -> list[str]:
+    """The `uv lock` that leaves out releases uploaded in the COOLDOWN before
+    now, given the project's lock without that.
+
+    The cutoff doesn't apply to repoutils, which the project's actions need at
+    its version, or to the dev tools whose minimums come from repoutils' own
+    lock and what they need: repoutils' own Dependabot has already waited for
+    them, and the cutoff could put them under those minimums.
+    """
+    stamp = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (now - COOLDOWN).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    args = ["uv", "lock", "--exclude-newer", cutoff]
+    for package in sorted(dependency_closure(lock, ("repoutils", *skeleton.DEV_PACKAGES))):
+        args += ["--exclude-newer-package", f"{package}={stamp}"]
+    return args
+
+
+def build(
+    directory: Path,
+    options: skeleton.Options,
+    rendered: dict[str, str],
+    runner: Runner,
+    now: datetime | None = None,
+) -> None:
+    """Make the project in directory, which mustn't exist, and commit it on
+    main, with now (default: the time) as the time for a Django project's cooldown."""
     before, after = ci_recipes(options.features)
     directory.mkdir()
     _step(runner, ["git", "init", "-q", "-b", "main"], directory)
@@ -246,6 +305,12 @@ def build(directory: Path, options: skeleton.Options, rendered: dict[str, str], 
     # The actions are at this version's ref, so lock it rather than a newer one
     # that the project's `>=` minimum allows.
     _step(runner, ["uv", "lock", "--upgrade-package", f"repoutils=={version}"], directory)
+    if options.django:
+        lock = (directory / "uv.lock").read_text(encoding="utf-8")
+        _step(runner, cooldown_lock(lock, datetime.now(UTC) if now is None else now), directory)
+        # uv.lock records the cutoff, which Dependabot's cooldown replaces, so
+        # lock again without it. uv keeps the locked versions.
+        _step(runner, ["uv", "lock"], directory)
     # PyPI may have newer dev tools than repoutils' own lock, whose minimums
     # the template has, and requirements-check fails until they move.
     _step(runner, ["just", "requirements-fix"], directory)
@@ -339,7 +404,12 @@ def resolve(directory: Path) -> Path:
     return directory.parent.resolve() / directory.name
 
 
-def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
+def main(
+    request: Request,
+    runner: Runner = _run,
+    info: build_info.BuildInfo | None = None,
+    now: datetime | None = None,
+) -> int:
     try:
         directory = resolve(request.directory)
         check_directory(directory)
@@ -359,13 +429,14 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
             name=directory.name,
             owner=owner,
             repoutils=repoutils,
-            kind=request.kind,
-            features=request.features,
+            kind=request.kind or (skeleton.APP if request.django else skeleton.LIBRARY),
+            features=request.features | (skeleton.DJANGO_FEATURES if request.django else frozenset()),
             license=request.license,
             description=request.description,
             python=request.python,
             author_name=author_name,
             author_email=author_email,
+            django=request.django,
         )
         rendered = skeleton.render(options, pins)
     except (CreateError, ValueError) as error:
@@ -374,7 +445,7 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
     if note is not None:
         print(f"repoutils create: warning: {note}", file=sys.stderr)
     try:
-        build(directory, options, rendered, runner)
+        build(directory, options, rendered, runner, now)
     except CommittedError as error:
         print(f"repoutils create: {error}", file=sys.stderr)
         return 1
@@ -405,8 +476,8 @@ def run(argv: Sequence[str]) -> int:
     parser.add_argument(
         "--kind",
         choices=skeleton.KINDS,
-        default=skeleton.LIBRARY,
-        help="an app has a command, in [project.scripts] and __main__.py (default: %(default)s)",
+        help=f"an app has a command, in [project.scripts] and __main__.py (default: {skeleton.LIBRARY}, or with"
+        f" --django, {skeleton.APP})",
     )
     for feature, text in (
         (skeleton.PYPI_PUBLICATION, "build the project, and publish it to TestPyPI and PyPI"),
@@ -414,6 +485,12 @@ def run(argv: Sequence[str]) -> int:
         (skeleton.DJLINT, "lint and format templates with djLint"),
     ):
         parser.add_argument(f"--{feature}", action="store_true", help=f"{text} (the {feature} feature)")
+    parser.add_argument(
+        "--django",
+        action="store_true",
+        help=f"make a Django project, which is an {skeleton.APP} with the"
+        f" {' and '.join(sorted(skeleton.DJANGO_FEATURES))} features",
+    )
     parser.add_argument(
         "--license", choices=skeleton.LICENSES, default=skeleton.DEFAULT_LICENSE, help="(default: %(default)s)"
     )
@@ -434,6 +511,8 @@ def run(argv: Sequence[str]) -> int:
         " (default: %(default)s; the templates always come from the running repoutils)",
     )
     args = parser.parse_args(argv)
+    if args.django and args.kind not in (None, skeleton.APP):
+        parser.error(f"--django makes an {skeleton.APP}, so it can't have --kind {args.kind}")
     features = frozenset(feature for feature in skeleton.FEATURES if getattr(args, feature.replace("-", "_")))
     return main(
         Request(
@@ -445,5 +524,6 @@ def run(argv: Sequence[str]) -> int:
             args.python,
             args.owner,
             args.repoutils_from,
+            args.django,
         )
     )

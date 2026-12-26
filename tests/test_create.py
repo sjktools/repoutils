@@ -3,10 +3,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.error
 from collections.abc import Callable
+from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
+from typing import override
 
 import pytest
 
@@ -543,3 +546,148 @@ def test_runs_nothing_that_isnt_installed(
     assert runner.calls == []
     err = capsys.readouterr().err
     assert all(f"{tool} isn't installed" in err for tool in ("git", "uv", "just", "gh"))
+
+
+# A uv.lock in which repoutils and a dev tool need one package, and Django another.
+LOCK = """\
+version = 1
+
+[[package]]
+name = "repoutils"
+version = "1.2.3"
+
+[[package]]
+name = "pylint"
+version = "4.0.0"
+dependencies = [{ name = "astroid" }]
+
+[[package]]
+name = "astroid"
+version = "4.0.0"
+
+[[package]]
+name = "pytest-cov"
+version = "7.0.0"
+dependencies = [{ name = "pytest" }]
+
+[[package]]
+name = "pytest"
+version = "9.0.0"
+
+[package.optional-dependencies]
+dev = [{ name = "Pygments" }]
+
+[[package]]
+name = "pygments"
+version = "2.0.0"
+
+[[package]]
+name = "django"
+version = "6.0.0"
+dependencies = [{ name = "asgiref" }, { name = "sqlparse" }]
+
+[[package]]
+name = "asgiref"
+version = "3.0.0"
+
+[[package]]
+name = "sqlparse"
+version = "0.5.0"
+
+[[package]]
+name = "pytest-django"
+version = "4.0.0"
+dependencies = [{ name = "pytest" }]
+"""
+NOW = datetime(2026, 12, 26, 1, 2, 3, tzinfo=UTC)
+
+
+def test_dependency_closure_follows_dependencies_and_extras() -> None:
+    assert create.dependency_closure(LOCK, ["PyLint", "pytest_cov", "missing"]) == {
+        "pylint",
+        "astroid",
+        "pytest-cov",
+        "pytest",
+        "pygments",
+    }
+
+
+def test_the_cooldown_lock_leaves_out_the_last_seven_days_but_for_repoutils_and_its_dev_tools() -> None:
+    args = create.cooldown_lock(LOCK, NOW)
+    # A release after the cutoff is left out, which uv does for every package
+    # but those with their own date.
+    assert args[:4] == ["uv", "lock", "--exclude-newer", "2026-12-19T01:02:03Z"]
+    exempt = {value.split("=")[0]: value.split("=")[1] for value in args[5::2]}
+    assert set(args[4::2]) == {"--exclude-newer-package"}
+    assert exempt == dict.fromkeys(
+        ["astroid", "pygments", "pylint", "pytest", "pytest-cov", "repoutils"], "2026-12-26T01:02:03Z"
+    )
+    # Django and what it alone needs get the cutoff.
+    assert not {"django", "asgiref", "sqlparse", "pytest-django"} & set(exempt)
+
+
+class LockingRunner(Runner):
+    """A Runner whose `uv lock` writes LOCK."""
+
+    @override
+    def __call__(self, args: list[str], cwd: Path, capture: bool) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["uv", "lock"]:
+            (cwd / "uv.lock").write_text(LOCK, encoding="utf-8")
+        return super().__call__(args, cwd, capture)
+
+
+def test_a_django_project_locks_with_the_cooldown_then_without_it(tmp_path: Path) -> None:
+    runner = LockingRunner()
+    directory = tmp_path / "swactory"
+    assert create.main(Request(directory, django=True), runner, RELEASE, NOW) == 0
+    locks = [args for args in runner.steps if args[:2] == ["uv", "lock"]]
+    assert locks == [
+        ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"],
+        create.cooldown_lock(LOCK, NOW),
+        ["uv", "lock"],
+    ]
+    assert runner.steps.index(locks[-1]) < runner.steps.index(["just", "requirements-fix"])
+    pyproject = tomllib.loads((directory / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["scripts"] == {"swactory": "swactory.cli:main"}
+    assert pyproject["tool"]["repoutils"]["features"] == ["screenshots", "djlint"]
+    assert (directory / "src" / "swactory" / "core" / "apps.py").is_file()
+    assert (directory / "manage.py").is_file()
+
+
+def test_other_projects_lock_once(tmp_path: Path) -> None:
+    runner = Runner()
+    assert create.main(Request(tmp_path / "lib"), runner, RELEASE, NOW) == 0
+    assert [args for args in runner.steps if args[:2] == ["uv", "lock"]] == [
+        ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"]
+    ]
+
+
+def test_a_django_library_is_refused_before_any_change(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = Runner()
+    directory = tmp_path / "swactory"
+    assert create.main(Request(directory, kind="library", django=True), runner, RELEASE) == 1
+    assert "a Django project must be an app" in capsys.readouterr().err
+    assert not directory.exists()
+    assert runner.steps == []
+
+
+def test_command_line_django(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    requests: list[Request] = []
+
+    def main(request: Request) -> int:
+        requests.append(request)
+        return 0
+
+    monkeypatch.setattr(create, "main", main)
+    assert cli.main(["create", "--django", str(tmp_path / "p")]) == 0
+    assert cli.main(["create", "--django", "--kind", "app", "--pypi-publication", str(tmp_path / "q")]) == 0
+    assert requests == [
+        Request(tmp_path / "p", django=True),
+        Request(tmp_path / "q", "app", frozenset({"pypi-publication"}), django=True),
+    ]
+    with pytest.raises(SystemExit):
+        cli.main(["create", "--django", "--kind", "library", str(tmp_path / "r")])
+    assert "--django makes an app, so it can't have --kind library" in capsys.readouterr().err
+    assert not (tmp_path / "r").exists()

@@ -98,6 +98,56 @@ def test_a_new_project_passes_the_offline_checks(
     assert ("scripts" in pyproject["project"]) == (kind == APP)
 
 
+DJANGO = Options(
+    "new-project", "owner", RELEASE, kind=APP, features=skeleton.DJANGO_FEATURES | {"pypi-publication"}, django=True
+)
+
+
+def test_a_django_project_passes_the_offline_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rendered = make(tmp_path, DJANGO)
+    monkeypatch.chdir(tmp_path)
+    checks = [*OFFLINE_CHECKS, ["check-screenshots-dir"]]
+    if JUST is not None:
+        checks.append(["check-justfile", "--just", JUST])
+    failed = [" ".join(check) for check in checks if cli.main(check) != 0]
+    assert failed == []
+    pyproject = tomllib.loads(rendered["pyproject.toml"])
+    # django is no feature, as no check needs to know a project uses Django.
+    assert pyproject["tool"]["repoutils"]["features"] == ["pypi-publication", "screenshots", "djlint"]
+    assert pyproject["project"]["dependencies"] == [f"{package}>=0" for package in skeleton.DJANGO_DEPENDENCIES]
+    assert pyproject["dependency-groups"]["dev"][-2:] == ["django-stubs>=0", "pytest-django>=0"]
+    assert pyproject["tool"]["mypy"]["plugins"] == ["mypy_django_plugin.main"]
+    assert pyproject["tool"]["django-stubs"] == {"django_settings_module": "new_project.settings"}
+    assert pyproject["tool"]["pytest"]["ini_options"]["DJANGO_SETTINGS_MODULE"] == "new_project.settings"
+    assert pyproject["tool"]["repoutils"]["justfile"] == {"omit-dependencies": {"check": ["pyright"]}}
+    assert pyproject["tool"]["djlint"]["profile"] == "django"
+    check = rendered["justfile"].split("\ncheck: ")[1].split("\n")[0].split()
+    assert "mypy" in check
+    assert "pyright" not in check
+    assert "\npyright:\n" in rendered["justfile"]
+    for path in skeleton.DJANGO_FILES:
+        assert path.replace("src/module/", "src/new_project/") in rendered
+    assert "tests/test_module.py" not in rendered
+    assert "greeting" not in rendered["src/new_project/__init__.py"]
+    assert "execute_from_command_line" in rendered["src/new_project/cli.py"]
+    assert '"new_project.core",' in rendered["src/new_project/settings.py"]
+    assert 'name = "new_project.core"' in rendered["src/new_project/core/apps.py"]
+    # No secret is committed.
+    assert 'SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")' in rendered["src/new_project/settings.py"]
+
+
+def test_other_projects_have_no_django() -> None:
+    rendered = render(Options("new-project", "owner", RELEASE, kind=APP, features=frozenset(skeleton.FEATURES)))
+    text = "".join(rendered.values())
+    assert "django" not in text.lower().replace("djlint", "")
+    assert "pyright" in rendered["justfile"].split("\ncheck: ")[1].split("\n")[0]
+
+
+def test_the_django_home_page_escapes_the_description() -> None:
+    rendered = render(dataclasses.replace(DJANGO, description="Fish & <chips>."), read_pins(ROOT))
+    assert "<p>Fish &amp; &lt;chips&gt;.</p>" in rendered["src/new_project/core/templates/core/index.html"]
+
+
 @pytest.mark.skipif(JUST is None, reason="needs just")
 @pytest.mark.parametrize("features", FEATURE_SETS, ids=lambda features: "+".join(sorted(features)) or "none")
 def test_the_justfile_is_formatted(tmp_path: Path, features: frozenset[str]) -> None:
@@ -303,6 +353,8 @@ def options(**changes: Any) -> Options:
         (options(python=16), "oldest Python"),
         (options(author_name="A. Person"), "both"),
         (options(description='A "quoted" word.'), "double quote"),
+        (options(django=True, features=skeleton.DJANGO_FEATURES), "a Django project must be an app"),
+        (options(django=True, kind=APP, features=frozenset({"djlint"})), "a Django project must be an app"),
     ],
 )
 def test_bad_options_are_refused(bad: Options, message: str) -> None:

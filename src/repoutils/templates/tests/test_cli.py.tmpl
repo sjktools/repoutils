@@ -1,6 +1,14 @@
 import pytest
 
 from @module@.cli import main
+# @if django
+
+
+def test_main_runs_a_management_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check"]) == 0
+    assert "System check identified no issues" in capsys.readouterr().out
+# @endif
+# @if !django
 
 
 def test_main_greets(capsys: pytest.CaptureFixture[str]) -> None:
@@ -11,3 +19,4 @@ def test_main_greets(capsys: pytest.CaptureFixture[str]) -> None:
 def test_main_greets_the_world_by_default(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 0
     assert capsys.readouterr().out == "Hello, world!\n"
+# @endif

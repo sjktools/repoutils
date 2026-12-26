@@ -4,8 +4,8 @@ The files come from the templates in ``templates/``, which have a ``.tmpl``
 suffix so that this repository's own checks don't read them as Markdown, YAML
 or Python. A template's lines between ``# @if <flag>`` (or ``# @if !<flag>``)
 and ``# @endif`` stay only if the project has the flag (or lacks it). The flags
-are the project's features, its kind (``app`` or ``library``) and ``author``
-if it has one. ``@name@`` stands for a value, such as ``@module@`` for the
+are the project's features, its kind (``app`` or ``library``), ``django``
+for a Django project and ``author`` if it has one. ``@name@`` stands for a value, such as ``@module@`` for the
 import name, and a line that is only a value that is empty is dropped. A
 ``uses: <action>@@ref@`` line in a workflow gets the ref: for repoutils' own
 actions, the ref of the repoutils that the project depends on, and for any
@@ -24,6 +24,7 @@ pins of the repoutils that made it, which Bump uv, Bump just and Dependabot
 keep current in repoutils.
 """
 
+import html
 import keyword
 import re
 import tomllib
@@ -47,6 +48,19 @@ FEATURES = (PYPI_PUBLICATION, SCREENSHOTS, DJLINT)
 APP = "app"
 LIBRARY = "library"
 KINDS = (APP, LIBRARY)
+# A Django project, which `create --django` makes. It's no `[tool.repoutils]
+# features` value, as no check needs to know a project uses Django.
+DJANGO = "django"
+# The features a Django project has, as well as being an app.
+DJANGO_FEATURES = frozenset({SCREENSHOTS, DJLINT})
+# A Django project's runtime dependencies, and the dev group's packages for
+# Django. Each starts at `>=0`, which `just requirements-fix` moves to the
+# version the first lock locks.
+DJANGO_DEPENDENCIES = ("django", "django-ninja", "django-stubs-ext", "gunicorn", "pyjwt", "whitenoise")
+DJANGO_DEV_PACKAGES = ("django-stubs", "pytest-django")
+# The check recipe's dependency a Django project leaves out: pyright doesn't
+# understand Django's model and manager types the way django-stubs' mypy plugin does.
+DJANGO_OMIT_DEPENDENCIES = {"check": frozenset({"pyright"})}
 LICENSES = ("MIT-0", "MIT", "Apache-2.0", "BSD-3-Clause")
 DEFAULT_LICENSE = "MIT-0"
 # A description that the prose checks accept, until the project has its own.
@@ -96,6 +110,21 @@ check-release version index="https://pypi.org/simple/":
     {{ repoutils }} check-install --version "$1" --index "$2"
 """,
 }
+# A Django project's own files, by their path in the project (with `module`
+# for the import name) and in templates/django/.
+DJANGO_FILES = (
+    "manage.py",
+    "src/module/settings.py",
+    "src/module/urls.py",
+    "src/module/wsgi.py",
+    "src/module/api.py",
+    "src/module/core/__init__.py",
+    "src/module/core/apps.py",
+    "src/module/core/views.py",
+    "src/module/core/templates/core/index.html",
+    "tests/conftest.py",
+    "tests/test_django.py",
+)
 # The file that CLAUDE.md links to, and where write() copies it instead if it can't make the link.
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
@@ -255,6 +284,8 @@ class Options:
     author_email: str | None = None
     # The year in the licence's copyright line.
     year: int = field(default_factory=lambda: date.today().year)
+    # Whether it's a Django project, which must be an app with DJANGO_FEATURES.
+    django: bool = False
 
 
 def _template(path: str) -> str:
@@ -305,8 +336,15 @@ def _value(values: dict[str, str], key: str) -> str:
         raise ValueError(f"a template has @{key}@, which has no value") from None
 
 
-def justfile(features: frozenset[str], just: str, default_branch: str = "main") -> str:
-    """The standard justfile for a project with features, which needs just."""
+def justfile(
+    features: frozenset[str],
+    just: str,
+    default_branch: str = "main",
+    omit_dependencies: dict[str, frozenset[str]] | None = None,
+) -> str:
+    """The standard justfile for a project with features, which needs just,
+    without the aggregate recipes' dependencies in omit_dependencies."""
+    omit = omit_dependencies or {}
     included = [recipe for recipe in justfile_standard.RECIPES if recipe.feature is None or recipe.feature in features]
     names = {recipe.name for recipe in included}
     parts = [
@@ -321,7 +359,10 @@ def justfile(features: frozenset[str], just: str, default_branch: str = "main") 
         text = recipe.text.replace(justfile_standard.BASE, f"'origin/{default_branch}'")
         if recipe.aggregate:
             calls = dict(recipe.calls)
-            dependencies = " ".join(calls.get(name, name) for name in recipe.dependencies if name in names)
+            omitted = omit.get(recipe.name, frozenset())
+            dependencies = " ".join(
+                calls.get(name, name) for name in recipe.dependencies if name in names and name not in omitted
+            )
             text += f"{recipe.name}{recipe.parameters}: {dependencies}\n"
         parts.append(text)
     return "\n".join(parts)
@@ -355,16 +396,27 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         )
     if (options.author_name is None) != (options.author_email is None):
         raise ValueError("give both the author's name and email, or neither")
+    if options.django and (options.kind != APP or not DJANGO_FEATURES <= options.features):
+        raise ValueError(f"a Django project must be an {APP} with {', '.join(sorted(DJANGO_FEATURES))}")
     if '"' in options.description or "\\" in options.description or "\n" in options.description:
         raise ValueError("the description can't have a double quote, a backslash or a line break")
 
-    flags = options.features | {options.kind} | ({"author"} if options.author_name else set())
+    flags = (
+        options.features
+        | {options.kind}
+        | ({"author"} if options.author_name else set())
+        | ({DJANGO} if options.django else set())
+    )
     dev = list(pins.dev) + ([DJLINT] if DJLINT in options.features else [])
+    dependencies = DJANGO_DEPENDENCIES if options.django else ()
+    if options.django:
+        dev += [f"{package}>=0" for package in DJANGO_DEV_PACKAGES]
     values = {
         "name": options.name,
         "module": module,
         "owner": options.owner,
         "description": options.description,
+        "description-html": html.escape(options.description),
         "license": options.license,
         "author-name-toml": config.toml_string(options.author_name or ""),
         "author-email-toml": config.toml_string(options.author_email or ""),
@@ -381,6 +433,7 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         "repoutils-build-requirement": options.repoutils.build_requirement,
         "uv-sources": options.repoutils.uv_sources(),
         "dev-dependencies": "\n".join(f'    "{entry}",' for entry in dev),
+        "dependencies": "\n".join(f'    "{package}>=0",' for package in dependencies),
     }
 
     def ref(action: str) -> str:
@@ -399,8 +452,11 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         ".gitignore": "gitignore.tmpl",
         ".github/dependabot.yml": "github/dependabot.yml.tmpl",
         f"src/{module}/__init__.py": "src/module/__init__.py.tmpl",
-        "tests/test_module.py": "tests/test_module.py.tmpl",
     }
+    if options.django:
+        templates |= {path.replace("src/module/", f"src/{module}/"): f"django/{path}.tmpl" for path in DJANGO_FILES}
+    else:
+        templates["tests/test_module.py"] = "tests/test_module.py.tmpl"
     if options.kind == APP:
         templates[f"src/{module}/cli.py"] = "src/module/cli.py.tmpl"
         templates[f"src/{module}/__main__.py"] = "src/module/__main__.py.tmpl"
@@ -419,7 +475,9 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
     rendered[".python-version"] = f"3.{python}\n"
     rendered[justfile_standard.IGNORE_REVS] = ""
     rendered[workflows_standard.JACTIONLINT_FILE.as_posix()] = workflows_standard.JACTIONLINT
-    rendered["justfile"] = justfile(options.features, pins.just)
+    rendered["justfile"] = justfile(
+        options.features, pins.just, omit_dependencies=DJANGO_OMIT_DEPENDENCIES if options.django else None
+    )
     return rendered
 
 

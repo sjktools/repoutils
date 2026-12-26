@@ -167,11 +167,11 @@ jobs:
           python3 -m repoutils autofix merge --help
 
   # Runs `repoutils create` from this commit's wheel, end to end, for a library
-  # with no features and an app with every feature. With `--repoutils-from
-  # running`, the project it makes gets repoutils from this commit as a git
-  # source, with the composite actions at this commit's SHA, rather than the
-  # latest release, and its `just check` checks the templates against
-  # this commit's standards: a PR that changes a standard and its template
+  # with no features, an app with every feature and a Django project. With
+  # `--repoutils-from running`, the project it makes gets repoutils from this
+  # commit as a git source, with the composite actions at this commit's SHA,
+  # rather than the latest release, and its `just check` checks the templates
+  # against this commit's standards: a PR that changes a standard and its template
   # together passes. create runs `uv lock`, `just actions-lock`, `just sync
   # check coverage` and, with pypi-publication, `just build smoke` in the new
   # project, so the job needs PyPI and GitHub.
@@ -191,6 +191,8 @@ jobs:
             options: --kind library
           - name: demo-app
             options: --kind app --pypi-publication --screenshots --djlint
+          - name: demo-django
+            options: --django --pypi-publication
     runs-on: ubuntu-latest
     permissions:
       contents: read

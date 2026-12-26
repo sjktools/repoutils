@@ -21,6 +21,7 @@ _BUILT_IN = "GITHUB_TOKEN"
 # A workflow's top-level jobs key, and a key (such as a job's id) that starts a block.
 _JOBS_RE = re.compile(r"jobs\s*:\s*")
 _BLOCK_KEY_RE = re.compile(r"(['\"]?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:(?:\s+(.*))?")
+_FETCH_ALL_RE = re.compile(r"""(['"]?)fetch-depth\1\s*:\s*(['"]?)0\2""")
 # A value's leading anchors (&name) and tags (!tag), which don't make it a flow mapping.
 _ANCHORS_AND_TAGS_RE = re.compile(r"^(?:[&!]\S*\s*)+")
 # A job's environment key, with its value if it's on the same line.
@@ -144,6 +145,8 @@ class Job:
     job_level_uses: frozenset[tuple[str, str]] = frozenset()
     # Whether it's written on one line, as a flow mapping, which this module can't read.
     flow: bool = False
+    # Whether a step sets `fetch-depth: 0`, so that its checkout has the full history.
+    full_history: bool = False
 
     @property
     def job_level_variables(self) -> frozenset[str]:
@@ -276,6 +279,7 @@ def jobs(file: str, lines: Sequence[str]) -> list[Job]:
                 (key, name) for key, lines in _job_level_lines(body[1:]).items() for name in uses(lines, VARS)
             ),
             flow,
+            any(_FETCH_ALL_RE.fullmatch(line.strip()) for line in body),
         )
         for job_id, body, flow in bodies
     ]

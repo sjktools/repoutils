@@ -65,7 +65,6 @@ def test_stale_leaves_the_current_tag(root: Path) -> None:
     [
         ("main", "uses u/up/.github/actions/y@main, which bump can't move, as main isn't a release tag"),
         ("v1.x", "as v1.x isn't a release tag of the form vX.Y.Z"),
-        ("a" * 40, "isn't a release tag"),
         ("v1", "as v1 isn't a release tag"),
         ("v0.3", "as v0.3 isn't a release tag"),
         ("v0.5.0", "uses u/up/.github/actions/y@v0.5.0, newer than 0.4.0, and bump never lowers a ref"),

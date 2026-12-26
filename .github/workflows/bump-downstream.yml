@@ -141,6 +141,8 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # All the history and tags, so bump can tell whether the release contains a pin's commit.
+          fetch-depth: 0
           sparse-checkout: |
             /.github/actions/downstream-bump/
             /.github/actions/install-gh-actions-lock/
@@ -175,6 +177,8 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # All the history and tags, so bump can tell whether the release contains a pin's commit.
+          fetch-depth: 0
           sparse-checkout: |
             /.github/actions/downstream-push/
             /.github/actions/install-gh-actions-lock/

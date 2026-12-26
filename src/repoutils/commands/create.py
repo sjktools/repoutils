@@ -290,9 +290,9 @@ def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
             f"Add {repository}'s publish-pypi.yml as a trusted publisher of {options.name}, with the environment"
             " pypi on PyPI, and testpypi on TestPyPI."
         )
-    # `downstream bump` moves a project from one release to the next, so it
-    # can't start from a dev build, a commit or a path.
-    if options.repoutils.kind == "pypi":
+    # `downstream bump` moves a project to a release, from a release, or from a
+    # dev build or a commit that the release contains, but never from a path.
+    if options.repoutils.kind != "path":
         steps.append(
             f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
             " so that its releases open pull requests that bump the project."
@@ -317,8 +317,8 @@ def source_note(source: skeleton.RepoutilsSource) -> str | None:
         )
     if source.kind != "pypi":
         return (
-            f"The project gets repoutils {source.version} from {source.kind}, not a release, so"
-            " `downstream bump` can't move it to the next release until its pins are at a release."
+            f"The project gets repoutils {source.version} from {source.kind}, not a release."
+            f" `downstream bump` moves it to the first release whose tag contains {source.commit}."
         )
     return None
 

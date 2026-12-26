@@ -210,11 +210,9 @@ def prerequisites(runner: Runner, cwd: Path, pins: skeleton.Pins) -> tuple[str, 
 
 
 def check_directory(directory: Path) -> None:
-    """Raise CreateError unless directory doesn't exist and its parent does."""
+    """Raise CreateError if directory exists."""
     if os.path.lexists(directory):
         raise CreateError(f"{directory} already exists")
-    if not directory.parent.is_dir():
-        raise CreateError(f"{directory.parent} isn't a directory")
 
 
 def ci_recipes(features: frozenset[str]) -> tuple[list[str], list[str]]:
@@ -299,6 +297,14 @@ def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
             f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
             " so that its releases open pull requests that bump the project."
         )
+    # Last, as the release needs the deploy key, the environments and the
+    # trusted publishers.
+    if skeleton.PYPI_PUBLICATION in options.features:
+        steps.append(
+            "main stays unreleased at version 0.0.0, which the release job skips, until the first version bump."
+            " To make the first release, run the Bump Version workflow (patch gives 0.0.1, and minor 0.1.0),"
+            " and merge its pull request, which tags the version and publishes it."
+        )
     return [f"{number}. {step}" for number, step in enumerate(steps, 1)]
 
 
@@ -317,9 +323,25 @@ def source_note(source: skeleton.RepoutilsSource) -> str | None:
     return None
 
 
+def resolve(directory: Path) -> Path:
+    """The directory's real absolute path, with no `..` or links in its parent.
+
+    The directory doesn't exist yet, so this resolves its parent and joins its
+    name. Unlike `os.path.normpath`, resolving can't take `..` after a link to
+    the wrong place. Raise CreateError unless the parent is a directory, before
+    resolving, which would drop a missing directory or a file followed by `..`.
+    """
+    directory = directory.absolute()
+    if not directory.parent.is_dir():
+        raise CreateError(f"{directory.parent} isn't a directory")
+    if directory.name == "..":
+        return directory.resolve()
+    return directory.parent.resolve() / directory.name
+
+
 def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
-    directory = request.directory.absolute()
     try:
+        directory = resolve(request.directory)
         check_directory(directory)
         skeleton.module_name(directory.name)
         pins = skeleton.read_pins()

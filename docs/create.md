@@ -43,7 +43,7 @@ It never creates the GitHub repository and never changes settings on GitHub.
 
 ## What it writes
 
-- `pyproject.toml` with the `repoutils` and `dev` dependency groups and the build hooks.
+- `pyproject.toml` at version `0.0.0`, which means that the project is not released yet, with the `repoutils` and `dev` dependency groups and the build hooks.
   Its `[tool.repoutils]` tables give the features and labels, the secrets and variables that the workflows use, and the GitHub settings.
 - `justfile`, with the standard recipes for the features (see [Checks](checks.md)).
 - The standard workflows for the features in `.github/workflows/`, with `actions.lock`, `.github/dependabot.yml` and `.github/jactionlint.yaml`.
@@ -95,3 +95,6 @@ The command prints the steps for GitHub, in this order:
 4. With `pypi-publication`, add `publish-pypi.yml` of the repository as a trusted publisher of the project on PyPI with the `pypi` environment.
    Add it on TestPyPI too, with the `testpypi` environment.
 5. For a project from a release, ask the maintainers of repoutils to add the repository to its `DOWNSTREAM_REPOS` variable, so that each release of repoutils opens a pull request that bumps the project (see [Bumping downstream projects after a release](downstream.md)).
+6. With `pypi-publication`, run the Bump Version workflow to make the first release, and merge its pull request.
+   `main` stays unreleased until then, as the project starts at version `0.0.0` (see [Unreleased projects](releasing.md#unreleased-projects)).
+   This step comes last, as the release needs the deploy key, the environments and the trusted publishers.

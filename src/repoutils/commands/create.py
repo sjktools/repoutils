@@ -234,6 +234,14 @@ def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
             f"Ask the maintainers of {skeleton.REPOSITORY} to add {repository} to its DOWNSTREAM_REPOS variable,"
             " so that its releases open pull requests that bump the project."
         )
+    # Last, as the release needs the deploy key, the environments and the
+    # trusted publishers.
+    if skeleton.PYPI_PUBLICATION in options.features:
+        steps.append(
+            "main stays unreleased at version 0.0.0, which the release job skips, until the first version bump."
+            " To make the first release, run the Bump Version workflow (patch gives 0.0.1, and minor 0.1.0),"
+            " and merge its pull request, which tags the version and publishes it."
+        )
     return [f"{number}. {step}" for number, step in enumerate(steps, 1)]
 
 

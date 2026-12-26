@@ -109,10 +109,30 @@ Each subcommand does nothing if its work is already done, so a rerun of a failed
 - `release` does nothing if the release exists, and fails if the tag is not on GitHub.
   Otherwise, it creates the release, with notes that GitHub generates.
   The token needs the Contents `write` permission.
+- At version `0.0.0`, `push` and `release` do nothing, and `push` needs no deploy key (see [Unreleased projects](#unreleased-projects)).
 
 A push with a deploy key starts workflow runs, so the tag can trigger a workflow that publishes the release.
 Keep the deploy key in an environment that only the default branch can deploy to.
 A tag ruleset that lets only a deploy key create `v*` tags, and lets nobody update or delete them, then stops any other branch or token from tagging a release (see [Rulesets](github-settings.md#rulesets) and [Deploy keys](github-settings.md#deploy-keys)).
+
+## Unreleased projects
+
+Version `0.0.0` means that the project is not released yet, and `repoutils create` starts every project at that version.
+So the release job can run on each push of the default branch before the project has a deploy key, and no push releases the project by accident.
+
+- At `0.0.0`, `release-tag push` and `release-tag release` print that the project is not released yet, and exit `0` without tagging or releasing anything.
+  `push` checks the version before it reads `$RELEASE_DEPLOY_KEY`, so the key can be empty.
+- At `0.0.0`, both fail if the repository has a `v*` tag, so that a released project that is set back to `0.0.0` does not stop releasing without a word.
+  `push` looks for the tag in the checkout, and `release` looks for it on GitHub.
+- The `build-dist` action refuses the tag `v0.0.0`, so a push of that tag by hand publishes nothing.
+- A dev build from `0.0.0`, such as a Publish run that someone starts by hand, gets the version `0.0.1.dev<number>`.
+
+To make the first release, bump the version, for example with the Bump Version workflow.
+A `patch` bump gives `0.0.1`, and a `minor` bump gives `0.1.0`.
+Once the pull request of the bump merges, the release job tags the version and the tag publishes it, as for every later release.
+
+GitHub creates the environment of the release job the first time that the job runs, even at `0.0.0`.
+That environment has no branch rule until `repoutils environments ensure` sets one, for example through `just github-settings-ensure`.
 
 ## Building the distributions
 
@@ -143,6 +163,7 @@ The action takes these steps:
    It uses no cache, so that nothing in a cache entry can reach what the job publishes.
 2. For a push of a tag, it fails unless the tag is `v<version>`, with the version from `pyproject.toml`.
    The `check-tag` input changes when it checks, with `true` or `false`.
+   It also fails for the tag `v0.0.0`, so that version `0.0.0` never reaches PyPI (see [Unreleased projects](#unreleased-projects)).
 3. For a run that someone starts by hand, it sets a dev version of the next patch release, numbered by the ID of the run, such as `0.4.1.dev123`.
    It sets the version with `repoutils bump-version patch --dev <run ID>`, from its own commit with the `python3` of the runner.
    The `dev-number` input gives another number, and an empty `dev-number` builds the version in `pyproject.toml`.

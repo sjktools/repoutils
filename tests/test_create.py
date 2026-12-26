@@ -86,6 +86,7 @@ def test_makes_the_project_in_order(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "1. Create the GitHub repository ada/new-project and push main" in out
     assert "4. Add ada/new-project's publish-pypi.yml as a trusted publisher" in out
     assert "5. Ask the maintainers of sjktools/repoutils" in out
+    assert "6. main stays unreleased at version 0.0.0" in out
 
 
 def test_without_pypi_publication_nothing_runs_after_the_commit(
@@ -102,6 +103,7 @@ def test_without_pypi_publication_nothing_runs_after_the_commit(
     out = capsys.readouterr().out
     assert "org/lib" in out
     assert "trusted publisher" not in out
+    assert "Bump Version" not in out
 
 
 def test_a_failed_check_leaves_no_commit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

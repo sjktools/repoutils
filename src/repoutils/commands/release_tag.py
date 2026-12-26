@@ -12,6 +12,10 @@ already done, so a rerun of a failed job finishes it:
 - ``release`` creates the GitHub release for that tag unless one exists, with
   the token in ``$GITHUB_TOKEN``.
 
+Version ``0.0.0`` means the project isn't released yet, so at that version
+both do nothing, and fail if the repository has a ``v*`` tag. The first
+release is a version bump.
+
 The ``release-tag`` action runs both."""
 
 import argparse
@@ -22,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 
 from repoutils import github
@@ -36,6 +41,7 @@ KEY_VARIABLE = "RELEASE_DEPLOY_KEY"
 GITHUB_HOST_KEY = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "github-actions[bot]@users.noreply.github.com"
+UNRELEASED = "0.0.0"
 
 
 def version(root: Path = Path()) -> str:
@@ -73,6 +79,40 @@ def tag_exists(tag: str) -> bool:
         check=False,
     )
     return result.returncode == 0
+
+
+def _local_release_tags() -> list[str]:
+    """The checkout's v* tags, which needs its tags fetched."""
+    output = subprocess.run(
+        ["git", "tag", "--list", "v*"], env=_env(), stdout=subprocess.PIPE, text=True, check=True
+    ).stdout
+    return output.split()
+
+
+def _github_release_tags(repo: str, token: str) -> list[str]:
+    """The repository's v* tags on GitHub."""
+    refs = github.request("GET", f"{github.API_URL}/repos/{repo}/git/matching-refs/tags/v", token)
+    return [ref["ref"].removeprefix("refs/tags/") for ref in refs]
+
+
+def unreleased(current: str, tags: Callable[[], list[str]], nothing: str) -> bool:
+    """Whether current is 0.0.0, printing that there's nothing to do (nothing
+    says what) if it is. At 0.0.0, it raises ValueError if tags() gives a v*
+    tag, as a released project set back to 0.0.0 would otherwise stop
+    releasing without a word."""
+    if current != UNRELEASED:
+        return False
+    found = sorted(tags())
+    if found:
+        raise ValueError(
+            f"[project] version is {UNRELEASED}, which means the project isn't released yet, but the repository "
+            f"has the release tag(s) {', '.join(found)}; set the version to the next release"
+        )
+    print(
+        f"Version {UNRELEASED} means the project isn't released yet, so there's {nothing}. "
+        "To make the first release, bump the version, such as with the Bump Version workflow."
+    )
+    return True
 
 
 def _start_agent(env: dict[str, str]) -> dict[str, str]:
@@ -115,9 +155,16 @@ def push_tag(tag: str, remote: str, key: str) -> None:
         subprocess.run(["ssh-agent", "-k"], env=env, stdout=subprocess.DEVNULL, check=False)
 
 
-def push(remote: str, key: str, root: Path = Path()) -> int:
-    """Tag the checked-out commit and push the tag, unless the tag exists."""
-    tag = f"v{version(root)}"
+def push(remote: str, key: str | None, root: Path = Path()) -> int:
+    """Tag the checked-out commit and push the tag, unless the tag exists or
+    the version is 0.0.0. The key is checked after the version, so a project
+    that isn't released yet needs no deploy key."""
+    current = version(root)
+    if unreleased(current, _local_release_tags, "nothing to tag"):
+        return 0
+    if not key:
+        raise ValueError(f"${KEY_VARIABLE} is empty: is the secret set, and in the job's environment if it has one?")
+    tag = f"v{current}"
     if tag_exists(tag):
         print(f"Tag {tag} already exists.")
         return 0
@@ -133,8 +180,12 @@ def push(remote: str, key: str, root: Path = Path()) -> int:
 
 
 def release(repo: str, token: str, root: Path = Path()) -> int:
-    """Create the GitHub release for the version's tag, unless it exists."""
-    tag = f"v{version(root)}"
+    """Create the GitHub release for the version's tag, unless it exists or
+    the version is 0.0.0."""
+    current = version(root)
+    if unreleased(current, lambda: _github_release_tags(repo, token), "nothing to release"):
+        return 0
+    tag = f"v{current}"
     quoted = urllib.parse.quote(tag, safe="")
     if github.exists(f"{github.API_URL}/repos/{repo}/releases/tags/{quoted}", token):
         print(f"Release {tag} already exists.")
@@ -166,14 +217,16 @@ def _parser() -> argparse.ArgumentParser:
         help="tag the checked-out commit v<version> and push the tag, unless it exists",
         description="Tag the checked-out commit v<version>, from pyproject.toml's [project] version, unless the "
         "checkout has that tag, and push the tag to github.com over SSH with the deploy key in "
-        f"${KEY_VARIABLE}. Check out with the tags fetched.",
+        f"${KEY_VARIABLE}. Check out with the tags fetched. At version {UNRELEASED}, which means the project "
+        "isn't released yet, does nothing, without the key, and fails if the checkout has a v* tag.",
     )
     subparsers.add_parser(
         "release",
         help="create the GitHub release for tag v<version>, unless it exists",
         description="Create the GitHub release for tag v<version>, with generated notes, unless it exists. "
         "Fails if the tag isn't on GitHub. Uses $GITHUB_TOKEN, defaulting to `gh auth token`, "
-        "which needs the Contents write permission.",
+        "which needs the Contents write permission. "
+        f"At version {UNRELEASED}, does nothing, and fails if the repository has a v* tag.",
     )
     return parser
 
@@ -182,10 +235,7 @@ def _run(args: argparse.Namespace) -> int:
     if not args.repository:
         raise ValueError("give --repository, or set $GITHUB_REPOSITORY")
     if args.mode == "push":
-        key = os.environ.get(KEY_VARIABLE)
-        if not key:
-            raise ValueError(f"${KEY_VARIABLE} isn't set")
-        return push(f"git@github.com:{args.repository}.git", key)
+        return push(f"git@github.com:{args.repository}.git", os.environ.get(KEY_VARIABLE))
     token = github.token()
     return release(args.repository, token)
 

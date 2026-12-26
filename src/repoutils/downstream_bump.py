@@ -17,6 +17,7 @@ from repoutils import (
     downstream_justfile,
     downstream_pins,
     downstream_prs,
+    downstream_sources,
     markdown_actions,
     pull_request,
     pypi_provenance,
@@ -43,6 +44,8 @@ class _Plan:
     index_name: str
     moving: list[downstream_pins.Pin]
     sourcing: bool
+    # The source that a release's bump removes, as the release contains its commit.
+    unsourcing: downstream_sources.Removal | None
     using: list[action_refs.Use]
     md_using: list[markdown_actions.Reference]
 
@@ -81,6 +84,7 @@ def bump(
     marker: str = "",
     commit: str | None = None,
     just: str = "just",
+    upstream_root: Path = Path(),
 ) -> int:
     """Move directory's pins of package to version, and re-lock its uv.lock,
     or copy lock_file over it if given. Move its uses of upstream's actions to
@@ -91,8 +95,13 @@ def bump(
     to the standard where safe. For a dev version, also make it take package
     from TestPyPI. With pr, commit that to a new branch of repo, push it and
     open a pull request whose body starts with marker, and for a release,
-    closes directory's open upgrade issues."""
-    plan = _plan(directory, package, version, upstream, commit)
+    closes directory's open upgrade issues.
+
+    For a release, a pin at an upstream commit moves to the release if its
+    tag contains the commit, which the upstream's checkout at upstream_root,
+    with its full history, tells: a `uses:` at a full commit hash moves to
+    the tag, and a Git or TestPyPI source of package goes."""
+    plan = _plan(directory, package, version, upstream, commit, upstream_root)
     if plan is None:
         return 0
     new_lock = _new_lock(directory, package, version, lock_file)
@@ -146,7 +155,9 @@ def bump(
     return follow_up(int(url.rsplit("/", 1)[1]))
 
 
-def _plan(directory: Path, package: str, version: str, upstream: str, commit: str | None) -> _Plan | None:
+def _plan(
+    directory: Path, package: str, version: str, upstream: str, commit: str | None, upstream_root: Path
+) -> _Plan | None:
     """What bumping directory to version moves, or None, after saying so, if nothing."""
     ref = downstream_actions.target(version, commit)
     dev = release_versions.is_dev(version)
@@ -154,14 +165,12 @@ def _plan(directory: Path, package: str, version: str, upstream: str, commit: st
     index_name = pypi_provenance.index_name(index)
     moving = downstream_pins.stale(directory, package, version)
     sourcing = dev and downstream_pins.needs_source(directory, package)
-    if not dev and downstream_pins.test_source(directory, package):
-        raise RuntimeError(
-            f"{directory / config.PYPROJECT} [tool.uv.sources] takes {package} from TestPyPI, as a dev version's "
-            f"bump left it, so remove that source and bump it by hand"
-        )
-    using = downstream_actions.stale(directory, upstream, version, ref)
+    unsourcing = (
+        None if dev else downstream_sources.release_removal(directory, package, version, upstream, upstream_root)
+    )
+    using = downstream_actions.stale(directory, upstream, version, ref, upstream_root=upstream_root)
     md_using = _stale_markdown(directory, upstream, version, ref) if not dev and ref is not None else []
-    if not moving and not sourcing and not using and not md_using:
+    if not moving and not sourcing and unsourcing is None and not using and not md_using:
         actions = f", and uses {upstream}'s actions at {ref}" if downstream_actions.uses(directory, upstream) else ""
         source = f" from {index_name}" if dev else ""
         print(
@@ -169,7 +178,7 @@ def _plan(directory: Path, package: str, version: str, upstream: str, commit: st
             "so there's nothing to bump"
         )
         return None
-    return _Plan(ref, dev, index, index_name, moving, sourcing, using, md_using)
+    return _Plan(ref, dev, index, index_name, moving, sourcing, unsourcing, using, md_using)
 
 
 def _new_lock(directory: Path, package: str, version: str, lock_file: Path | None) -> bytes | None:
@@ -311,6 +320,8 @@ def _apply(
         if path.is_file():
             texts[path] = path.read_bytes()
     try:
+        if plan.unsourcing is not None:
+            downstream_sources.remove(directory, package, plan.unsourcing)
         downstream_pins.move(directory, package, version, plan.moving)
         if plan.sourcing:
             downstream_pins.add_source(directory, package)
@@ -344,7 +355,7 @@ def _apply(
             lockfile.write_bytes(new_lock)
             relocked = new_lock != texts[lockfile]
         names = (
-            ([config.PYPROJECT] if plan.moving or plan.sourcing else [])
+            ([config.PYPROJECT] if plan.moving or plan.sourcing or plan.unsourcing else [])
             + (["uv.lock"] if relocked else [])
             + actions_names
             + moved_md
@@ -376,12 +387,9 @@ def _describe(plan: _Plan, package: str, version: str) -> tuple[str, str]:
         return package, f"from {old} to {version}"
     if plan.using or plan.md_using:
         # The pins were already current, so only the actions moved.
-        tags = sorted(
-            {*(use.ref for use in plan.using), *(item.ref for item in plan.md_using)},
-            key=lambda tag: release_versions.release_key(tag[1:]),
-        )
+        tags = sorted({*(use.ref for use in plan.using), *(item.ref for item in plan.md_using)}, key=_ref_key)
         return f"{package}'s actions", f"from {', '.join(tags)} to {plan.ref}"
-    # The pins were already at the dev version, so only the source moved.
+    # The pins were already at the version, so only the source moved, or went.
     return f"{package}'s source", f"to {plan.index_name}"
 
 
@@ -399,6 +407,8 @@ def _body(
     changes = [f"- `{pin.where}`: `{pin.requirement}` to `{pin.moved(version)}`" for pin in plan.moving]
     if plan.sourcing:
         changes.append(f"- `tool.uv.sources`: take `{package}` from {plan.index_name}'s explicit index")
+    if plan.unsourcing is not None:
+        changes.append(f"- `tool.uv.sources`: remove {plan.unsourcing.description}, which `{plan.ref}` contains")
     # Each action once for each file, however many steps use it.
     changes += dict.fromkeys(f"- `{use.file}`: `{use.action}@{use.ref}` to `@{plan.ref}`" for use in plan.using)
     changes += dict.fromkeys(f"- `{item.file}`: `{item.action}@{item.ref}` to `@{plan.ref}`" for item in plan.md_using)
@@ -445,6 +455,13 @@ def _stale_markdown(directory: Path, upstream: str, version: str, ref: str) -> l
             )
         result.append(item)
     return result
+
+
+def _ref_key(ref: str) -> tuple[int, tuple[tuple[int, ...], int, int] | str]:
+    """Sorts commit hashes before the release tags, which sort by version."""
+    if ref.startswith("v"):
+        return 1, release_versions.release_key(ref[1:])
+    return 0, ref
 
 
 def _unchanged(texts: dict[Path, bytes], command: str) -> None:

@@ -22,13 +22,15 @@ The command checks for these prerequisites before it changes anything, and lists
 - `gh`, logged in and with the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension.
   Only `gh actions-lock` can write `actions.lock`.
 
-The command also needs network access, for `uv lock`, `gh actions-lock` and the checks that call GitHub.
+The command also needs network access for `uv lock`, `gh actions-lock` and the checks that call GitHub.
+It also asks PyPI for the latest release of repoutils.
+It finds the latest release before it changes anything, and exits with code `1` if it can't.
 
 ## What it does
 
 1. It creates the directory and runs `git init -b main` in it.
 2. It writes the files of the project.
-3. It runs `uv lock`, which locks repoutils at the version that runs the command, as the actions are at the ref of that version.
+3. It runs `uv lock`, which locks repoutils at the version that the project gets (see [Which repoutils the project uses](#which-repoutils-the-project-uses)), as the actions are at the ref of that version.
    For a Django project, it then locks twice more, to leave out the newest releases (see [Django projects](#django-projects)).
    Then it runs `just requirements-fix`, as PyPI can have newer development tools than the lock file of repoutils.
    For a Django project, `just requirements-fix` also sets the minimum of each Django dependency to its locked version.
@@ -45,7 +47,7 @@ It never creates the GitHub repository and never changes settings on GitHub.
 
 ## What it writes
 
-- `pyproject.toml` with the `repoutils` and `dev` dependency groups and the build hooks.
+- `pyproject.toml` at version `0.0.0`, which means that the project is not released yet, with the `repoutils` and `dev` dependency groups and the build hooks.
   Its `[tool.repoutils]` tables give the features and labels, the secrets and variables that the workflows use, and the GitHub settings.
 - `justfile`, with the standard recipes for the features (see [Checks](checks.md)).
 - The standard workflows for the features in `.github/workflows/`, with `actions.lock`, `.github/dependabot.yml` and `.github/jactionlint.yaml`.
@@ -70,6 +72,7 @@ The versions of uv, just and Python, the minimums of the development tools, and 
 | `--description` | The one-line description in `pyproject.toml` and `README.md`. | a placeholder that the prose checks accept |
 | `--python` | The oldest Python that the project supports, such as `3.13`. It can't be older than the oldest Python that repoutils supports. | the minor version before the latest one |
 | `--owner` | The GitHub user or organization of the repository, for its links. | the user that `gh` is logged in as |
+| `--repoutils-from` | Where the project gets repoutils from: `latest` for the latest release on PyPI, or `running` for the repoutils that runs the command (see [Which repoutils the project uses](#which-repoutils-the-project-uses)). | `latest` |
 
 ## Django projects
 
@@ -104,7 +107,25 @@ After that, the cooldown of Dependabot keeps new releases out.
 
 ## Which repoutils the project uses
 
-The project depends on the repoutils that runs the command, so that you can test an unreleased version with it:
+By default, the project depends on the latest release of repoutils on PyPI, and uses the composite actions of repoutils at the `v<version>` tag of that release.
+It does so however the command itself was installed, as a new project rarely needs anything newer than the latest release, and `downstream bump` moves a project only from one release to the next.
+A dev version, or a release that PyPI marks as yanked, is not the latest release.
+
+The files of the project always come from the repoutils that runs the command, so they may not match the release:
+
+- When the running repoutils is newer than the latest release, the command warns that the files may use what the release lacks.
+  The running repoutils is newer in these cases:
+  - It has a later version.
+  - It is a development build.
+  - It is a build of a commit after the tag of the release.
+  - It is a source checkout with uncommitted changes.
+  `just ci` finds a mismatch in commands and recipes, but not in workflows or composite actions, which shows only on GitHub.
+- When the running repoutils is older than the latest release, the command warns that the checks of the release may require what the files lack.
+  Run the latest version of the command instead, such as with `uvx repoutils@latest create`.
+
+The command prints the warning before it makes the project, and again at the end.
+
+With `--repoutils-from running`, the project depends on the repoutils that runs the command, so that you can test an unreleased version with it:
 
 - A release depends on that version from PyPI, and uses the composite actions of repoutils at its `v<version>` tag.
 - A development build, such as one from TestPyPI, depends on that version from TestPyPI.
@@ -115,8 +136,9 @@ The project depends on the repoutils that runs the command, so that you can test
 The last three use the composite actions at the commit of the build, so that commit must be on GitHub.
 A project from a path works only on the machine that has that path, so its CI on GitHub can't install repoutils.
 Use it to try out uncommitted changes, and make a project to push from a release or a pushed commit.
-`downstream bump` moves a project only from one release to the next, so the command prints the step for `DOWNSTREAM_REPOS` only for a project from a release.
-The command refuses a build with uncommitted changes that is not a source checkout, as no index or commit has it.
+`downstream bump` moves a project from a development build or a commit to the first release whose tag contains that commit, but never from a path.
+So the command prints the step for `DOWNSTREAM_REPOS` for every project except one from a path.
+With `--repoutils-from running`, the command refuses a build with uncommitted changes that is not a source checkout, as no index or commit has it.
 
 ## Next steps
 
@@ -128,4 +150,7 @@ The command prints the steps for GitHub, in this order:
 3. Set the secrets and variables that `[tool.repoutils.secrets]` and `[tool.repoutils.variables]` list, and run `just github-settings-check` to find any that are missing (see [Secrets and variables](secrets.md)).
 4. With `pypi-publication`, add `publish-pypi.yml` of the repository as a trusted publisher of the project on PyPI with the `pypi` environment.
    Add it on TestPyPI too, with the `testpypi` environment.
-5. For a project from a release, ask the maintainers of repoutils to add the repository to its `DOWNSTREAM_REPOS` variable, so that each release of repoutils opens a pull request that bumps the project (see [Bumping downstream projects after a release](downstream.md)).
+5. Unless the project is from a path, ask the maintainers of repoutils to add the repository to its `DOWNSTREAM_REPOS` variable, so that each release of repoutils opens a pull request that bumps the project (see [Bumping downstream projects after a release](downstream.md)).
+6. With `pypi-publication`, run the Bump Version workflow to make the first release, and merge its pull request.
+   `main` stays unreleased until then, as the project starts at version `0.0.0` (see [Unreleased projects](releasing.md#unreleased-projects)).
+   This step comes last, as the release needs the deploy key, the environments and the trusted publishers.

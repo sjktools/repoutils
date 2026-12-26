@@ -167,10 +167,11 @@ jobs:
           python3 -m repoutils autofix merge --help
 
   # Runs `repoutils create` from this commit's wheel, end to end, for a library
-  # with no features, an app with every feature and a Django project. So the project it makes
-  # gets repoutils from this commit as a git source, with the composite actions
-  # at this commit's SHA, and its `just check` checks the templates against
-  # this commit's standards: a PR that changes a standard and its template
+  # with no features, an app with every feature and a Django project. With
+  # `--repoutils-from running`, the project it makes gets repoutils from this
+  # commit as a git source, with the composite actions at this commit's SHA,
+  # rather than the latest release, and its `just check` checks the templates
+  # against this commit's standards: a PR that changes a standard and its template
   # together passes. create runs `uv lock`, `just actions-lock`, `just sync
   # check coverage` and, with pypi-publication, `just build smoke` in the new
   # project, so the job needs PyPI and GitHub.
@@ -229,7 +230,7 @@ jobs:
           wheel=$(echo "$RUNNER_TEMP"/dist/repoutils-*.whl)
           # OPTIONS is a list of options, so it's split on spaces.
           # shellcheck disable=SC2086
-          uvx --from "$wheel" repoutils create --owner "$OWNER" $OPTIONS "$RUNNER_TEMP/$NAME"
+          uvx --from "$wheel" repoutils create --repoutils-from running --owner "$OWNER" $OPTIONS "$RUNNER_TEMP/$NAME"
 
       - name: Show the new project
         env:

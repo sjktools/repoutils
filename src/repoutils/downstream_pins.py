@@ -218,7 +218,7 @@ def move(root: Path, package: str, version: str, moving: list[Pin]) -> None:
     text_files.write(path, text)
 
 
-def _uv_table(pyproject: dict[str, Any], path: Path) -> dict[str, Any]:
+def uv_table(pyproject: dict[str, Any], path: Path) -> dict[str, Any]:
     tool = pyproject.get("tool", {})
     uv = tool.get("uv", {}) if isinstance(tool, dict) else None
     if not isinstance(uv, dict):
@@ -226,7 +226,7 @@ def _uv_table(pyproject: dict[str, Any], path: Path) -> dict[str, Any]:
     return uv
 
 
-def _test_index(uv: dict[str, Any], path: Path) -> str | None:
+def test_index(uv: dict[str, Any], path: Path) -> str | None:
     """The name of the uv index in uv, a [tool.uv] table, at TEST_INDEX_URL,
     if there is one, raising RuntimeError if it isn't explicit, or another
     index has TEST_INDEX's name."""
@@ -258,7 +258,7 @@ def _test_index(uv: dict[str, Any], path: Path) -> str | None:
     return found
 
 
-def _sources(uv: dict[str, Any], path: Path) -> dict[str, Any]:
+def sources(uv: dict[str, Any], path: Path) -> dict[str, Any]:
     sources = uv.get("sources", {})
     if not isinstance(sources, dict):
         raise RuntimeError(f"{path} [tool.uv.sources] isn't a table, so bump it by hand")
@@ -271,10 +271,10 @@ def needs_source(root: Path, package: str) -> bool:
     RuntimeError if it has another source for package, or an index for
     TestPyPI that add_source can't use."""
     path = root / config.PYPROJECT
-    uv = _uv_table(config.read_pyproject(path), path)
-    index = _test_index(uv, path)
+    uv = uv_table(config.read_pyproject(path), path)
+    index = test_index(uv, path)
     normalized = normalize_package_name(package)
-    for name, source in _sources(uv, path).items():
+    for name, source in sources(uv, path).items():
         if normalize_package_name(name) != normalized:
             continue
         if index is not None and source == {"index": index}:
@@ -284,35 +284,6 @@ def needs_source(root: Path, package: str) -> bool:
             f"rather than TestPyPI's index, so bump it by hand"
         )
     return True
-
-
-def test_source(root: Path, package: str) -> bool:
-    """Whether root/pyproject.toml's [tool.uv.sources] takes package from an
-    index at TEST_INDEX_URL, as a dev version's bump makes it, so that a
-    release's bump would still resolve it from TestPyPI."""
-    tool = config.read_pyproject(root / config.PYPROJECT).get("tool", {})
-    uv = tool.get("uv", {}) if isinstance(tool, dict) else {}
-    if not isinstance(uv, dict):
-        return False
-    indexes = uv.get("index", [])
-    sources = uv.get("sources", {})
-    if not isinstance(indexes, list) or not isinstance(sources, dict):
-        return False
-    test = {
-        index["name"]
-        for index in indexes
-        if isinstance(index, dict)
-        and isinstance(index.get("name"), str)
-        and str(index.get("url", "")).rstrip("/") == TEST_INDEX_URL.rstrip("/")
-    }
-    normalized = normalize_package_name(package)
-    return any(
-        isinstance(entry, dict) and isinstance(entry.get("index"), str) and entry["index"] in test
-        for name, source in sources.items()
-        if normalize_package_name(name) == normalized
-        # A list of sources, each with a marker, or one source.
-        for entry in (source if isinstance(source, list) else [source])
-    )
 
 
 _SOURCES_HEADER_RE = re.compile(
@@ -334,13 +305,13 @@ def add_source(root: Path, package: str) -> None:
     path = root / config.PYPROJECT
     text = text_files.read(path)
     before = tomllib.loads(text)
-    uv = _uv_table(before, path)
+    uv = uv_table(before, path)
     eol = "\r\n" if "\r\n" in text else "\n"
     if text and not text.endswith("\n"):
         text += eol
     expected = copy.deepcopy(before)
     expected_uv = expected.setdefault("tool", {}).setdefault("uv", {})
-    index = _test_index(uv, path)
+    index = test_index(uv, path)
     if index is None:
         index = TEST_INDEX
         text += _table(

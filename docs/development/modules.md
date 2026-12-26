@@ -63,8 +63,11 @@ This page describes what each module of repoutils does, for contributors and cod
   Then it changes the files, putting them back if anything fails, and writes the PR's description.
   `src/repoutils/downstream_pins.py` holds `downstream bump`'s changes to a downstream's pins and its re-lock, kept apart from the command for length.
   It also adds a `[tool.uv.sources]` entry that takes a dev version (a test build) from TestPyPI.
+  `src/repoutils/downstream_sources.py` removes a Git or TestPyPI source of the package when a release's tag contains its commit, reading a dev build's commit from its wheel's `build_info.json` on TestPyPI.
+  `src/repoutils/upstream_history.py` checks that a release's tag contains a commit, with `git merge-base --is-ancestor` in the upstream's checkout.
   `src/repoutils/downstream_actions.py` moves a downstream's `uses:` of the upstream's actions to the release's tag, and regenerates its `actions.lock`.
   It moves them to a dev version's commit instead, as a dev version has no tag.
+  For a release, it also moves a `uses:` at a full commit hash that the tag contains.
   `src/repoutils/downstream_justfile.py` brings a downstream's `justfile` up to the standard when `downstream bump` bumps `repoutils` itself, using `just --dump --dump-format json` and text-only edits.
   `src/repoutils/downstream_prs.py` finds the open PRs of earlier `downstream bump --pr` runs, rebuilds one for the same version when it is behind its base and untouched, and closes or comments on earlier ones.
   It also adds notes to an open bump PR's description, and reports a failed comment or edit without stopping the run.
@@ -163,6 +166,7 @@ This page describes what each module of repoutils does, for contributors and cod
   So Bump uv, Bump just and Dependabot keep them current, with nothing to change in the templates.
   A build has copies of those files in `repoutils/_repo/`, which `[tool.hatch.build.targets.wheel.force-include]` adds.
 - `src/repoutils/commands/create.py` is `repoutils create`, which writes the files that `skeleton.py` renders into a new directory and runs the steps that make them a commit.
+  It finds the latest release of repoutils on PyPI with `pypi_provenance.get_json()`, unless `--repoutils-from running` makes the project depend on the running repoutils.
   It runs every external command through one runner function that the tests replace.
   That function hides `PYTHONPATH`, `VIRTUAL_ENV` and Git's repository variables from the command.
   `source()` chooses where the new project gets repoutils from, by the build info of the repoutils that runs it.

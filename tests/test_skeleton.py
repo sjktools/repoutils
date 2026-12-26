@@ -194,6 +194,8 @@ def test_a_new_project_takes_repoutils_pins(tmp_path: Path) -> None:
     pyproject = tomllib.loads(rendered["pyproject.toml"])
     assert pyproject["dependency-groups"]["dev"][1:] == [*pins.dev, "djlint"]
     assert pyproject["project"]["requires-python"] == f">=3.{default_python(pins)}"
+    # 0.0.0 means not released yet, so the first push of main tags nothing.
+    assert pyproject["project"]["version"] == "0.0.0"
 
 
 def test_every_template_has_the_suffix_that_keeps_repoutils_checks_off_it() -> None:

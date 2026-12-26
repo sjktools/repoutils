@@ -332,3 +332,18 @@ def test_bump_pr_uses_gh(project: Path, fake: FakeGitHub, monkeypatch: pytest.Mo
     monkeypatch.setattr(github, "gh_output", lambda *args, **kwargs: answers[args[0]])
     assert bump_version.run(["patch", "--pr"]) == 0
     assert fake.created
+
+
+def test_bump_dev_of_an_unreleased_project(cwd: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 0.0.0 means not released yet, and Publish's dev builds still work then.
+    (cwd / "pyproject.toml").write_text(PYPROJECT.replace('version = "1.2.3"\ndep', 'version = "0.0.0"\ndep'))
+    (cwd / "uv.lock").write_text(LOCK.replace('my-pkg"\nversion = "1.2.3"', 'my-pkg"\nversion = "0.0.0"'))
+    assert bump_version.run(["patch", "--dev", "5"]) == 0
+    assert capsys.readouterr().out == "Bumped the version from 0.0.0 to 0.0.1.dev5 in pyproject.toml, uv.lock\n"
+    assert 'version = "0.0.1.dev5"\ndep' in (cwd / "pyproject.toml").read_text()
+    assert 'my-pkg"\nversion = "0.0.1.dev5"' in (cwd / "uv.lock").read_text()
+
+
+@pytest.mark.parametrize(("level", "new"), [("patch", "0.0.1"), ("minor", "0.1.0")])
+def test_first_release_of_an_unreleased_project(level: str, new: str) -> None:
+    assert bump_version.bumped("0.0.0", level) == new

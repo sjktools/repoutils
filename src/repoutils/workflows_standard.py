@@ -73,6 +73,8 @@ class Workflow:
     feature_jobs: tuple[tuple[str, str], ...] = ()
     # Whether a push to a pull request must cancel the workflow's run of the earlier commit.
     cancels_superseded_runs: bool = False
+    # The ids of its jobs that need their checkout's full history, with `fetch-depth: 0`.
+    full_history: tuple[str, ...] = ()
 
     def standard_actions(self, features: frozenset[str]) -> tuple[str, ...]:
         """The actions the workflow must use in a project with features."""
@@ -181,6 +183,9 @@ WORKFLOWS: tuple[Workflow, ...] = (
         DOWNSTREAMS,
         source=DOWNSTREAMS_SOURCE,
         jobs=("plan", "bump", "push", "finish"),
+        # plan checks a test run's commit is on the default branch, and bump
+        # and push check a release contains the commit of a pin they move.
+        full_history=("plan", "bump", "push"),
     ),
     Workflow(
         "upgrade-issues.yml",

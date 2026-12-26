@@ -14,6 +14,7 @@ A downstream project needs no workflow of its own, but it must use `uv`.
 - The `plan` job runs the `downstream-plan` action, which runs `downstream plan`.
   The command gives the repositories as a job matrix, and works out the version from the event that started the run.
 - The `bump` job runs the `downstream-bump` action once for each downstream project.
+  It checks out the upstream project with its full history and tags (`fetch-depth: 0`), as the `push` job does, so that `downstream bump` can tell whether a release contains a commit.
   The action checks out the default branch of the downstream project, runs `downstream bump`, and uploads `uv.lock` and `actions.lock`, if the downstream project has them, as an artifact.
   Re-locking runs the build backends of the downstream project, so this job has only a read-only `GITHUB_TOKEN`.
   That token can check out only a public repository, so each downstream repository must be public.
@@ -87,6 +88,7 @@ That run publishes a dev version of `main` to TestPyPI.
   For example, it moves `uses: owner/name/.github/actions/downstream-bump@v0.3.0` to `@v0.4.0`.
   It changes nothing else in those files.
   It fails if a `uses:` of the upstream repository has a ref that is not a tag of the form `vX.Y.Z`, or has a newer tag.
+  For a release, it also moves a `uses:` at a full commit hash, if the tag of the release contains that commit (see [Pins at a commit](#pins-at-a-commit)).
 - If it moved a `uses:`, it then regenerates `.github/workflows/actions.lock` with `gh actions-lock`, which also locks the actions that the actions of the upstream use.
   It then checks the file with `gh actions-lock --verify`.
   If that check fails, it regenerates the file with `gh actions-lock --relock` and checks it again.
@@ -113,7 +115,8 @@ That run publishes a dev version of `main` to TestPyPI.
   - No tag exists for a dev version, so the command moves each `uses:` of the upstream repository to the commit that `--commit` names, the commit that the build came from.
     `--commit` is needed only if the downstream project uses the actions of the upstream repository.
   - A dev version `X.Y.Z.devN` is older than `X.Y.Z` and newer than any earlier version.
-- The bump of a release fails while `[tool.uv.sources]` still takes the package from TestPyPI, so remove that source by hand first.
+- The bump of a release removes a `[tool.uv.sources]` entry that takes the package from a commit, if the tag of the release contains that commit (see [Pins at a commit](#pins-at-a-commit)).
+  It fails for any other source of the package.
 - With `--pr`, it commits only `pyproject.toml`, `uv.lock`, the files with a `uses:` or Markdown reference that it moved, `actions.lock` and any updated justfile, to a new branch.
   For a release, the branch is `downstream/<package>-<version>`, and the body of the pull request starts with a hidden marker, `<!-- <comment-prefix>-downstream-<package> -->`.
 - With `--pr` and a dev version, it opens a draft pull request instead, from the branch `downstream-test/<package>-<version>`, titled `TEST PR: DO NOT MERGE: SKIP AI CODE REVIEW`.
@@ -212,6 +215,31 @@ The workflow does the following:
 
 A session that can read the artifacts of a run, but not its step summary, reads the result from that artifact.
 
+## Pins at a commit
+
+A downstream project can pin the upstream project at a commit rather than at a release.
+`repoutils create` does this when it runs from a build of a commit or from a development build, and a test run leaves a downstream project at a development build.
+The bump of a release moves such a pin to the release when the tag `v<version>` contains the commit, because the release then has everything that the pin was there for:
+
+- A `uses:` of the actions of the upstream repository at a full commit hash moves to `v<version>`.
+- A `[tool.uv.sources]` entry of the form `{ git = "https://github.com/<upstream>", rev = "<commit>" }` goes.
+  The URL can end in `.git`, and the `rev` can be an abbreviated commit hash.
+- A `[tool.uv.sources]` entry that takes the package from TestPyPI goes, with the TestPyPI `[[tool.uv.index]]` if no other source uses it.
+  The commit is the one in the `build_info.json` of the wheel of each development version that the pins or `uv.lock` name, which the command reads from TestPyPI.
+- The version pins then move as for any release.
+
+The command fails, and changes nothing, for anything else:
+
+- a commit that the tag does not contain, such as a commit of an unmerged branch;
+- a commit that the checkout of the upstream project lacks, such as a commit of a fork;
+- a Git source with another URL, or with `branch`, `tag` or another key instead of `rev`;
+- a path source, or any other source;
+- a development build whose wheel has no `build_info.json`, or was built with uncommitted changes.
+
+The command checks the commit with `git merge-base --is-ancestor` in the checkout of the upstream project, so it makes no request to GitHub.
+That checkout needs its full history and tags.
+The command fails if the checkout is shallow, or lacks the tag, rather than read the commit as one that the release does not contain.
+
 ## Adopting the workflow
 
 Another package can bump its own downstream projects in the same way, with its own copy of `bump-downstream.yml`.
@@ -242,6 +270,8 @@ To set up the workflow for another package:
    - Replace the paths of each sparse checkout with `/pyproject.toml`.
      The actions run `repoutils` from their own commit, and need only that file of the upstream project.
      Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
+     Keep it in the `bump` and `push` jobs too, where `downstream bump` checks that the release contains the commit of a pin that it moves (see [Pins at a commit](#pins-at-a-commit)).
+     `check-workflows` fails if any of the three jobs lacks it.
    - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
 4. Copy [`upgrade-issues.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/upgrade-issues.yml) from `repoutils`, and change the copy:
    - Replace `uses: $/.github/actions/downstream-upgrade-issues` with `uses: sjktools/repoutils/.github/actions/downstream-upgrade-issues@<tag>`.

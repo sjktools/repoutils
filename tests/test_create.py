@@ -1,19 +1,24 @@
+import io
 import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 
 import pytest
 
-from repoutils import build_info, cli, skeleton
+from repoutils import build_info, cli, pypi_provenance, skeleton
 from repoutils.commands import create
 from repoutils.commands.create import Request
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 RELEASE = build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 0)
 PINS = skeleton.read_pins()
+# The real lookup, which the tools fixture replaces in create.
+LATEST_RELEASE = create.latest_release
 # What the fake runner prints for each command it's asked to capture.
 OUTPUTS: dict[tuple[str, ...], str] = {
     ("git", "config", "user.name"): "Ada Lovelace",
@@ -55,6 +60,8 @@ class Runner:
 @pytest.fixture(autouse=True)
 def tools(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    # The latest release on PyPI is RELEASE's version.
+    monkeypatch.setattr(create, "latest_release", lambda: "1.2.3")
 
 
 def test_makes_the_project_in_order(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -86,6 +93,7 @@ def test_makes_the_project_in_order(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "1. Create the GitHub repository ada/new-project and push main" in out
     assert "4. Add ada/new-project's publish-pypi.yml as a trusted publisher" in out
     assert "5. Ask the maintainers of sjktools/repoutils" in out
+    assert "6. main stays unreleased at version 0.0.0" in out
 
 
 def test_without_pypi_publication_nothing_runs_after_the_commit(
@@ -102,6 +110,7 @@ def test_without_pypi_publication_nothing_runs_after_the_commit(
     out = capsys.readouterr().out
     assert "org/lib" in out
     assert "trusted publisher" not in out
+    assert "Bump Version" not in out
 
 
 def test_a_failed_check_leaves_no_commit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -168,11 +177,27 @@ def test_refuses_a_broken_link(tmp_path: Path) -> None:
     assert create.main(Request(tmp_path / "link"), Runner(), RELEASE) == 1
 
 
-def test_refuses_a_missing_parent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+# Windows takes `..` out of a path itself, and making a link needs privileges there.
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX resolves .. after the directory before it")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        Path("missing"),
+        pytest.param(Path("missing") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("file") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("loop"), marks=POSIX_ONLY),
+    ],
+)
+def test_refuses_a_missing_parent(tmp_path: Path, parent: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "file").touch()
+    if parent == Path("loop"):
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")
     runner = Runner()
-    assert create.main(Request(tmp_path / "missing" / "proj"), runner, RELEASE) == 1
+    assert create.main(Request(tmp_path / parent / "proj"), runner, RELEASE) == 1
     assert runner.calls == []
-    assert "isn't a directory" in capsys.readouterr().err
+    assert f"{tmp_path / parent} isn't a directory" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["-bad", "has space", "class", "1st"])
@@ -262,16 +287,145 @@ def test_source_errors(info: build_info.BuildInfo, message: str) -> None:
 
 def test_unusable_source_changes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     runner = Runner()
-    assert create.main(Request(tmp_path / "proj"), runner, build_info.BuildInfo(None, None, None, None)) == 1
+    request = Request(tmp_path / "proj", repoutils_from=create.RUNNING)
+    assert create.main(request, runner, build_info.BuildInfo(None, None, None, None)) == 1
     assert runner.steps == []
     assert not (tmp_path / "proj").exists()
 
 
-def test_the_running_build_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reads_the_running_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(build_info, "read", lambda: RELEASE)
     runner = Runner()
-    assert create.main(Request(tmp_path / "proj"), runner) == 0
+    assert create.main(Request(tmp_path / "proj", repoutils_from=create.RUNNING), runner) == 0
     assert "repoutils>=1.2.3" in (tmp_path / "proj" / "pyproject.toml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        build_info.BuildInfo("1.3.0.dev4", COMMIT, False, None),
+        build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 2),
+        build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils"), "v1.2.3", 0),
+    ],
+)
+def test_the_latest_release_by_default(
+    tmp_path: Path, info: build_info.BuildInfo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = Runner()
+    assert create.main(Request(tmp_path / "proj"), runner, info) == 0
+    pyproject = (tmp_path / "proj" / "pyproject.toml").read_text(encoding="utf-8")
+    assert "repoutils>=1.2.3" in pyproject
+    assert "[tool.uv.sources]" not in pyproject
+    assert ["uv", "lock", "--upgrade-package", "repoutils==1.2.3"] in runner.steps
+    assert "sjktools/repoutils/.github/actions/setup-uv-just@v1.2.3" in (
+        tmp_path / "proj" / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    out = capsys.readouterr().out
+    assert "DOWNSTREAM_REPOS" in out
+    assert "not a release" not in out
+    assert "which is newer" in out
+
+
+def test_a_failed_lookup_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail() -> str:
+        raise create.CreateError("can't find the latest release of repoutils")
+
+    monkeypatch.setattr(create, "latest_release", fail)
+    runner = Runner()
+    assert create.main(Request(tmp_path / "proj"), runner, RELEASE) == 1
+    assert "can't find the latest release" in capsys.readouterr().err
+    assert runner.steps == []
+    assert not (tmp_path / "proj").exists()
+
+
+@pytest.mark.parametrize(
+    ("info", "warning"),
+    [
+        (RELEASE, None),
+        (build_info.BuildInfo("1.2.3", COMMIT, False, Path("/src/repoutils"), "v1.2.3", 0), None),
+        (build_info.BuildInfo("1.2.4", COMMIT, False, None, "v1.2.4", 0), "which is newer"),
+        (build_info.BuildInfo("1.3.0.dev4", COMMIT, False, None), "which is newer"),
+        (build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 2), "which is newer"),
+        (build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils"), "v1.2.3", 0), "which is newer"),
+        # A build by an older hook doesn't say whether it's at its tag.
+        (build_info.BuildInfo("1.2.3", COMMIT, False, None), "which is newer"),
+        (build_info.BuildInfo(None, None, None, None), "which is newer"),
+        (build_info.BuildInfo("1.2", COMMIT, False, None, "v1.2", 0), "which is older"),
+        (build_info.BuildInfo("1.2.3.dev1", COMMIT, False, None), "which is older"),
+    ],
+)
+def test_template_note(info: build_info.BuildInfo, warning: str | None) -> None:
+    note = create.template_note(info, "1.2.3")
+    if warning is None:
+        assert note is None
+    else:
+        assert note is not None
+        assert warning in note
+        option = "--repoutils-from running" if warning == "which is newer" else "uvx repoutils@latest create"
+        assert option in note
+
+
+def test_warns_before_and_after(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    info = build_info.BuildInfo("1.2.2", COMMIT, False, None, "v1.2.2", 0)
+    assert create.main(Request(tmp_path / "proj"), Runner(), info) == 0
+    captured = capsys.readouterr()
+    assert "repoutils create: warning: The project gets repoutils 1.2.3" in captured.err
+    assert "which is older" in captured.out
+
+
+def test_no_warning_with_the_running_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    info = build_info.BuildInfo("1.3.0.dev4", COMMIT, False, None)
+    assert create.main(Request(tmp_path / "proj", repoutils_from=create.RUNNING), Runner(), info) == 0
+    captured = capsys.readouterr()
+    assert "the latest release" not in captured.out + captured.err
+    assert "from testpypi, not a release" in captured.out
+
+
+@pytest.mark.parametrize(
+    ("releases", "latest"),
+    [
+        ({"1.2.3": [{"yanked": False}], "1.10.0": [{"yanked": False}], "1.9.0": [{}]}, "1.10.0"),
+        # A yanked release, a release with no files, and a dev version don't count.
+        ({"1.2.3": [{}], "1.3.0": [{"yanked": True}], "1.4.0": [], "1.5.0.dev1": [{}], "2.0rc1": [{}]}, "1.2.3"),
+    ],
+)
+def test_latest_release(monkeypatch: pytest.MonkeyPatch, releases: dict[str, object], latest: str) -> None:
+    urls: list[str] = []
+
+    def get_json(url: str) -> object:
+        urls.append(url)
+        return {"releases": releases}
+
+    monkeypatch.setattr(pypi_provenance, "get_json", get_json)
+    assert LATEST_RELEASE() == latest
+    assert urls == ["https://pypi.org/pypi/repoutils/json"]
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (urllib.error.HTTPError("u", 503, "down", Message(), io.BytesIO(b"")), "PyPI answered HTTP 503"),
+        (urllib.error.URLError("no network"), "no network"),
+        (ValueError("not JSON"), "not JSON"),
+    ],
+)
+def test_latest_release_errors(monkeypatch: pytest.MonkeyPatch, error: Exception, message: str) -> None:
+
+    def get_json(url: str) -> object:
+        raise error
+
+    monkeypatch.setattr(pypi_provenance, "get_json", get_json)
+    with pytest.raises(create.CreateError, match=message):
+        LATEST_RELEASE()
+
+
+@pytest.mark.parametrize("body", [{"releases": {}}, {"releases": {"1.0.0.dev1": [{}]}}, [], {"releases": []}])
+def test_latest_release_none(monkeypatch: pytest.MonkeyPatch, body: object) -> None:
+    monkeypatch.setattr(pypi_provenance, "get_json", lambda url: body)
+    with pytest.raises(create.CreateError, match="PyPI has no release of repoutils"):
+        LATEST_RELEASE()
 
 
 def test_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,10 +437,10 @@ def test_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(create, "main", main)
     argv = [str(tmp_path / "p"), "--kind", "app", "--screenshots", "--djlint", "--license", "MIT"]
-    argv += ["--python", "3.13", "--owner", "org", "--description", "A tool."]
+    argv += ["--python", "3.13", "--owner", "org", "--description", "A tool.", "--repoutils-from", "running"]
     assert cli.main(["create", *argv]) == 0
     assert requests == [
-        Request(tmp_path / "p", "app", frozenset({"screenshots", "djlint"}), "MIT", "A tool.", 13, "org")
+        Request(tmp_path / "p", "app", frozenset({"screenshots", "djlint"}), "MIT", "A tool.", 13, "org", "running")
     ]
     assert cli.main(["create", str(tmp_path / "q")]) == 0
     assert requests[-1] == Request(tmp_path / "q")
@@ -313,7 +467,7 @@ def test_command_line_refuses_a_bad_python(capsys: pytest.CaptureFixture[str]) -
 def test_a_project_that_isnt_from_a_release(
     tmp_path: Path, info: build_info.BuildInfo, note: str, downstream: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert create.main(Request(tmp_path / "proj"), Runner(), info) == 0
+    assert create.main(Request(tmp_path / "proj", repoutils_from=create.RUNNING), Runner(), info) == 0
     out = capsys.readouterr().out
     assert note in out
     # downstream bump can move a project from a commit that a release contains, but not from a path.
@@ -327,6 +481,46 @@ def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert f"--source {quoted} --push" in out
     assert f"2. In {quoted}, run `just github-settings-ensure`" in out
+
+
+def test_takes_dot_dot_out_of_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "here").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    runner = Runner()
+    assert create.main(Request(Path("../proj")), runner, RELEASE) == 0
+    proj = tmp_path.resolve() / "proj"
+    assert proj.is_dir()
+    out = capsys.readouterr().out
+    assert ".." not in out
+    assert f"Made proj in {proj}," in out
+    assert f"--source {shlex.quote(str(proj))} --push" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs privileges on Windows")
+def test_resolves_a_link_before_dot_dot(tmp_path: Path) -> None:
+    (tmp_path / "real" / "sub").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "sub")
+    # normpath would give tmp_path / "proj", but the link's parent is real.
+    assert create.resolve(tmp_path / "link" / ".." / "proj") == (tmp_path / "real" / "proj").resolve()
+
+
+def test_resolves_a_directory_of_dot_dot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "here").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    assert create.resolve(Path("..")) == tmp_path.resolve()
+    assert create.resolve(Path(".")) == (tmp_path / "here").resolve()
+
+
+def test_an_error_shows_the_resolved_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "here").mkdir()
+    (tmp_path / "proj").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    assert create.main(Request(Path("../proj")), Runner(), RELEASE) == 1
+    assert f"{tmp_path.resolve() / 'proj'} already exists" in capsys.readouterr().err
 
 
 def test_runs_commands_without_pythonpath(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

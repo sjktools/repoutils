@@ -7,7 +7,7 @@ Run `repoutils <command> --help` to show the options for one command.
 
 | Command | What it does |
 | --- | --- |
-| <a id="create"></a>`create` | Makes a new project that uses repoutils in a new directory, whose name is the project's name. It checks for its prerequisites before it changes anything, then runs `git init -b main`, writes the files, locks the dependencies and the actions, stages the files, runs what `just ci` runs except `lock-check`, and commits on `main`. If a step fails, it leaves the directory in place, uncommitted, and exits with code `1`. It does not create the GitHub repository or change its settings, and prints the steps for that instead (see [Making a new project](create.md)). |
+| <a id="create"></a>`create` | Makes a new project that uses repoutils in a new directory, whose name is the project's name. The project depends on the latest release of repoutils on PyPI, or with `--repoutils-from running`, on the repoutils that runs the command, and the command warns when the files it writes may not match that release. It checks for its prerequisites and finds the latest release before it changes anything, then runs `git init -b main`, writes the files, locks the dependencies and the actions, stages the files, runs what `just ci` runs except `lock-check`, and commits on `main`. If a step fails, it leaves the directory in place, uncommitted, and exits with code `1`. It does not create the GitHub repository or change its settings, and prints the steps for that instead (see [Making a new project](create.md)). |
 
 ## Repository hygiene
 
@@ -47,7 +47,7 @@ Run `repoutils <command> --help` to show the options for one command.
 | <a id="comment-command"></a>`comment-command` | Reads a comment from standard input and prints `true` if its first non-blank line is the command it is given, such as `/autofix`, followed only by blank lines, or by a `---` line and anything after it. Otherwise it prints `false`. |
 | <a id="push-bundle"></a>`push-bundle` | Fetches the head of a Git bundle, checks that it adds commits to a start commit and, optionally, that it changes only the paths you allow, and pushes it to a branch with a lease on the start commit (see [Pushing a Git bundle](autofix.md#pushing-a-git-bundle)). |
 | <a id="bump-version"></a>`bump-version` | Bumps `[project] version` in `pyproject.toml` by one patch, minor or major level, and the entry of the project in `uv.lock` to match, without running `uv`. With `--dev <N>`, it bumps both to a dev version of the new version, numbered `N`, such as `0.4.1.devN`. With `--pr`, it opens a pull request into the default branch, unless one for that version is already open (see [Bumping the version](releasing.md#bumping-the-version)). |
-| <a id="release-tag"></a>`release-tag` | `push` tags the checked-out commit `v<version>`, with the version from `pyproject.toml`, and pushes the tag over SSH with a deploy key, unless the tag exists. `release` creates the GitHub release for the tag, unless it exists (see [Tagging a release](releasing.md#tagging-a-release)). |
+| <a id="release-tag"></a>`release-tag` | `push` tags the checked-out commit `v<version>`, with the version from `pyproject.toml`, and pushes the tag over SSH with a deploy key, unless the tag exists. `release` creates the GitHub release for the tag, unless it exists (see [Tagging a release](releasing.md#tagging-a-release)). At version `0.0.0`, which means that the project is not released yet, both do nothing (see [Unreleased projects](releasing.md#unreleased-projects)). |
 
 ## uv and Dependabot
 

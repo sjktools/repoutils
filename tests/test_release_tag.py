@@ -156,8 +156,43 @@ def test_push_without_a_key(
 ) -> None:
     monkeypatch.delenv("RELEASE_DEPLOY_KEY", raising=False)
     assert cli.main(["release-tag", "--repository", "o/r", "push"]) == 1
-    assert "$RELEASE_DEPLOY_KEY isn't set" in capsys.readouterr().err
+    assert "$RELEASE_DEPLOY_KEY is empty: is the secret set" in capsys.readouterr().err
     assert git(checkout, "tag") == ""
+
+
+UNRELEASED = '[project]\nname = "demo"\nversion = "0.0.0"\n'
+NOT_RELEASED = "Version 0.0.0 means the project isn't released yet, so there's nothing to"
+
+
+@pytest.fixture
+def unreleased(checkout: Path) -> Path:
+    """The checkout, at version 0.0.0."""
+    (checkout / "pyproject.toml").write_text(UNRELEASED, encoding="utf-8")
+    git(checkout, "commit", "-qam", "Set back to 0.0.0")
+    return checkout
+
+
+def test_push_does_nothing_at_0_0_0(
+    unreleased: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # No deploy key, so it can't have got as far as pushing.
+    monkeypatch.delenv("RELEASE_DEPLOY_KEY", raising=False)
+    assert cli.main(["release-tag", "--repository", "o/r", "push"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"{NOT_RELEASED} tag.")
+    assert "Bump Version workflow" in out
+    assert git(unreleased, "tag") == ""
+
+
+def test_push_at_0_0_0_fails_with_a_release_tag(unreleased: Path, key: str, capsys: pytest.CaptureFixture[str]) -> None:
+    git(unreleased, "tag", "v1.2.3", "HEAD^")
+    git(unreleased, "tag", "other")
+    assert release_tag.unreleased("1.2.3", lambda: ["v1.2.3"], "nothing") is False
+    with pytest.raises(ValueError, match=r"has the release tag\(s\) v1\.2\.3; set the version"):
+        release_tag.push(str(unreleased.parent / "remote.git"), key)
+    assert capsys.readouterr().out == ""
+    assert git(unreleased, "tag") == "other\nv1.2.3"
+    assert git(unreleased.parent / "remote.git", "tag") == ""
 
 
 def test_needs_a_repository(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -171,9 +206,10 @@ def _not_found(url: str) -> urllib.error.HTTPError:
 
 
 class FakeAPI:
-    def __init__(self, *, release: bool, tag: bool) -> None:
+    def __init__(self, *, release: bool, tag: bool, release_tags: list[str] | None = None) -> None:
         self.release = release
         self.tag = tag
+        self.release_tags = release_tags or []
         self.posted: list[Any] = []
 
     def __call__(self, method: str, url: str, token: str, *, json_body: object = None) -> Any:
@@ -187,6 +223,8 @@ class FakeAPI:
             if not self.tag:
                 raise _not_found(url)
             return {}
+        if method == "GET" and url == f"{base}/git/matching-refs/tags/v":
+            return [{"ref": f"refs/tags/{tag}"} for tag in self.release_tags]
         assert (method, url) == ("POST", f"{base}/releases")
         self.posted.append(json_body)
         return {}
@@ -235,3 +273,27 @@ def test_release_fails_on_another_error(monkeypatch: pytest.MonkeyPatch, capsys:
     monkeypatch.setattr(github, "request", forbidden)
     assert cli.main(["release-tag", "release"]) == 1
     assert "HTTP 403" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("project")
+def test_release_does_nothing_at_0_0_0(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("pyproject.toml").write_text(UNRELEASED, encoding="utf-8")
+    api = FakeAPI(release=False, tag=False)
+    monkeypatch.setattr(github, "request", api)
+    assert cli.main(["release-tag", "release"]) == 0
+    assert api.posted == []
+    assert capsys.readouterr().out.startswith(f"{NOT_RELEASED} release.")
+
+
+@pytest.mark.usefixtures("project")
+def test_release_at_0_0_0_fails_with_a_release_tag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("pyproject.toml").write_text(UNRELEASED, encoding="utf-8")
+    api = FakeAPI(release=False, tag=False, release_tags=["v0.2.0", "v0.1.0"])
+    monkeypatch.setattr(github, "request", api)
+    assert cli.main(["release-tag", "release"]) == 1
+    assert api.posted == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "has the release tag(s) v0.1.0, v0.2.0" in captured.err

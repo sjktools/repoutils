@@ -162,6 +162,7 @@ This page describes what each module of repoutils does, for contributors and cod
   So Bump uv, Bump just and Dependabot keep them current, with nothing to change in the templates.
   A build has copies of those files in `repoutils/_repo/`, which `[tool.hatch.build.targets.wheel.force-include]` adds.
 - `src/repoutils/commands/create.py` is `repoutils create`, which writes the files that `skeleton.py` renders into a new directory and runs the steps that make them a commit.
+  It finds the latest release of repoutils on PyPI with `pypi_provenance.get_json()`, unless `--repoutils-from running` makes the project depend on the running repoutils.
   It runs every external command through one runner function that the tests replace.
   That function hides `PYTHONPATH`, `VIRTUAL_ENV` and Git's repository variables from the command.
   `source()` chooses where the new project gets repoutils from, by the build info of the repoutils that runs it.

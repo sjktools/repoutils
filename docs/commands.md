@@ -7,7 +7,7 @@ Run `repoutils <command> --help` to show the options for one command.
 
 | Command | What it does |
 | --- | --- |
-| <a id="create"></a>`create` | Makes a new project that uses repoutils in a new directory, whose name is the project's name. It checks for its prerequisites before it changes anything, then runs `git init -b main`, writes the files, locks the dependencies and the actions, stages the files, runs what `just ci` runs except `lock-check`, and commits on `main`. If a step fails, it leaves the directory in place, uncommitted, and exits with code `1`. It does not create the GitHub repository or change its settings, and prints the steps for that instead (see [Making a new project](create.md)). |
+| <a id="create"></a>`create` | Makes a new project that uses repoutils in a new directory, whose name is the project's name. The project depends on the latest release of repoutils on PyPI, or with `--repoutils-from running`, on the repoutils that runs the command, and the command warns when the files it writes may not match that release. It checks for its prerequisites and finds the latest release before it changes anything, then runs `git init -b main`, writes the files, locks the dependencies and the actions, stages the files, runs what `just ci` runs except `lock-check`, and commits on `main`. If a step fails, it leaves the directory in place, uncommitted, and exits with code `1`. It does not create the GitHub repository or change its settings, and prints the steps for that instead (see [Making a new project](create.md)). |
 
 ## Repository hygiene
 

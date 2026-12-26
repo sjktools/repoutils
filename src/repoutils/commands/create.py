@@ -254,8 +254,21 @@ def source_note(source: skeleton.RepoutilsSource) -> str | None:
     return None
 
 
+def resolve(directory: Path) -> Path:
+    """The directory's real absolute path, with no `..` or links in its parent.
+
+    The directory doesn't exist yet, so this resolves its parent, which must,
+    and joins its name. Unlike `os.path.normpath`, resolving can't take `..`
+    after a link to the wrong place.
+    """
+    directory = directory.absolute()
+    if directory.name == "..":
+        return directory.resolve()
+    return directory.parent.resolve() / directory.name
+
+
 def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | None = None) -> int:
-    directory = request.directory.absolute()
+    directory = resolve(request.directory)
     try:
         check_directory(directory)
         skeleton.module_name(directory.name)

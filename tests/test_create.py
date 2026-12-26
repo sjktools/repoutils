@@ -168,11 +168,27 @@ def test_refuses_a_broken_link(tmp_path: Path) -> None:
     assert create.main(Request(tmp_path / "link"), Runner(), RELEASE) == 1
 
 
-def test_refuses_a_missing_parent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+# Windows takes `..` out of a path itself, and making a link needs privileges there.
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX resolves .. after the directory before it")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        Path("missing"),
+        pytest.param(Path("missing") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("file") / "..", marks=POSIX_ONLY),
+        pytest.param(Path("loop"), marks=POSIX_ONLY),
+    ],
+)
+def test_refuses_a_missing_parent(tmp_path: Path, parent: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "file").touch()
+    if parent == Path("loop"):
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")
     runner = Runner()
-    assert create.main(Request(tmp_path / "missing" / "proj"), runner, RELEASE) == 1
+    assert create.main(Request(tmp_path / parent / "proj"), runner, RELEASE) == 1
     assert runner.calls == []
-    assert "isn't a directory" in capsys.readouterr().err
+    assert f"{tmp_path / parent} isn't a directory" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["-bad", "has space", "class", "1st"])

@@ -13,9 +13,12 @@ uncommitted, and exits 1.
 It never creates the GitHub repository or changes GitHub's settings: it prints
 the steps for that, in the order they must happen.
 
-The project depends on the repoutils that runs the command: a release from
-PyPI, a dev build from TestPyPI, a build of a commit from that commit in Git,
-or a checkout with uncommitted changes from its path.
+By default, the project depends on the latest release of repoutils on PyPI,
+however the command itself was installed. With `--repoutils-from running`, it
+depends on the repoutils that runs the command instead: a release from PyPI, a
+dev build from TestPyPI, a build of a commit from that commit in Git, or a
+checkout with uncommitted changes from its path. The templates always come from
+the running repoutils, so the command warns when that isn't the release.
 """
 
 import argparse
@@ -25,11 +28,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from repoutils import build_info, justfile_standard, release_versions, skeleton
+from repoutils import build_info, justfile_standard, pypi_provenance, release_versions, skeleton
 from repoutils.checkout import git_env
 from repoutils.docstrings import summary
 
@@ -48,6 +52,11 @@ _HIDDEN = ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 _AFTER_COMMIT = ("build", "smoke")
 _SKIPPED = ("lock-check",)
 _VERSION_RE = re.compile(r"\b(\d+(?:\.\d+)+)\b")
+# Where the project gets repoutils from: the latest release on PyPI, or the
+# repoutils that runs the command.
+LATEST = "latest"
+RUNNING = "running"
+REPOUTILS_FROM = (LATEST, RUNNING)
 
 
 def _run(args: list[str], cwd: Path, capture: bool) -> subprocess.CompletedProcess[str]:
@@ -76,6 +85,7 @@ class Request:
     python: int | None = None
     # The GitHub user or organization, or None for gh's user.
     owner: str | None = None
+    repoutils_from: str = LATEST
 
 
 def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
@@ -97,6 +107,59 @@ def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
     if build_info.is_release(info):
         return skeleton.RepoutilsSource("pypi", info.version)
     return skeleton.RepoutilsSource("git", info.version, info.commit)
+
+
+def latest_release(index: str = pypi_provenance.PYPI_URL) -> str:
+    """The latest release of repoutils on the index at the URL index, raising
+    CreateError if it can't be found. A yanked release, or a dev version, doesn't count."""
+    url = f"{index}/pypi/repoutils/json"
+    name = pypi_provenance.index_name(index)
+    try:
+        project = pypi_provenance.get_json(url)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise CreateError(
+            f"can't find the latest release of repoutils: {name} answered HTTP {error.code} for {url}"
+        ) from None
+    except (OSError, ValueError) as error:
+        raise CreateError(f"can't find the latest release of repoutils from {url}: {error}") from error
+    releases = project.get("releases") if isinstance(project, dict) else None
+    versions = [
+        version
+        for version, files in (releases.items() if isinstance(releases, dict) else ())
+        if release_versions.is_release(version)
+        and isinstance(files, list)
+        and any(isinstance(file, dict) and not file.get("yanked") for file in files)
+    ]
+    if not versions:
+        raise CreateError(f"{name} has no release of repoutils ({url})")
+    return str(max(versions, key=release_versions.release_key))
+
+
+def template_note(info: build_info.BuildInfo, release: str) -> str | None:
+    """A warning that the running repoutils' templates may not match release,
+    the latest release, which the project gets, or None if it's that release."""
+    running = build_info.short(info)
+    latest = release_versions.release_key(release)
+    try:
+        running_key = release_versions.release_key(info.version or "")
+    except ValueError:
+        # A version that can't be compared counts as newer, as it can't be the release.
+        running_key = None
+    if running_key is not None and running_key < latest:
+        return (
+            f"The project gets repoutils {release}, the latest release, but the templates come from {running},"
+            f" which is older, so {release}'s checks may require what they lack."
+            " Run the latest create instead, such as with `uvx repoutils@latest create`."
+        )
+    if running_key != latest or build_info.is_release(info) is not True:
+        return (
+            f"The project gets repoutils {release}, the latest release, but the templates come from {running},"
+            f" which is newer, so they may use what {release} lacks. `just ci` finds that in commands and recipes,"
+            " but not in workflows or composite actions, which only shows on GitHub."
+            f" Give --repoutils-from {RUNNING} to get the running repoutils instead."
+        )
+    return None
 
 
 def _output(runner: Runner, args: list[str], cwd: Path) -> str | None:
@@ -264,10 +327,16 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
         owner = request.owner or _output(runner, ["gh", "api", "user", "--jq", ".login"], directory.parent)
         if not owner:
             raise CreateError("can't find gh's user: give the owner with --owner")
+        info = build_info.read() if info is None else info
+        if request.repoutils_from == RUNNING:
+            repoutils, note = source(info), None
+        else:
+            release = latest_release()
+            repoutils, note = skeleton.RepoutilsSource("pypi", release), template_note(info, release)
         options = skeleton.Options(
             name=directory.name,
             owner=owner,
-            repoutils=source(build_info.read() if info is None else info),
+            repoutils=repoutils,
             kind=request.kind,
             features=request.features,
             license=request.license,
@@ -280,6 +349,8 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
     except (CreateError, ValueError) as error:
         print(f"repoutils create: {error}", file=sys.stderr)
         return 1
+    if note is not None:
+        print(f"repoutils create: warning: {note}", file=sys.stderr)
     try:
         build(directory, options, rendered, runner)
     except CommittedError as error:
@@ -293,8 +364,9 @@ def main(request: Request, runner: Runner = _run, info: build_info.BuildInfo | N
         f" from {options.repoutils.kind}. Next, on GitHub:\n"
     )
     print("\n".join(next_steps(options, directory)))
-    if (note := source_note(options.repoutils)) is not None:
-        print(f"\n{note}")
+    for warning in (source_note(options.repoutils), note):
+        if warning is not None:
+            print(f"\n{warning}")
     return 0
 
 
@@ -332,6 +404,24 @@ def run(argv: Sequence[str]) -> int:
         help="the oldest Python the project supports, such as 3.13 (default: the minor version before the latest)",
     )
     parser.add_argument("--owner", help="the GitHub user or organization of the repository (default: gh's user)")
+    parser.add_argument(
+        "--repoutils-from",
+        choices=REPOUTILS_FROM,
+        default=LATEST,
+        help="get the latest release of repoutils from PyPI, or the repoutils that runs this command"
+        " (default: %(default)s; the templates always come from the running repoutils)",
+    )
     args = parser.parse_args(argv)
     features = frozenset(feature for feature in skeleton.FEATURES if getattr(args, feature.replace("-", "_")))
-    return main(Request(args.directory, args.kind, features, args.license, args.description, args.python, args.owner))
+    return main(
+        Request(
+            args.directory,
+            args.kind,
+            features,
+            args.license,
+            args.description,
+            args.python,
+            args.owner,
+            args.repoutils_from,
+        )
+    )

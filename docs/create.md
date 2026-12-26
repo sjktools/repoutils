@@ -63,11 +63,10 @@ The versions of uv, just and Python, the minimums of the development tools, and 
 
 | Option | What it sets | Default |
 | --- | --- | --- |
-| `--kind` | `app` gives the project a command, with a `[project.scripts]` entry and `__main__.py`. `library` gives it neither. | `library`, or `app` with `--django` |
+| `--kind` | `app` gives the project a command, with a `[project.scripts]` entry and `__main__.py`. `library` gives it neither. `django` makes a Django project, which is an app with the `djlint` and `screenshots` features (see [Django projects](#django-projects)). | `library` |
 | `--pypi-publication` | The `pypi-publication` feature: the build, the TestPyPI and PyPI publish workflow, and the release jobs. | off |
 | `--screenshots` | The `screenshots` feature, with the placeholder script. | off |
 | `--djlint` | The `djlint` feature, which lints and formats templates with djLint. | off |
-| `--django` | A Django project (see [Django projects](#django-projects)). It implies `--kind app`, `--djlint` and `--screenshots`, and the command refuses it with `--kind library`. | off |
 | `--license` | The licence: `MIT-0`, `MIT`, `Apache-2.0` or `BSD-3-Clause`. | `MIT-0` |
 | `--description` | The one-line description in `pyproject.toml` and `README.md`. | a placeholder that the prose checks accept |
 | `--python` | The oldest Python that the project supports, such as `3.13`. It can't be older than the oldest Python that repoutils supports. | the minor version before the latest one |
@@ -76,9 +75,9 @@ The versions of uv, just and Python, the minimums of the development tools, and 
 
 ## Django projects
 
-With `--django`, the command makes a Django project, such as `repoutils create --django swactory`.
+With `--kind django`, the command makes a Django project, such as `repoutils create --kind django swactory`.
 The project is an app with the `djlint` and `screenshots` features, with or without `--pypi-publication`.
-`django` is not a value of `[tool.repoutils] features`, as no check needs to know that a project uses Django.
+`django` is a kind and not a value of `[tool.repoutils] features`, as no check needs to know that a project uses Django.
 
 The project gets these files as well as those of any app:
 

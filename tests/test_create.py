@@ -299,19 +299,25 @@ def test_command_line_refuses_a_bad_python(capsys: pytest.CaptureFixture[str]) -
 
 
 @pytest.mark.parametrize(
-    ("info", "note"),
+    ("info", "note", "downstream"),
     [
-        (build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils")), "which only this machine has"),
-        (build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 2), "from git, not a release"),
+        (build_info.BuildInfo("1.2.3", COMMIT, True, Path("/src/repoutils")), "which only this machine has", False),
+        (
+            build_info.BuildInfo("1.2.3", COMMIT, False, None, "v1.2.3", 2),
+            f"from git, not a release. `downstream bump` moves it to the first release whose tag contains {COMMIT}.",
+            True,
+        ),
+        (build_info.BuildInfo("1.2.4.dev5", COMMIT, False, None), "from testpypi, not a release.", True),
     ],
 )
 def test_a_project_that_isnt_from_a_release(
-    tmp_path: Path, info: build_info.BuildInfo, note: str, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, info: build_info.BuildInfo, note: str, downstream: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert create.main(Request(tmp_path / "proj"), Runner(), info) == 0
     out = capsys.readouterr().out
     assert note in out
-    assert "DOWNSTREAM_REPOS" not in out
+    # downstream bump can move a project from a commit that a release contains, but not from a path.
+    assert ("DOWNSTREAM_REPOS" in out) is downstream
 
 
 def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

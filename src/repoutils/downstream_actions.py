@@ -11,6 +11,10 @@ regenerates `.github/workflows/actions.lock` with `gh actions-lock`, which
 also locks the actions that the upstream's actions use in turn, and checks it
 with `gh actions-lock --verify`, relocking it if that fails.
 
+A `uses:` at a full commit hash, such as one that `repoutils create` writes,
+moves to a release's tag too, if the tag contains that commit, as the
+release then has everything the commit had.
+
 A dev version, a test build on TestPyPI, has no tag, so for one, `move` sets
 the refs to the commit the build came from instead. Stdlib-only, like every
 repoutils module."""
@@ -18,7 +22,7 @@ repoutils module."""
 import re
 from pathlib import Path
 
-from repoutils import action_refs, release_versions
+from repoutils import action_refs, release_versions, upstream_history
 from repoutils.action_refs import Use
 from repoutils.commands import actions_lock
 from repoutils.locked_actions import ACTIONS_LOCK
@@ -57,11 +61,13 @@ def uses(root: Path, upstream: str) -> list[Use]:
     return [use for use in action_refs.all_uses(root) if use.repo == upstream.lower()]
 
 
-def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]:
+def stale(root: Path, upstream: str, version: str, ref: str | None, *, upstream_root: Path = Path()) -> list[Use]:
     """The `uses:` of the upstream's actions in root that aren't at ref, the
     tag for version or the commit its dev build came from, raising
     RuntimeError if one isn't at a release tag, or is at a newer one than
-    version, as bump never lowers a ref, or if there's one and ref is None."""
+    version, as bump never lowers a ref, or if there's one and ref is None.
+    For a release, a `uses:` at a full commit hash is stale too, if the
+    upstream's checkout at upstream_root finds that the tag contains it."""
     new, result = release_versions.release_key(version), []
     for use in uses(root, upstream):
         if use.ref == ref:
@@ -72,10 +78,14 @@ def stale(root: Path, upstream: str, version: str, ref: str | None) -> list[Use]
                 f"{where} uses {use.action}@{use.ref}, and {version} is a dev version, which has no tag to move it "
                 "to, so give the commit the build came from"
             )
+        if _HASH_RE.fullmatch(use.ref) and not release_versions.is_dev(version):
+            upstream_history.contains(upstream_root, use.ref, ref, f"{where} uses {use.action}@{use.ref}")
+            result.append(use)
+            continue
         if not _TAG_RE.fullmatch(use.ref):
             raise RuntimeError(
                 f"{where} uses {use.action}@{use.ref}, which bump can't move, as {use.ref} isn't a release tag "
-                "of the form vX.Y.Z, so bump it by hand"
+                "of the form vX.Y.Z, or for a release, a full commit hash, so bump it by hand"
             )
         if release_versions.release_key(use.ref[1:]) > new:
             raise RuntimeError(

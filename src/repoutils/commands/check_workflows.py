@@ -38,6 +38,8 @@ It also checks that every workflow, standard or not:
 It doesn't compare anything else in a workflow, as projects differ in their
 branches, steps and other jobs.
 
+The jobs of ``bump-downstream.yml`` that need their checkout's full history,
+``plan``, ``bump`` and ``push``, must check out with ``fetch-depth: 0``.
 It also checks that ``.github/jactionlint.yaml``, the config that ``just
 lint-workflows`` runs jactionlint with, has the standard contents, up to
 comments, whitespace and quoting, so a project lints its workflows with the standard
@@ -407,8 +409,14 @@ def problems(root: Path, settings: Settings) -> list[str]:
         if workflow.cancels_superseded_runs:
             found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
         if workflow.file not in unreadable:
-            ids = {job.id for job in jobs(workflow.file, lines)}
-            found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in ids]
+            by_id = {job.id: job for job in jobs(workflow.file, lines)}
+            found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in by_id]
+            found += [
+                f"`{shown}`'s `{job}` job doesn't check out with `fetch-depth: 0`, so its checkout lacks the history "
+                "it needs."
+                for job in workflow.full_history
+                if job in by_id and not by_id[job].full_history
+            ]
     return found + jactionlint_problems(root)
 
 

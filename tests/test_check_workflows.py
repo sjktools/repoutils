@@ -46,11 +46,24 @@ ENV = 'env:\n  PYTHONUNBUFFERED: "1"\n'
 PERMISSIONS = "permissions: {}\n"
 
 
+CHECKOUT = "      - uses: actions/checkout@v7.0.1\n        with:\n          fetch-depth: 0\n"
+
+
 def write_workflow(
-    root: Path, workflow: Workflow, features: frozenset[str], skip: str = "", jobs: tuple[str, ...] = ()
+    root: Path,
+    workflow: Workflow,
+    features: frozenset[str],
+    skip: str = "",
+    jobs: tuple[str, ...] = (),
+    shallow: str = "",
 ) -> None:
     """Write a minimal copy of workflow that meets the standard, but without the action skip,
-    with the standard jobs and jobs (the first job has the steps)."""
+    with the standard jobs and jobs (the first job has the steps). Each job that needs the full
+    history checks out with it, but for the job shallow."""
+
+    def checkout(job: str) -> str:
+        return CHECKOUT if job in workflow.full_history and job != shallow else ""
+
     steps = "".join(
         f"      - uses: {REPOSITORY}/.github/actions/{action}@v1.0.0\n"
         for action in workflow.standard_actions(features)
@@ -59,10 +72,13 @@ def write_workflow(
     path = root / ".github" / "workflows" / workflow.file
     path.parent.mkdir(parents=True, exist_ok=True)
     first, *rest = (*workflow.standard_jobs(features), *jobs) or ("job",)
-    others = "".join(f"  {job}:\n    runs-on: ubuntu-latest\n" for job in rest)
+    others = "".join(
+        f"  {job}:\n    runs-on: ubuntu-latest\n" + (f"    steps:\n{checkout(job)}" if checkout(job) else "")
+        for job in rest
+    )
     concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
     top = f"name: {workflow.name}\non: push\n{concurrency}{PERMISSIONS}{ENV}"
-    path.write_text(f"{top}jobs:\n  {first}:\n    steps:\n{steps}{others}")
+    path.write_text(f"{top}jobs:\n  {first}:\n    steps:\n{checkout(first)}{steps}{others}")
 
 
 def write_standard(root: Path, features: frozenset[str] = FEATURES) -> None:
@@ -387,6 +403,20 @@ def test_downstreams_feature_needs_the_bump_workflow(tmp_path: Path) -> None:
     ]
     write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features)
     assert problems(tmp_path, settings) == []
+    # bump and push check that a release contains the commit of a pin they move.
+    for job in ("plan", "bump", "push"):
+        write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features, shallow=job)
+        assert problems(tmp_path, settings) == [
+            f"`.github/workflows/bump-downstream.yml`'s `{job}` job doesn't check out with `fetch-depth: 0`,"
+            " so its checkout lacks the history it needs."
+        ]
+    write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features)
+    path = tmp_path / ".github/workflows/bump-downstream.yml"
+    path.write_text(path.read_text().replace("fetch-depth: 0", "'fetch-depth': \"0\""))
+    assert problems(tmp_path, settings) == []
+    path.write_text(path.read_text().replace('"0"', "1"))
+    assert len(problems(tmp_path, settings)) == 3
+    write_workflow(tmp_path, BY_FILE["bump-downstream.yml"], settings.features)
     write_workflow(tmp_path, BY_FILE["upgrade-issues.yml"], settings.features, skip="downstream-upgrade-issues")
     assert problems(tmp_path, settings) == [
         "`.github/workflows/upgrade-issues.yml` doesn't use the `downstream-upgrade-issues` action."

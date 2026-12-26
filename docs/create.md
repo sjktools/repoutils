@@ -81,7 +81,8 @@ The project depends on the repoutils that runs the command, so that you can test
 The last three use the composite actions at the commit of the build, so that commit must be on GitHub.
 A project from a path works only on the machine that has that path, so its CI on GitHub can't install repoutils.
 Use it to try out uncommitted changes, and make a project to push from a release or a pushed commit.
-`downstream bump` moves a project only from one release to the next, so the command prints the step for `DOWNSTREAM_REPOS` only for a project from a release.
+`downstream bump` moves a project from a development build or a commit to the first release whose tag contains that commit, but never from a path.
+So the command prints the step for `DOWNSTREAM_REPOS` for every project except one from a path.
 The command refuses a build with uncommitted changes that is not a source checkout, as no index or commit has it.
 
 ## Next steps
@@ -94,4 +95,4 @@ The command prints the steps for GitHub, in this order:
 3. Set the secrets and variables that `[tool.repoutils.secrets]` and `[tool.repoutils.variables]` list, and run `just github-settings-check` to find any that are missing (see [Secrets and variables](secrets.md)).
 4. With `pypi-publication`, add `publish-pypi.yml` of the repository as a trusted publisher of the project on PyPI with the `pypi` environment.
    Add it on TestPyPI too, with the `testpypi` environment.
-5. For a project from a release, ask the maintainers of repoutils to add the repository to its `DOWNSTREAM_REPOS` variable, so that each release of repoutils opens a pull request that bumps the project (see [Bumping downstream projects after a release](downstream.md)).
+5. Unless the project is from a path, ask the maintainers of repoutils to add the repository to its `DOWNSTREAM_REPOS` variable, so that each release of repoutils opens a pull request that bumps the project (see [Bumping downstream projects after a release](downstream.md)).

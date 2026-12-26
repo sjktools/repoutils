@@ -332,3 +332,10 @@ def test_bump_pr_uses_gh(project: Path, fake: FakeGitHub, monkeypatch: pytest.Mo
     monkeypatch.setattr(github, "gh_output", lambda *args, **kwargs: answers[args[0]])
     assert bump_version.run(["patch", "--pr"]) == 0
     assert fake.created
+
+
+def test_dev_version_of_an_unreleased_project() -> None:
+    # 0.0.0 means not released yet, and Publish's dev builds still work then.
+    assert bump_version.dev_version("0.0.0", "patch", 5) == "0.0.1.dev5"
+    assert bump_version.bumped("0.0.0", "patch") == "0.0.1"
+    assert bump_version.bumped("0.0.0", "minor") == "0.1.0"

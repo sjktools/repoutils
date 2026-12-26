@@ -16,8 +16,18 @@ dynamic = ["readme"]
 # @if !pypi-publication
 readme = "README.md"
 # @endif
+# @if django
+dependencies = [
+@dependencies@
+]
+# @endif
+# @if !django
 dependencies = []
+# @endif
 classifiers = [
+# @if django
+    "Framework :: Django",
+# @endif
     "Programming Language :: Python :: 3",
 ]
 
@@ -74,6 +84,13 @@ screenshots = [
 default-branch = "main"
 # The optional repoutils features this project uses, which decide the standard justfile recipes and workflows.
 features = [@features@]
+# @if django
+
+# pyright isn't in `just check`, as it doesn't understand Django's model and
+# manager types the way django-stubs' mypy plugin does.
+[tool.repoutils.justfile]
+omit-dependencies = { check = ["pyright"] }
+# @endif
 
 [tool.repoutils.long-files]
 include = ["*.py"]
@@ -308,6 +325,12 @@ strict = true
 mypy_path = "src"
 explicit_package_bases = true
 warn_unreachable = true
+# @if django
+plugins = ["mypy_django_plugin.main"]
+
+[tool.django-stubs]
+django_settings_module = "@module@.settings"
+# @endif
 
 [tool.pyright]
 include = ["src", "tests"]
@@ -318,6 +341,9 @@ extraPaths = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["error"]
+# @if django
+DJANGO_SETTINGS_MODULE = "@module@.settings"
+# @endif
 
 [tool.coverage.run]
 source = ["@module@"]
@@ -333,5 +359,10 @@ output = "coverage.xml"
 
 # `just templates-lint` and `just templates-fmt` run djlint on the project's templates.
 [tool.djlint]
+# @if django
+profile = "django"
+# @endif
+# @if !django
 profile = "jinja"
+# @endif
 # @endif

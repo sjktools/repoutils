@@ -167,7 +167,7 @@ jobs:
           python3 -m repoutils autofix merge --help
 
   # Runs `repoutils create` from this commit's wheel, end to end, for a library
-  # with no features and an app with every feature. So the project it makes
+  # with no features, an app with every feature and a Django project. So the project it makes
   # gets repoutils from this commit as a git source, with the composite actions
   # at this commit's SHA, and its `just check` checks the templates against
   # this commit's standards: a PR that changes a standard and its template
@@ -190,6 +190,8 @@ jobs:
             options: --kind library
           - name: demo-app
             options: --kind app --pypi-publication --screenshots --djlint
+          - name: demo-django
+            options: --django --pypi-publication
     runs-on: ubuntu-latest
     permissions:
       contents: read

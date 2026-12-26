@@ -154,7 +154,8 @@ This page describes what each module of repoutils does, for contributors and cod
   `bump-github-releases.yml` is the exception, as repoutils pins no GitHub releases, so its copy is the example in `docs/github-releases.md`, which you change with the standard instead.
 - `src/repoutils/skeleton.py` renders the files of a new project that uses repoutils, for `repoutils create`.
   The files come from the templates in `src/repoutils/templates/`, which have a `.tmpl` suffix so that this repository's own checks don't read them.
-  A template's `# @if <flag>` and `# @endif` lines keep the lines between them only for a project with that feature, kind or author, and `@name@` stands for a value.
+  A template's `# @if <flag>` and `# @endif` lines keep the lines between them only for a project with that feature, kind or author, or for a Django project, and `@name@` stands for a value.
+  A Django project's own files are the templates in `templates/django/`.
   The justfile isn't a template, as it's the standard recipes of `justfile_standard.py` for the project's features.
   The workflow templates are adapted copies of this repository's workflows, so change a standard workflow's template with the workflow.
   A test renders every combination of features and kinds and runs the offline checks on it, such as `check-workflows` and `check-justfile`.
@@ -167,6 +168,8 @@ This page describes what each module of repoutils does, for contributors and cod
   `source()` chooses where the new project gets repoutils from, by the build info of the repoutils that runs it.
   The commit comes before `just build smoke`, as `smoke` compares the wheel's commit with the checkout's.
   A failed `smoke` deletes the branch again and leaves the files staged.
+  For a Django project, `cooldown_lock()` gives the second `uv lock`, which leaves out the last seven days' releases of every package but repoutils and the dev tools whose minimums come from repoutils' own lock, with what those need.
+  A third `uv lock` then takes the cutoff out of `uv.lock` again, and keeps the versions.
 - `src/repoutils/docstrings.py` gives the summary a command's `--help` shows, the first paragraph of its module docstring.
   It returns None under `python -OO`, which strips docstrings.
 - `README.md` gives a one-line summary of each command, and the files in `docs/` describe the commands in more detail.

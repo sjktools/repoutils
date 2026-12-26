@@ -1,9 +1,11 @@
+import io
 import shlex
 import shutil
 import subprocess
 import sys
 import urllib.error
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -386,7 +388,7 @@ def test_latest_release(monkeypatch: pytest.MonkeyPatch, releases: dict[str, obj
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        (urllib.error.HTTPError("u", 503, "down", {}, None), "PyPI answered HTTP 503"),  # type: ignore[arg-type]
+        (urllib.error.HTTPError("u", 503, "down", Message(), io.BytesIO(b"")), "PyPI answered HTTP 503"),
         (urllib.error.URLError("no network"), "no network"),
         (ValueError("not JSON"), "not JSON"),
     ],

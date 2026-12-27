@@ -58,6 +58,46 @@ That label marks the issues that track what the next upgrade of `repoutils` need
 When you pass `--exit-zero`, `check-labels` reports a missing label and exits with code `0`.
 It still exits with code `1` if it cannot read `pyproject.toml`, or if `[[tool.repoutils.labels]]` is malformed.
 
+## Checking the labels of issues
+
+`repoutils issues check` reads the open issues of the repository and lists each issue that breaks a rule.
+It does not read pull requests, and it does not change any issue.
+It needs a token that can read issues.
+
+Each `[[tool.repoutils.label-groups]]` entry in `pyproject.toml` gives the rules for a group of labels.
+The labels of a group are the labels that `[[tool.repoutils.labels]]` defines whose names start with the `prefix` of the group and a colon.
+For example, `type:bug` is a label of the group whose `prefix` is `type`.
+Names match case-insensitively.
+An entry has these settings:
+
+- `prefix`: the start of the names of the labels in the group, without the colon.
+- `required` (default `false`): each open issue must have a label of the group.
+- `exclusive` (default `false`): an issue can have at most one label of the group.
+  When `required` and `exclusive` are both `true`, each issue must have exactly one label of the group.
+- `not-on` (default `[]`): the issues that the group does not apply to.
+  These issues do not need a label of the group, and they must not have one.
+  The entry `parent` means an issue that has sub-issues, and any other entry is the name of a label that `[[tool.repoutils.labels]]` defines.
+
+An issue breaks a rule in each of these cases:
+
+- It has no labels, and the command then does not also list each required group that the issue lacks.
+- It has no label of a group whose `required` is `true`.
+- It has more than one label of a group whose `exclusive` is `true`.
+- It has a label that starts with the `prefix` of a group, which `[[tool.repoutils.labels]]` does not define, such as `priority:p4`.
+- It has a label of a group whose `not-on` includes the issue.
+- Its body is blank: empty, only whitespace, or only HTML comments, as an unchanged issue template leaves it.
+
+With no `[[tool.repoutils.label-groups]]` entries, the command checks only for issues with no labels and issues with a blank body.
+
+The report is Markdown by default: each issue with its number, title and link, followed by the rules that it breaks.
+With `--format json`, the report is a list of objects, each with the `number`, `title` and `url` of an issue and its `violations`.
+Each violation has a `kind` (`unlabelled`, `missing`, `multiple`, `undefined`, `not-on` or `blank-body`), the `group` prefix (`null` for `unlabelled` and `blank-body`), and the `labels` of the issue that the violation is about.
+`--output` writes the report to a file instead of printing it.
+
+The command exits with code `1` if an issue breaks a rule.
+`--exit-zero` works in the same way as in `labels check`.
+An issue that has nothing to do with a pull request must not fail that pull request, so run the command from a manual or scheduled workflow, or from a recipe that `just ci` does not run.
+
 ## Repository settings
 
 `[tool.repoutils.repo-settings]` configures the settings on the General settings page of a repository, primarily in the Features and Pull Requests sections.

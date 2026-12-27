@@ -117,6 +117,7 @@ GROUPS: dict[str, list[Command]] = {
         Command("review-pr", "review_pr", "Review a PR with agy or Codex and post the review as a comment"),
     ],
     "Issues": [
+        Command("issues", "issues", "Report open issues that break the label rules or have a blank body"),
         Command("plan-issue", "plan_issue", "Plan an issue with agy or Codex and post the plan as a comment"),
         Command(
             "implement-issue",

@@ -63,6 +63,8 @@ class FakeGitHub:
         self.actions = actions
         self.environments = environments
         self.calls: list[str] = []
+        # The URLs that answer 404.
+        self.missing: set[str] = set()
 
     def __call__(self, method: str, url: str, token: str, **kwargs: object) -> Any:
         assert token == "tok"
@@ -72,8 +74,10 @@ class FakeGitHub:
         for repo, text in self.pyprojects.items():
             if url == f"{API}/repos/{repo}/contents/pyproject.toml":
                 return _contents(text)
-        if url.endswith("/contents/pyproject.toml"):
+        if url.endswith("/contents/pyproject.toml") or url in self.missing:
             raise _not_found(url)
+        if url in {f"{API}/repos/d/r", f"{API}/repos/s/r"} or "/commits/" in url:
+            return {}
         path = url.removeprefix(f"{API}/repos/d/r/")
         assert "page=" in query
         if path == "environments":
@@ -417,3 +421,20 @@ def test_failing_to_create_an_environment_fails(
     captured = capsys.readouterr()
     assert "exist there" not in captured.out
     assert "couldn't create environment release in d/r" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("argv", "missing", "error"),
+    [
+        ([], f"{API}/repos/d/r", "d/r doesn't exist, or the token can't see it"),
+        (["--dest-ref", "nope"], f"{API}/repos/d/r/commits/nope", "d/r has no branch, tag or commit nope"),
+        (["--dest-ref", "dev"], "", "d/r has no pyproject.toml on dev"),
+    ],
+)
+def test_missing_repository_or_ref(
+    fake: FakeGitHub, capsys: pytest.CaptureFixture[str], argv: list[str], missing: str, error: str
+) -> None:
+    del fake.pyprojects["d/r"]
+    fake.missing.add(missing)
+    assert _copy(["--dry-run", *argv]) == 1
+    assert error in capsys.readouterr().err

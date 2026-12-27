@@ -26,6 +26,7 @@ import re
 import shutil
 import tempfile
 import tomllib
+import urllib.parse
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,6 +66,13 @@ def load_remote(repo: str, token: str, ref: str | None) -> Declared:
     where = f"{repo}'s {config.PYPROJECT}" + (f" on {ref}" if ref else "")
     text = config.repo_pyproject(repo, token, ref)
     if text is None:
+        # GitHub answers 404 for a repository that doesn't exist, or that the token can't see, and for a missing ref.
+        if not github.exists(f"{github.API_URL}/repos/{repo}", token):
+            raise ValueError(f"{repo} doesn't exist, or the token can't see it")
+        if ref and not github.exists(
+            f"{github.API_URL}/repos/{repo}/commits/{urllib.parse.quote(ref, safe='')}", token
+        ):
+            raise ValueError(f"{repo} has no branch, tag or commit {ref}")
         raise config.ConfigError(f"{repo} has no {config.PYPROJECT}" + (f" on {ref}" if ref else ""))
     try:
         tomllib.loads(text)
@@ -183,6 +191,8 @@ def copy(
     if source.lower() == dest.lower():
         raise ValueError(f"SOURCE-REPO and DEST-REPO are both {dest}")
     declared = load_remote(dest, token, dest_ref)
+    # Before anything is printed, so a mistyped SOURCE-REPO fails at once.
+    source_declared = load_remote(source, token, source_ref) if dry_run else None
     wanted = listed_secrets(declared.secrets)
     for name in declared.secrets.lists.get("dependabot", []):
         print(f"Dependabot secret {name}: skipped, as `secrets export-remote` can't export Dependabot secrets")
@@ -199,8 +209,8 @@ def copy(
     if not missing:
         print(f"{dest} has every secret it lists, so there's nothing to copy.")
         return 0
-    if dry_run:
-        supplied = {secret.key for secret in listed_secrets(load_remote(source, token, source_ref).secrets)}
+    if source_declared is not None:
+        supplied = {secret.key for secret in listed_secrets(source_declared.secrets)}
         return _report_dry_run(source, dest, declared, have, missing, supplied)
     if shutil.which("gh") is None:
         raise ValueError("setting a secret needs gh on PATH")

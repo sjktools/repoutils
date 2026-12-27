@@ -7,10 +7,11 @@ as for ``secrets inspect``. The TOML goes to age on its standard input, so the
 plaintext is never written to disk; only the encrypted file is. Each recipient
 is an age recipient or SSH public key given as it is, or a key of a GitHub
 user's that a pinned fingerprint picks from ``https://github.com/<user>.keys``.
-Given the names set at each level in $SECRET_NAMES, as for ``secrets inspect``,
-an environment's job fails if the environment doesn't set a secret it lists,
-rather than export the repository's or the organization's value as the
-environment's.
+It exports each listed secret the job has, and warns of the rest, which
+aren't set. Given the names set at each level in $SECRET_NAMES, as for
+``secrets inspect``, an environment's job also skips, with a warning, a
+secret it lists that the environment doesn't set, rather than export the
+repository's or the organization's value as the environment's.
 ``--self-test`` exports made-up values for the listed secrets to a throwaway
 age identity, and to any recipient or GitHub key given, and checks they decrypt
 as they were.
@@ -40,6 +41,8 @@ AGE_SSH_TYPES = ("ssh-ed25519", "ssh-rsa")
 # A GitHub username, then a SHA256 fingerprint as ssh-keygen -l prints it.
 _GITHUB_KEY_RE = re.compile(r"(?P<user>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?P<fingerprint>SHA256:[A-Za-z0-9+/]{43})=?")
 KEYS_URL = "https://github.com/{user}.keys"
+# What export says of the listed secrets that the job can't export as its own.
+SKIPPED = "Listed in pyproject.toml, but not exported, as the job doesn't have them as its own"
 
 
 def github_key(text: str) -> tuple[str, str]:
@@ -119,7 +122,13 @@ def _run_url() -> str | None:
 
 
 def summary_markdown(
-    title: str, names: list[str], recipients: list[str], unlisted: list[str], output: Path, note: str = ""
+    title: str,
+    names: list[str],
+    recipients: list[str],
+    unlisted: list[str],
+    output: Path,
+    note: str = "",
+    skipped: Iterable[str] = (),
 ) -> str:
     lines = [f"## {title}", ""]
     if note:
@@ -127,6 +136,9 @@ def summary_markdown(
     lines += [f"Exported {len(names)} secret(s), encrypted with age to:", ""]
     lines += [f"- {recipient}" for recipient in recipients]
     lines += ["", "Secrets: " + ", ".join(f"`{name}`" for name in names) + "."]
+    skipped = list(skipped)
+    if skipped:
+        lines += ["", f"> [!WARNING]\n> {SKIPPED}: " + ", ".join(f"`{name}`" for name in skipped) + "."]
     if unlisted:
         lines += ["", "Not listed in pyproject.toml, so not exported: " + ", ".join(f"`{n}`" for n in unlisted) + "."]
     lines += [
@@ -167,17 +179,16 @@ def export(
     if secrets_json is None:
         raise ValueError(f"${secret_inspect.ENV_VAR} isn't set: set it to ${{{{ toJSON(secrets) }}}} in the workflow")
     values = secret_inspect.read_secrets(secrets_json)
-    missing = [name for name in wanted if name.upper() not in values]
-    if missing:
-        raise ValueError(f"the job doesn't have these secrets, so nothing was exported: {', '.join(missing)}")
     here = levels.environment(environment) if levels is not None and environment is not None else None
+    # A secret the job lacks, or only inherits from the repository or organization, isn't the environment's to export.
+    skipped = [f"{name} (not set)" for name in wanted if name.upper() not in values]
     if levels is not None and here is not None:
-        inherited = [f"{name} ({levels.source(name)})" for name in wanted if name.upper() not in here]
-        if inherited:
-            raise ValueError(
-                f"environment {environment} doesn't set these secrets, and the job only inherits them, "
-                f"so nothing was exported: {', '.join(inherited)}"
-            )
+        skipped += [
+            f"{name} (only {levels.source(name)}, which the job inherits)"
+            for name in wanted
+            if name.upper() in values and name.upper() not in here
+        ]
+    wanted = [name for name in wanted if name.upper() in values and (here is None or name.upper() in here)]
     shown = list(recipients)
     recipients = list(recipients)
     for user, fingerprint in github_keys:
@@ -198,6 +209,8 @@ def export(
     # An inherited secret is the repository's job's to name.
     unlisted = sorted(name for name in values if name not in known and (here is None or name in here))
     print(f"Exported {len(wanted)} secret(s) to {output}, encrypted to {', '.join(shown)}: {', '.join(wanted)}")
+    if skipped:
+        print(f"{github.annotation('warning')}{SKIPPED}: {', '.join(skipped)}", file=sys.stderr)
     if unlisted:
         print(f"Not listed in pyproject.toml, so not exported: {', '.join(unlisted)}", file=sys.stderr)
     note = secret_levels.unknown_levels("secrets export-remote") if environment is not None and levels is None else ""
@@ -205,7 +218,7 @@ def export(
         print(note, file=sys.stderr)
     if summary is not None:
         with summary.open("a", encoding="utf-8") as file:
-            file.write(summary_markdown(title, wanted, shown, unlisted, output, note))
+            file.write(summary_markdown(title, wanted, shown, unlisted, output, note, skipped))
     return 0
 
 

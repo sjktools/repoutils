@@ -116,9 +116,10 @@ Pass `--no-secret-names` to start the workflow without that input, for example w
 
 `repoutils secrets export` also runs inside a GitHub Actions workflow and writes an encrypted backup of the secret values using [age](https://age-encryption.org).
 Pass the job secrets in `SECRETS_JSON` in the same way as for `inspect`.
-The command exports the `actions` list, or exports `environments.NAME` when you pass `--environment NAME`, and fails if `SECRETS_JSON` lacks any listed secret.
+The command exports the `actions` list, or exports `environments.NAME` when you pass `--environment NAME`.
+It exports each listed secret that `SECRETS_JSON` has, and skips each listed secret that `SECRETS_JSON` lacks, with a warning in its output and its summary.
 `export-remote` passes the secret names to the workflow in the same way as `inspect-remote`, and the workflow gives them to `export` in `SECRET_NAMES`.
-When `SECRET_NAMES` is set, `export --environment NAME` fails if the environment does not have a listed secret, rather than export the repository or organization secret that the job gets instead.
+When `SECRET_NAMES` is set, `export --environment NAME` also skips, with the same warning, a listed secret that the environment does not have, rather than export the repository or organization secret that the job gets instead.
 When `SECRET_NAMES` is empty or not set, its summary says that it cannot tell inherited secrets apart.
 It does not export `other` because those secrets belong to the organization rather than the repository.
 It formats the secrets as a TOML table (`[actions]` or `[environments.NAME]`) and pipes the TOML text to the standard input of `age`.
@@ -258,7 +259,7 @@ It prints each secret that it would copy because `SOURCE-REPO` lists the secret,
 - The export fails, in the cases that `export-remote` lists, although `copy` still sets the secrets that the export holds.
 - `gh secret set` fails, or `copy` cannot create an environment.
 
-A secret that the export of `SOURCE-REPO` does not hold does not make `copy` fail.
+A secret that the export of `SOURCE-REPO` does not hold does not make `copy` fail, nor does it make the export fail, even when `SOURCE-REPO` lists the secret but does not have it.
 
 `copy` uses one token for both repositories: `$GITHUB_TOKEN`, or `gh auth token` when that variable is not set.
 For `SOURCE-REPO`, the token needs the same permissions as `export-remote`, or only the Contents `read` permission with `--dry-run`.

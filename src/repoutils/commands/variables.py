@@ -45,7 +45,7 @@ import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path
 
-from repoutils import config, github, settings_modes, workflows
+from repoutils import config, github, secret_lists, settings_modes, workflows
 from repoutils.commands import secrets
 from repoutils.docstrings import summary
 from repoutils.workflows_standard import DOWNSTREAMS
@@ -63,12 +63,12 @@ DOWNSTREAM_REPOS = "DOWNSTREAM_REPOS"
 PER_PAGE = 30
 
 
-def load_with_unused(root: Path = Path()) -> tuple[secrets.Listed, list[str]]:
+def load_with_unused(root: Path = Path()) -> tuple[secret_lists.Listed, list[str]]:
     """What ``[tool.repoutils.variables]`` in ``root/pyproject.toml`` lists, and
     its ``unused`` list apart; raising config.ConfigError (a ValueError) if
     it's malformed, ``unused`` names a variable no other list does, or the
     project has the downstreams feature but ``actions`` lacks DOWNSTREAM_REPOS."""
-    listed = secrets.load_listed(SECTION, [ACTIONS, secrets.OTHER, UNUSED], "variable", root)
+    listed = secret_lists.load_listed(SECTION, [ACTIONS, secret_lists.OTHER, UNUSED], "variable", root)
     if DOWNSTREAMS in config.features(root) and DOWNSTREAM_REPOS not in {
         name.upper() for name in listed.lists.get(ACTIONS, [])
     }:
@@ -81,23 +81,23 @@ def load_with_unused(root: Path = Path()) -> tuple[secrets.Listed, list[str]]:
     for name in unused:
         if name.upper() not in elsewhere:
             raise config.ConfigError(
-                f"{TABLE} {UNUSED} {name!r} isn't listed under {ACTIONS}, environments or {secrets.OTHER}"
+                f"{TABLE} {UNUSED} {name!r} isn't listed under {ACTIONS}, environments or {secret_lists.OTHER}"
             )
     return listed, unused
 
 
-def load(root: Path = Path()) -> secrets.Listed:
+def load(root: Path = Path()) -> secret_lists.Listed:
     """What ``[tool.repoutils.variables]`` in ``root/pyproject.toml`` lists,
     without ``unused``; raising config.ConfigError (a ValueError) if it's malformed."""
     return load_with_unused(root)[0]
 
 
-def checks_anything(listed: secrets.Listed) -> bool:
+def checks_anything(listed: secret_lists.Listed) -> bool:
     """Whether listed has anything that ``check`` looks for (``other`` alone isn't)."""
     return ACTIONS in listed.lists or listed.environments is not None
 
 
-def job_level_uses(listed: secrets.Listed, jobs: Iterable[workflows.Job]) -> list[str]:
+def job_level_uses(listed: secret_lists.Listed, jobs: Iterable[workflows.Job]) -> list[str]:
     """A line for each variable that only environments hold that a job uses in
     one of workflows.JOB_LEVEL_KEYS, where it's empty even if the job deploys
     to one of those environments."""
@@ -136,7 +136,7 @@ def check_workflows(root: Path = Path()) -> int:
     if unlisted:
         print(
             f"{len(unlisted)} variable(s) the workflows use aren't listed in pyproject.toml: add each to {TABLE}, "
-            f"under {ACTIONS} or environments.<name>, or under {secrets.OTHER} if the repository doesn't hold it."
+            f"under {ACTIONS} or environments.<name>, or under {secret_lists.OTHER} if the repository doesn't hold it."
         )
     if unused:
         print(
@@ -185,7 +185,7 @@ def environment_variables(repo: str, token: str, environment: str) -> dict[str, 
 def dump(repo: str, token: str) -> int:
     existing = {ACTIONS: list(repo_variables(repo, token))}
     environments = {
-        name: list(environment_variables(repo, token, name)) for name in secrets.repo_environments(repo, token)
+        name: list(environment_variables(repo, token, name)) for name in secret_lists.repo_environments(repo, token)
     }
     print(secrets.dump_toml(existing, {name: names for name, names in environments.items() if names}, TABLE), end="")
     return 0
@@ -211,7 +211,7 @@ def _compare(where: str, names: list[str], existing: dict[str, str], *, fail_on_
 def check(
     repo: str,
     token: str,
-    listed: secrets.Listed,
+    listed: secret_lists.Listed,
     *,
     exit_zero: bool,
     fail_on_unexpected: bool,
@@ -222,7 +222,7 @@ def check(
             "Actions", listed.lists[ACTIONS], repo_variables(repo, token), fail_on_unexpected=fail_on_unexpected
         )
     if listed.environments is not None:
-        existing_environments = {name.lower(): name for name in secrets.repo_environments(repo, token)}
+        existing_environments = {name.lower(): name for name in secret_lists.repo_environments(repo, token)}
         to_check = dict(listed.environments)
         if fail_on_unexpected:
             # Every other environment the repository has may have no variables. They
@@ -303,7 +303,7 @@ def main(argv: list[str]) -> int:
         if args.mode == "check-workflows":
             return check_workflows()
         # dump doesn't read pyproject.toml, so it works before there are any variables there.
-        listed = secrets.Listed({}, None) if args.mode == "dump" else load()
+        listed = secret_lists.Listed({}, None) if args.mode == "dump" else load()
         if args.mode == "check" and not checks_anything(listed):
             print(
                 f"No variables are listed: add {ACTIONS} or environments to {TABLE} in pyproject.toml.",

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from repoutils import config, github
+from repoutils import config, github, secret_lists
 from repoutils.commands import secrets
 
 CONFIG = """
@@ -36,16 +36,16 @@ class FakeGitHub:
         assert method == "GET"
         self.calls.append((method, url))
         path, _, query = url.removeprefix(f"{github.API_URL}/repos/o/r/").partition("?")
-        prefix = f"per_page={secrets.PER_PAGE}&page="
+        prefix = f"per_page={secret_lists.PER_PAGE}&page="
         assert query.startswith(prefix)
         page = int(query.removeprefix(prefix))
         if path == "environments":
-            envs = list(self.environments)[(page - 1) * secrets.PER_PAGE : page * secrets.PER_PAGE]
+            envs = list(self.environments)[(page - 1) * secret_lists.PER_PAGE : page * secret_lists.PER_PAGE]
             return {"total_count": len(self.environments), "environments": [{"name": name} for name in envs]}
         if path not in self.existing:
             raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
         names = self.existing[path]
-        batch = names[(page - 1) * secrets.PER_PAGE : page * secrets.PER_PAGE]
+        batch = names[(page - 1) * secret_lists.PER_PAGE : page * secret_lists.PER_PAGE]
         return {
             "total_count": len(names),
             "secrets": [{"name": name, "created_at": "", "updated_at": ""} for name in batch],
@@ -132,7 +132,7 @@ def test_empty_list_means_none_with_fail_on_unexpected(
 
 
 def test_paginates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    many = [f"S{i:03}" for i in range(secrets.PER_PAGE + 1)]
+    many = [f"S{i:03}" for i in range(secret_lists.PER_PAGE + 1)]
     gh = FakeGitHub(many, [])
     config_text = f'[tool.repoutils.secrets]\nactions = ["{many[-1]}"]\n'
     assert _run(tmp_path, monkeypatch, gh, ["check"], config_text) == 0
@@ -180,12 +180,12 @@ def test_no_secrets_listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caps
 def test_load_secrets_errors(tmp_path: Path, config_text: str, error: str) -> None:
     (tmp_path / "pyproject.toml").write_text(config_text)
     with pytest.raises(config.ConfigError, match=re.escape(error)):
-        secrets.load_secrets(tmp_path)
+        secret_lists.load_secrets(tmp_path)
 
 
 def test_same_name_in_both_kinds_is_fine(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("[tool.repoutils.secrets]\nactions = ['A']\ndependabot = ['A']\n")
-    assert secrets.load_secrets(tmp_path) == {"actions": ["A"], "dependabot": ["A"]}
+    assert secret_lists.load_secrets(tmp_path) == {"actions": ["A"], "dependabot": ["A"]}
 
 
 def test_http_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -248,7 +248,7 @@ def test_check_workflows_passes(
     assert _workflows(tmp_path, monkeypatch, config_text, ci_yml=WORKFLOW, other_yaml=other) == 0
     assert capsys.readouterr().out == "The workflows use exactly the 4 secret(s) pyproject.toml lists.\n"
     # check doesn't look for the other secrets.
-    assert secrets.load_secrets(tmp_path) == {
+    assert secret_lists.load_secrets(tmp_path) == {
         "actions": ["CODECOV_TOKEN", "autofix_token"],
         "dependabot": ["DEPENDABOT_FIX_TOKEN"],
     }
@@ -391,13 +391,13 @@ def test_dump_environments_round_trips(
 
 def test_environments_alone_are_enough_for_check(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(ENV_CONFIG)
-    assert secrets.load_secrets(tmp_path) == {}
-    assert secrets.load_environment_secrets(tmp_path) == {
+    assert secret_lists.load_secrets(tmp_path) == {}
+    assert secret_lists.load_environment_secrets(tmp_path) == {
         "release": ["DEPLOY_KEY", "gh_actions_token"],
         "autofix": ["AUTOFIX_TOKEN"],
     }
     (tmp_path / "pyproject.toml").write_text(CONFIG)
-    assert secrets.load_environment_secrets(tmp_path) is None
+    assert secret_lists.load_environment_secrets(tmp_path) is None
 
 
 @pytest.mark.parametrize(
@@ -416,7 +416,7 @@ def test_environments_alone_are_enough_for_check(tmp_path: Path) -> None:
 def test_load_environment_secrets_errors(tmp_path: Path, config_text: str, error: str) -> None:
     (tmp_path / "pyproject.toml").write_text(config_text)
     with pytest.raises(config.ConfigError, match=re.escape(error)):
-        secrets.load_environment_secrets(tmp_path)
+        secret_lists.load_environment_secrets(tmp_path)
 
 
 ENV_WORKFLOW = """

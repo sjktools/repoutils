@@ -12,6 +12,7 @@ This page describes what each module of repoutils does, for contributors and cod
   Most also have a `main()` with plain parameters that the tests call directly.
 - `src/repoutils/config.py` reads the project's `[tool.repoutils]` table from `pyproject.toml` in the current directory.
   Every setting has a default, and command-line options override it.
+  Its `repo_pyproject` reads the `pyproject.toml` of a repository on GitHub instead, for `secrets copy` and the trusted bots of `plan-issue`, `implement-issue` and `review-pr`.
 - `src/repoutils/ruleset_format.py` is the `rulesets` command's pyproject.toml format, and its conversion to and from GitHub's ruleset JSON.
   It's kept apart from the command for length.
   `src/repoutils/ruleset_labels.py` gives the labels GitHub's ruleset page uses, which `dump` writes as comments.
@@ -38,6 +39,9 @@ This page describes what each module of repoutils does, for contributors and cod
   Unless given `--no-secret-names`, both remote commands pass the workflow the secret names set at each level, as the run's own token can't list them.
   With those names, an environment's job tells its own secrets from inherited ones.
   `src/repoutils/secret_levels.py` is the format they pass those names in, which `secrets inspect` and `secrets export` read.
+  `src/repoutils/secret_copy.py` is `secrets copy`, which sets the secrets that another repository lacks to the values that `secrets export-remote` exports.
+  `src/repoutils/secret_lists.py` reads the secret names that `[tool.repoutils.secrets]` lists and the names that a repository has on GitHub.
+  It's kept apart from `secrets.py` so that `secret_copy.py`, which `secrets.py` imports, can use it without an import cycle.
 - `src/repoutils/uv_bump.py` is `dependabot-uv bump`'s changes to the files that `check-pins` checks, and its re-lock of `uv.lock`, kept apart from the command for length.
   It changes them only if `check-pins` passes, before and after, and puts them back if re-locking fails.
 - `src/repoutils/action_refs.py` scans and rewrites remote `uses:` references in `.github/workflows/*.y*ml` and `.github/actions/**/action.y*ml`, shared by `check-pins` and `downstream bump`.
@@ -124,7 +128,7 @@ This page describes what each module of repoutils does, for contributors and cod
   agy works on a copy of the checkout's files without `.git`.
   The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
   It also refuses a change over a size limit.
-- `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py`.
+- `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py` and `secret_lists.py`.
 - `src/repoutils/release_versions.py` reads release versions (X.Y.Z) and dev versions (X.Y.Z.devN), for `downstream bump`, `check-pins` and `check-build-hooks`.
   It imports nothing from repoutils, so any module can use it without making an import cycle.
 - `src/repoutils/text_files.py` reads and writes the text files that commands edit, as UTF-8 with `newline=""`, so a file written back keeps its own line endings.

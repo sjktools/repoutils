@@ -6,15 +6,12 @@ or the caller's ``default``). A bot can pass on text from anyone, such as a summ
 contributor's pull request, or a dependency's release notes, so only the bots a project names
 (or a command's defaults) are trusted."""
 
-import base64
-import binascii
 import sys
 import tomllib
 from collections.abc import Collection, Sequence
 from typing import Any
-from urllib.parse import quote
 
-from repoutils import config, github
+from repoutils import config
 
 # The author associations whose issues and comments go into the prompt.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -72,18 +69,13 @@ def repo_trusted_bots(
     or ``default`` (``DEFAULT_TRUSTED_BOTS``) if the file or setting is missing.
 
     It reads the default branch, never a pull request's head, so a pull request can't trust a bot itself."""
-    url = f"{github.API_URL}/repos/{repo}/contents/{quote(config.PYPROJECT)}"
-    content = github.get_or_none(url, token)
-    if content is None:
+    text = config.repo_pyproject(repo, token)
+    if text is None:
         return tuple(default)
     where = f"{repo}'s {config.PYPROJECT}"
-    encoded = content.get("content") if isinstance(content, dict) else None
-    # GitHub gives a file over 1 MB with encoding "none" and empty content.
-    if not isinstance(encoded, str) or content.get("encoding") != "base64":
-        raise config.ConfigError(f"{where}: GitHub didn't give its content, as for a file")
     try:
-        pyproject = tomllib.loads(base64.b64decode("".join(encoded.split()), validate=True).decode())
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, binascii.Error) as error:
+        pyproject = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
         raise config.ConfigError(f"{where}: {error}") from error
     table: dict[str, Any] = pyproject
     for name, key in (("[tool]", "tool"), ("[tool.repoutils]", "repoutils"), ("[tool.repoutils.agy]", "agy")):

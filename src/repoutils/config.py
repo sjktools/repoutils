@@ -4,14 +4,19 @@ Every setting has a default, so a project with no table (or no
 ``pyproject.toml``) still works; command-line options override both.
 """
 
+import base64
+import binascii
 import glob
 import json
 import math
 import os
 import re
 import tomllib
+import urllib.parse
 from pathlib import Path
 from typing import Any
+
+from repoutils import github
 
 PYPROJECT = "pyproject.toml"
 DEFAULT_COMMENT_PREFIX = "repoutils"
@@ -45,6 +50,27 @@ def read_pyproject(path: Path) -> dict[str, Any]:
         raise ConfigError(f"{path}: {error}") from error
     except UnicodeDecodeError as error:
         raise ConfigError(f"{path}: not valid UTF-8") from error
+
+
+def repo_pyproject(repo: str, token: str, ref: str | None = None) -> str | None:
+    """The text of ``pyproject.toml`` on repo's ref (default: its default branch),
+    read through GitHub's API, or None if it has none; raising ConfigError, which
+    names it, if GitHub doesn't give it as a file or it isn't valid UTF-8."""
+    url = f"{github.API_URL}/repos/{repo}/contents/{urllib.parse.quote(PYPROJECT)}"
+    if ref is not None:
+        url += f"?ref={urllib.parse.quote(ref, safe='')}"
+    content = github.get_or_none(url, token)
+    if content is None:
+        return None
+    where = f"{repo}'s {PYPROJECT}"
+    encoded = content.get("content") if isinstance(content, dict) else None
+    # GitHub gives a file over 1 MB with encoding "none" and empty content.
+    if not isinstance(encoded, str) or content.get("encoding") != "base64":
+        raise ConfigError(f"{where}: GitHub didn't give its content, as for a file")
+    try:
+        return base64.b64decode("".join(encoded.split()), validate=True).decode()
+    except (UnicodeDecodeError, binascii.Error) as error:
+        raise ConfigError(f"{where}: {error}") from error
 
 
 def load(root: Path = Path()) -> dict[str, Any]:

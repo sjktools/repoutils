@@ -212,6 +212,58 @@ If it cannot delete an artifact, it names that artifact in the error, for you to
 With `--run-id` or `--no-secret-names`, it does not make this check.
 With `--run-id` and `--keep-artifacts`, the token needs only the Actions read permission.
 
+### Copying secrets to another repository
+
+`repoutils secrets copy SOURCE-REPO DEST-REPO` sets the secrets that `DEST-REPO` lacks to their values in `SOURCE-REPO`.
+Both repositories must list their secrets in `[tool.repoutils.secrets]`, and `SOURCE-REPO` must have the `export-secrets.yml` workflow that `export-remote` runs.
+Give each repository as its URL, such as `https://github.com/sjktools/repoutils`, or as `OWNER/NAME`.
+For example, this command prints which secrets it would copy, and sets none:
+
+```console
+repoutils secrets copy https://github.com/OWNER/SOURCE https://github.com/OWNER/DEST --dry-run
+```
+
+`copy` reads the `pyproject.toml` of `DEST-REPO` from the default branch, or from the branch that `--dest-ref BRANCH` names.
+It lists the Actions secrets and the environment secrets of `DEST-REPO`, and fails without setting anything if it cannot list them.
+For each Actions secret and environment secret that the table of `DEST-REPO` lists, `copy` does these things:
+
+- If `DEST-REPO` has the secret, `copy` leaves the value alone.
+- If `DEST-REPO` lacks the secret, `copy` sets it to the value that `SOURCE-REPO` exports.
+- If the export of `SOURCE-REPO` does not hold the secret, `copy` reports the secret as not copied.
+
+A secret matches by name and kind only.
+An Actions secret fills only an Actions secret, and an environment secret fills only the secret of the same name in the environment of the same name.
+Names match case-insensitively, as on GitHub.
+`copy` skips the `dependabot` list, because `export-remote` cannot export Dependabot secrets, and skips the `other` list, because the repository does not hold those secrets.
+
+When `DEST-REPO` lacks any secret that it lists, `copy` runs `export-remote` against `SOURCE-REPO`, with the same `--workflow`, `--identity`, `--age`, `--timeout` and `--interval` options.
+When `DEST-REPO` has every secret that it lists, `copy` does not start the export.
+`copy` always passes the workflow the secret names, so an environment job exports only the secrets that the environment itself sets.
+The decrypted values stay in memory, and `copy` never prints them or writes them to disk.
+`copy` sets each value with `gh secret set`, which reads the value from standard input, so `gh` must be installed.
+After the export, `copy` lists the secrets of `DEST-REPO` again, and leaves alone a secret that someone set while the export ran.
+
+If `DEST-REPO` lacks an environment that has a secret to copy, `copy` creates the environment before it sets the secret.
+When `[tool.repoutils.environments]` of `DEST-REPO` lists that environment, `copy` creates the environment with those settings, as `repoutils environments ensure` would, so its secrets never sit in an environment without its branch restrictions.
+Otherwise `copy` creates the environment with the default settings of GitHub.
+
+With `--dry-run`, `copy` starts no export and sets nothing.
+Instead it reads the `pyproject.toml` of `SOURCE-REPO`, from the default branch or from the branch that `--source-ref BRANCH` names.
+It prints each secret that it would copy because `SOURCE-REPO` lists the secret, each secret that it would not copy, and each environment that it would create.
+`--source-ref` works only with `--dry-run`, because the jobs of `export-secrets.yml` run only on the default branch of `SOURCE-REPO`, and the `pyproject.toml` of that branch decides what the export holds.
+
+`copy` exits with a non-zero code in these cases:
+
+- It cannot read or list something that it needs.
+- The export fails, in the cases that `export-remote` lists, although `copy` still sets the secrets that the export holds.
+- `gh secret set` fails, or `copy` cannot create an environment.
+
+A secret that the export of `SOURCE-REPO` does not hold does not make `copy` fail.
+
+`copy` uses one token for both repositories: `$GITHUB_TOKEN`, or `gh auth token` when that variable is not set.
+For `SOURCE-REPO`, the token needs the same permissions as `export-remote`.
+For `DEST-REPO`, the token needs the Contents `read`, Actions `read`, Environments `read` and Secrets `write` permissions, and the Administration `write` permission to create an environment.
+
 ## Variables
 
 `[tool.repoutils.variables]` lists the GitHub Actions variables that the workflows in the repository use, following the same structure as `[tool.repoutils.secrets]`.

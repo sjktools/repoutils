@@ -76,9 +76,11 @@ def export_remote(
     keep_artifacts: bool = False,
     inputs: Callable[[], dict[str, str]] = dict,
     secret_times: Callable[[], dict[str, str]] | None = None,
+    emit: Callable[[list[bytes]], None] | None = None,
 ) -> int:
     """Run (or read) the workflow, and print the secrets its artifacts hold,
     decrypted with identities, saving the encrypted files in save if given.
+    With emit, it hands emit the decrypted files instead of printing them.
     If it starts a run, with the inputs inputs() gives, and secret_times gives
     when each environment secret was last set, it fails if one changed during
     the run, or if the names list one it had no time for. Exits 0 only if the run succeeded and kept some."""
@@ -169,8 +171,11 @@ def export_remote(
             if identities:
                 plaintexts.append(decrypt(age, identities, data))
     # Print only once every file has decrypted, so a failure prints no secrets.
-    sys.stdout.write("\n".join(text.decode() for text in plaintexts))
-    sys.stdout.flush()
+    if emit is not None:
+        emit(plaintexts)
+    else:
+        sys.stdout.write("\n".join(text.decode() for text in plaintexts))
+        sys.stdout.flush()
     if not found:
         # Such as when every job was skipped: export-secrets.yml's jobs only run on main.
         print(

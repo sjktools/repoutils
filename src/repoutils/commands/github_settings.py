@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from repoutils import config, github, settings_modes
+from repoutils import config, github, secret_lists, settings_modes
 from repoutils.commands import (
     actions_settings,
     deploy_keys,
@@ -40,7 +40,7 @@ def _has_secrets(table: dict[str, Any]) -> bool:
     # Loading it raises ConfigError if it's malformed, so a bad table fails rather than being skipped.
     if "secrets" not in table:
         return False
-    return bool(secrets.load_secrets()) or secrets.load_environment_secrets() is not None
+    return bool(secret_lists.load_secrets()) or secret_lists.load_environment_secrets() is not None
 
 
 def _has_variables(table: dict[str, Any]) -> bool:

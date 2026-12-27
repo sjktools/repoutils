@@ -192,5 +192,6 @@ Parent issues get no `size:` label, but their sub-issues do.
 
 `question` is for issues that ask something rather than report or request something.
 `dependencies` marks Dependabot's PRs, which also get `type:maintenance` (`.github/dependabot.yml` sets both).
+`repoutils issues check` reports the open issues that break these rules, as `[[tool.repoutils.label-groups]]` gives them.
 Close duplicates and things that won't be done with GitHub's "duplicate" and "not planned" close reasons, as there are no labels for them.
 Use only these labels: applying a label that doesn't exist creates a new grey one, so a typo or a new value silently adds to the scheme.

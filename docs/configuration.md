@@ -129,6 +129,20 @@ regex = "# type: ?ignore"
 message = "please fix the type error instead, if you can"
 include = ["*.py"]
 
+# The rules that `repoutils issues check` applies to the labels of open issues
+# (see docs/github-settings.md). Each group is the labels below named "<prefix>:<value>".
+[[tool.repoutils.label-groups]]
+prefix = "type"
+required = true
+exclusive = true
+
+[[tool.repoutils.label-groups]]
+prefix = "size"
+required = true
+exclusive = true
+# Not on an issue with sub-issues, or on one labelled "question".
+not-on = ["parent", "question"]
+
 # The labels that `repoutils labels` checks or creates; color and description are optional.
 [[tool.repoutils.labels]]
 name = "bug"
@@ -140,6 +154,15 @@ name = "dependencies"
 
 [[tool.repoutils.labels]]
 name = "type:maintenance"
+
+[[tool.repoutils.labels]]
+name = "size:s"
+
+[[tool.repoutils.labels]]
+name = "size:l"
+
+[[tool.repoutils.labels]]
+name = "question"
 
 # The repository settings that `repoutils repo-settings` checks or changes (see docs/github-settings.md).
 [tool.repoutils.repo-settings]

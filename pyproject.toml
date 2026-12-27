@@ -419,6 +419,26 @@ name = "dependencies"
 color = "0366d6"
 description = "Dependabot's dependency updates"
 
+# The label rules that `repoutils issues check` applies to open issues, as AGENTS.md gives them.
+[[tool.repoutils.label-groups]]
+prefix = "type"
+required = true
+exclusive = true
+
+[[tool.repoutils.label-groups]]
+prefix = "priority"
+required = true
+exclusive = true
+
+[[tool.repoutils.label-groups]]
+prefix = "size"
+required = true
+exclusive = true
+not-on = ["parent", "question"]
+
+[[tool.repoutils.label-groups]]
+prefix = "concern"
+
 # Refuse uv versions older than CI's, which may resolve or write uv.lock differently.
 # Keep in step with the setup-uv `version` in .github/workflows.
 [tool.uv]

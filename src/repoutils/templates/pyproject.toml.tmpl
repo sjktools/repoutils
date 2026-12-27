@@ -350,6 +350,10 @@ select = ["B", "C4", "E", "F", "W", "I", "PERF", "RUF", "SIM", "UP", "PGH004", "
 # explicit-preview-rules keeps preview to the rules selected by their full code.
 preview = true
 explicit-preview-rules = true
+# @if django
+# RUF012 (a mutable class attribute) finds the lists in every Django Meta and Migration class.
+ignore = ["RUF012"]
+# @endif
 
 [tool.mypy]
 files = ["src", "tests"]

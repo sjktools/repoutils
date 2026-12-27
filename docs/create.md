@@ -97,6 +97,8 @@ The dependencies are `django`, `django-ninja`, `django-stubs-ext`, `gunicorn`, `
 mypy runs with the plugin of django-stubs.
 `just check` does not run pyright, as pyright does not understand the model and manager types of Django the way that the plugin does.
 So `[tool.repoutils.justfile] omit-dependencies` leaves `pyright` out of the `check` recipe, and `check-justfile` still passes.
+ruff ignores `RUF012`, which reports a mutable class attribute without `ClassVar`, as it reports the lists in every `Meta` class of a model and every migration that `makemigrations` writes.
+Tuples would keep the rule for other classes, but the documentation of Django uses lists, as does the code that people copy from it.
 
 The first lock leaves out releases from the last seven days, to match the seven-day cooldown of Dependabot.
 After `uv lock`, the command runs `uv lock --exclude-newer` with a cutoff seven days before the current time.

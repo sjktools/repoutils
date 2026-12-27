@@ -142,6 +142,14 @@ def test_other_projects_have_no_django() -> None:
     assert "pyright" in rendered["justfile"].split("\ncheck: ")[1].split("\n")[0]
 
 
+@pytest.mark.parametrize("kind", skeleton.KINDS)
+def test_only_django_projects_ignore_ruff_ruf012(kind: str) -> None:
+    options = DJANGO if kind == skeleton.DJANGO else Options("new-project", "owner", RELEASE, kind=kind)
+    lint = tomllib.loads(render(options, read_pins(ROOT))["pyproject.toml"])["tool"]["ruff"]["lint"]
+    assert "RUF" in lint["select"]
+    assert ("RUF012" in lint.get("ignore", [])) == (kind == skeleton.DJANGO)
+
+
 def test_the_django_home_page_escapes_the_description() -> None:
     rendered = render(dataclasses.replace(DJANGO, description="Fish & <chips>."), read_pins(ROOT))
     assert "<p>Fish &amp; &lt;chips&gt;.</p>" in rendered["src/new_project/core/templates/core/index.html"]

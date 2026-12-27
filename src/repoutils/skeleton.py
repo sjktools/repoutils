@@ -5,7 +5,8 @@ suffix so that this repository's own checks don't read them as Markdown, YAML
 or Python. A template's lines between ``# @if <flag>`` (or ``# @if !<flag>``)
 and ``# @endif`` stay only if the project has the flag (or lacks it). The flags
 are the project's features, its kind (``app``, ``library`` or ``django``),
-``app`` for a Django project too, and ``author`` if it has one. ``@name@``
+``app`` for a Django project too, ``author`` if it has one, and ``private``
+if its repository will be private. ``@name@``
 stands for a value, such as ``@module@`` for the import name, and a line that
 is only a value that is empty is dropped. A ``uses: <action>@@ref@`` line in
 a workflow gets the ref: for repoutils' own actions, the ref of the repoutils
@@ -51,6 +52,8 @@ LIBRARY = "library"
 # `[tool.repoutils] features` value, as no check needs to know a project uses Django.
 DJANGO = "django"
 KINDS = (APP, LIBRARY, DJANGO)
+# The flag of a project whose repository will be private.
+PRIVATE = "private"
 # The features a Django project has, as well as being an app.
 DJANGO_FEATURES = frozenset({SCREENSHOTS, DJLINT})
 # A Django project's runtime dependencies, and the dev group's packages for
@@ -284,6 +287,10 @@ class Options:
     author_email: str | None = None
     # The year in the licence's copyright line.
     year: int = field(default_factory=lambda: date.today().year)
+    # Whether the repository will be private, which leaves out the security
+    # settings that GitHub offers a private repository only with GitHub
+    # Advanced Security, or not at all.
+    private: bool = False
 
 
 def _template(path: str) -> str:
@@ -405,6 +412,7 @@ def render(options: Options, pins: Pins | None = None) -> dict[str, str]:
         | {options.kind}
         | ({APP} if django else set())
         | ({"author"} if options.author_name else set())
+        | ({PRIVATE} if options.private else set())
     )
     dev = list(pins.dev) + ([DJLINT] if DJLINT in options.features else [])
     dependencies = DJANGO_DEPENDENCIES if django else ()

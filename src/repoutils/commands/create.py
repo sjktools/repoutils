@@ -97,6 +97,8 @@ class Request:
     # The GitHub user or organization, or None for gh's user.
     owner: str | None = None
     repoutils_from: str = LATEST
+    # Whether the repository will be private.
+    private: bool = False
 
 
 def source(info: build_info.BuildInfo) -> skeleton.RepoutilsSource:
@@ -338,10 +340,10 @@ def next_steps(options: skeleton.Options, directory: Path) -> list[str]:
     """What to do on GitHub, in order."""
     repository = f"{options.owner}/{options.name}"
     quoted = shlex.quote(str(directory))
+    visibility = "private" if options.private else "public"
     steps = [
         f"Create the GitHub repository {repository} and push main, so that the first pull request's base has a"
-        f" coverage status, such as with `gh repo create {repository} --source {quoted} --push`"
-        " and `--public` or `--private`.",
+        f" coverage status, such as with `gh repo create {repository} --{visibility} --source {quoted} --push`.",
         f"In {quoted}, run `just github-settings-ensure` to create the environments, rulesets, labels and deploy"
         " keys, and to change the repository, security and Actions settings.",
         "Set the secrets and variables that its pyproject.toml's [tool.repoutils.secrets] and"
@@ -433,6 +435,7 @@ def main(
             python=request.python,
             author_name=author_name,
             author_email=author_email,
+            private=request.private,
         )
         rendered = skeleton.render(options, pins)
     except (CreateError, ValueError) as error:
@@ -502,6 +505,12 @@ def run(argv: Sequence[str]) -> int:
         help="get the latest release of repoutils from PyPI, or the repoutils that runs this command"
         " (default: %(default)s; the templates always come from the running repoutils)",
     )
+    parser.add_argument(
+        "--private",
+        action="store_true",
+        help="the repository will be private, so leave out the security settings that GitHub offers a private"
+        " repository only with GitHub Advanced Security, or not at all",
+    )
     args = parser.parse_args(argv)
     features = frozenset(feature for feature in skeleton.FEATURES if getattr(args, feature.replace("-", "_")))
     return main(
@@ -514,5 +523,6 @@ def run(argv: Sequence[str]) -> int:
             args.python,
             args.owner,
             args.repoutils_from,
+            args.private,
         )
     )

@@ -123,7 +123,39 @@ delete-branch-on-merge = true
 allowed-actions = "all"
 default-token-permissions = "read"
 fork-pr-approval = "all-external-contributors"
+retention-days = 30
 can-approve-pull-requests = false
+
+[tool.repoutils.actions-settings.oidc]
+immutable-subject = true
+
+# The security settings `repoutils security-settings` checks or changes.
+# @if !private
+# Private vulnerability reporting is free for a public repository, and the
+# only private channel for a security report.
+# Secret and push protection are free for a public repository and have no
+# effect on CI. CodeQL default setup raises code scanning alerts, which we
+# dismiss where they don't apply. Its CodeQL check fails on a new alert of high
+# or higher severity, but no ruleset requires that check.
+# @endif
+# @if private
+# A private repository has no private vulnerability reporting, and has secret
+# protection, push protection and CodeQL only with GitHub Advanced Security,
+# so they're left out.
+# @endif
+# Immutable releases stop a published release's assets and tag from changing.
+[tool.repoutils.security-settings]
+# @if !private
+private-vulnerability-reporting = true
+# @endif
+dependabot-alerts = true
+dependabot-security-updates = true
+# @if !private
+codeql-default-setup = true
+secret-protection = true
+push-protection = true
+# @endif
+immutable-releases = true
 
 # The secrets `repoutils secrets` checks the repository has.
 [tool.repoutils.secrets]
@@ -318,6 +350,10 @@ select = ["B", "C4", "E", "F", "W", "I", "PERF", "RUF", "SIM", "UP", "PGH004", "
 # explicit-preview-rules keeps preview to the rules selected by their full code.
 preview = true
 explicit-preview-rules = true
+# @if django
+# RUF012 (a mutable class attribute) finds the lists in every Django Meta and Migration class.
+ignore = ["RUF012"]
+# @endif
 
 [tool.mypy]
 files = ["src", "tests"]

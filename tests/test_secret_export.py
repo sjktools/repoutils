@@ -226,7 +226,7 @@ def test_export_environment_with_levels(
 @pytest.mark.parametrize(
     ("repository", "source"), [(["RELEASE_TOKEN"], "the repository's"), ([], "the organization's")]
 )
-def test_export_environment_fails_on_an_inherited_secret(
+def test_export_environment_skips_an_inherited_secret(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -236,14 +236,14 @@ def test_export_environment_fails_on_an_inherited_secret(
 ) -> None:
     _project(tmp_path, monkeypatch)
     monkeypatch.setenv("SECRET_NAMES", secret_levels.names_json(repository, {"release": []}))
+    summary = tmp_path / "summary.md"
     argv = ["export", "--environment", "release", "--recipient", "age1abc", "--output", "r.age"]
-    assert secrets.main(argv) == 1
-    assert capsys.readouterr().err == (
-        "environment release doesn't set these secrets, and the job only inherits them, "
-        f"so nothing was exported: RELEASE_TOKEN ({source})\n"
-    )
-    assert not age.args
-    assert not (tmp_path / "r.age").exists()
+    assert secrets.main([*argv, "--summary", str(summary)]) == 0
+    # The repository's or organization's value isn't exported as the environment's.
+    assert age.plaintext() == {"environments": {"release": {}}}
+    skipped = f"RELEASE_TOKEN (only {source}, which the job inherits)"
+    assert f"{secret_export.SKIPPED}: {skipped}\n" in capsys.readouterr().err
+    assert f"> [!WARNING]\n> {secret_export.SKIPPED}: `{skipped}`." in summary.read_text()
 
 
 def test_export_environment_without_levels_says_so(
@@ -267,6 +267,17 @@ def test_export_repository_ignores_levels(
     assert secrets.main(["export", "--recipient", "age1abc", "--output", "out.age"]) == 0
     assert age.plaintext() == {"actions": {"TOKEN": VALUES["TOKEN"], "DEPLOY_KEY": PEM}}
     assert "[!NOTE]" not in capsys.readouterr().err
+
+
+def test_export_skips_and_warns_of_a_secret_the_job_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], age: FakeAge
+) -> None:
+    _project(tmp_path, monkeypatch)
+    monkeypatch.setenv("SECRETS_JSON", json.dumps({"TOKEN": "t"}))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert secrets.main(["export", "--recipient", "age1abc", "--output", "out.age"]) == 0
+    assert age.plaintext() == {"actions": {"TOKEN": "t"}}
+    assert f"::warning::{secret_export.SKIPPED}: DEPLOY_KEY (not set)\n" in capsys.readouterr().err
 
 
 def test_export_header(age: FakeAge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,11 +304,6 @@ def test_export_header(age: FakeAge, tmp_path: Path, monkeypatch: pytest.MonkeyP
     [
         ([], VALUES, "give at least one --recipient or --github-key"),
         (["--recipient", "age1abc"], None, "$SECRETS_JSON isn't set"),
-        (
-            ["--recipient", "age1abc"],
-            {"TOKEN": "t"},
-            "the job doesn't have these secrets, so nothing was exported: DEPLOY_KEY",
-        ),
         (["--recipient", "age1abc", "--environment", "pypi"], VALUES, "lists no secrets for environment pypi"),
     ],
 )

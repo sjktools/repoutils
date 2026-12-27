@@ -126,7 +126,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`labels`](docs/commands.md#labels) | Checks or creates the issue labels defined in `pyproject.toml`, or prints the labels that exist in the repository. |
 | [`repo-settings`](docs/commands.md#repo-settings) | Checks or updates the repository settings defined in `pyproject.toml`, or prints the current settings of the repository. |
 | [`environments`](docs/commands.md#environments) | Checks, creates or updates the deployment environments defined in `pyproject.toml`, or prints the current environments of the repository. |
-| [`secrets`](docs/commands.md#secrets) | Checks that the repository has the secrets listed in `pyproject.toml`, or inspects or exports them. |
+| [`secrets`](docs/commands.md#secrets) | Checks that the repository has the secrets listed in `pyproject.toml`, or inspects, exports or copies them. |
 | [`variables`](docs/commands.md#variables) | Checks that the repository has the variables listed in `pyproject.toml`, with non-empty values. |
 | [`deploy-keys`](docs/commands.md#deploy-keys) | Checks or creates the deploy keys declared in `pyproject.toml`, and the secrets that store their private keys. |
 | [`rulesets`](docs/commands.md#rulesets) | Checks, creates or updates the branch and tag rulesets defined in `pyproject.toml`, or prints the current rulesets of the repository. |

@@ -22,10 +22,10 @@ from repoutils.commands.deploy_keys import DeployKey, Secret, load_deploy_keys
 from repoutils.commands.environments import load_environments
 from repoutils.commands.labels import load_labels
 from repoutils.commands.repo_settings import load_settings
-from repoutils.commands.secrets import load_secrets
 from repoutils.commands.security_settings import load_settings as load_security_settings
 from repoutils.commands.variables import load as load_variables
 from repoutils.ruleset_format import load_rulesets
+from repoutils.secret_lists import load_secrets
 
 ROOT = Path(__file__).parents[1]
 
@@ -192,7 +192,7 @@ def test_check_screenshots_dir(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         (["labels"], "{check,ensure,dump}"),
         (["github-settings"], "{check,ensure,dump}"),
         (["repo-settings"], "{check,ensure,dump}"),
-        (["secrets"], "{check,dump,check-workflows,environments,inspect,inspect-remote,export,export-remote}"),
+        (["secrets"], "{check,dump,check-workflows,environments,inspect,inspect-remote,export,export-remote,copy}"),
         (["variables"], "{check,dump,check-workflows}"),
         (["environments"], "{check,ensure,dump}"),
         (["deploy-keys"], "{check,ensure,dump}"),

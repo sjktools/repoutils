@@ -123,6 +123,16 @@ def test_decrypts_prints_and_deletes(
     assert f"Run 7 succeeded: {PAGE}" in captured.err
 
 
+def test_emit_gets_the_files_instead_of_stdout(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(subprocess, "run", _fake_age([]))
+    emitted: list[bytes] = []
+    assert _remote(emit=emitted.extend) == 0
+    assert emitted == [b"[ENVIRONMENTS.RELEASE]\n", b"[ACTIONS]\n"]
+    assert capsys.readouterr().out == ""
+
+
 def test_keep_artifacts_and_save(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

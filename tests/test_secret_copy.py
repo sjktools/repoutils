@@ -62,6 +62,9 @@ class FakeGitHub:
         self.pyprojects = {"d/r": DEST_CONFIG, "s/r": SOURCE_CONFIG}
         self.actions = actions
         self.environments = environments
+        # SOURCE-REPO has every secret it lists.
+        self.source_actions = ["CODECOV_TOKEN", "AUTOFIX_TOKEN"]
+        self.source_environments = {"Release": ["RELEASE_DEPLOY_KEY"], "pypi": ["PYPI_TOKEN"]}
         self.calls: list[str] = []
         # The URLs that answer 404.
         self.missing: set[str] = set()
@@ -78,13 +81,20 @@ class FakeGitHub:
             raise _not_found(url)
         if url in {f"{API}/repos/d/r", f"{API}/repos/s/r"} or "/commits/" in url:
             return {}
-        path = url.removeprefix(f"{API}/repos/d/r/")
         assert "page=" in query
+        if url.startswith(f"{API}/repos/s/r/"):
+            path, actions, environments = (
+                url.removeprefix(f"{API}/repos/s/r/"),
+                self.source_actions,
+                self.source_environments,
+            )
+        else:
+            path, actions, environments = url.removeprefix(f"{API}/repos/d/r/"), self.actions, self.environments
         if path == "environments":
-            return {"environments": [{"name": name} for name in self.environments]}
+            return {"environments": [{"name": name} for name in environments]}
         if path == "actions/secrets":
-            return {"secrets": [{"name": name} for name in self.actions]}
-        for name, names in self.environments.items():
+            return {"secrets": [{"name": name} for name in actions]}
+        for name, names in environments.items():
             if path == f"environments/{urllib.parse.quote(name, safe='')}/secrets":
                 return {"secrets": [{"name": secret} for secret in names]}
         raise _not_found(url)
@@ -203,7 +213,7 @@ def test_reports_secrets_the_export_lacks(
     assert created == []
     out = capsys.readouterr().out
     assert "Environment pypi secret PYPI_TOKEN: not copied, as s/r's export doesn't hold it" in out
-    assert out.endswith("Copied 2 secret(s) from s/r to d/r; 2 secret(s) d/r lacks aren't in s/r's export.\n")
+    assert out.endswith("Copied 2 secret(s) from s/r to d/r; 2 secret(s) d/r lacks weren't copied.\n")
 
 
 def test_failed_export_copies_what_it_exported_and_fails(
@@ -259,10 +269,11 @@ def test_dry_run_sets_nothing(
         raise AssertionError("exported")
 
     monkeypatch.setattr(secret_export_remote, "export_remote", export_remote)
-    assert _copy(["--dry-run", "--source-ref", "dev", "--dest-ref", "next"]) == 0
+    assert _copy(["--dry-run", "--dest-ref", "next"]) == 0
     assert set_secrets == []
     assert created == []
-    assert f"{API}/repos/s/r/contents/pyproject.toml?ref=dev" in fake.calls
+    # SOURCE-REPO's from its default branch, where the export runs.
+    assert f"{API}/repos/s/r/contents/pyproject.toml" in fake.calls
     assert f"{API}/repos/d/r/contents/pyproject.toml?ref=next" in fake.calls
     assert capsys.readouterr().out.splitlines()[2:] == [
         "Actions secret CODECOV_TOKEN: would copy from s/r",
@@ -271,28 +282,48 @@ def test_dry_run_sets_nothing(
         "Environment pypi secret PYPI_TOKEN: would copy from s/r",
         "Environment pypi: would create in d/r, with GitHub's default settings, "
         "as it isn't in [tool.repoutils.environments]",
-        "Would copy 4 of the 4 secret(s) d/r lacks from s/r, and create 1 environment(s), "
-        "if its export holds them. Set nothing, as this is a dry run.",
+        "Would copy 4 of the 4 secret(s) d/r lacks from s/r, and create 1 environment(s). "
+        "Exported and set nothing, as this is a dry run.",
     ]
 
 
-def test_dry_run_reports_what_the_source_does_not_list(fake: FakeGitHub, capsys: pytest.CaptureFixture[str]) -> None:
-    fake.pyprojects["s/r"] = '[tool.repoutils.secrets]\nactions = ["CODECOV_TOKEN"]\n'
+def test_dry_run_reports_what_the_source_does_not_list_or_have(
+    fake: FakeGitHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.pyprojects["s/r"] = SOURCE_CONFIG.replace('"AUTOFIX_TOKEN"', "")
+    fake.source_actions = ["autofix_token"]
+    # pypi lacks it, and Release only inherits it from the repository, which isn't its own.
+    fake.source_environments = {"Release": [], "pypi": []}
+    fake.source_actions.append("RELEASE_DEPLOY_KEY")
     assert _copy(["--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines()[2:] == [
+        "Actions secret CODECOV_TOKEN: wouldn't copy, as s/r doesn't have it",
+        "Actions secret AUTOFIX_TOKEN: wouldn't copy, as s/r's [tool.repoutils.secrets] doesn't list it",
+        "Environment release secret RELEASE_DEPLOY_KEY: wouldn't copy, as s/r's environment release doesn't have it",
+        "Environment pypi secret PYPI_TOKEN: wouldn't copy, as s/r's environment pypi doesn't have it",
+        "Would copy 0 of the 4 secret(s) d/r lacks from s/r. Exported and set nothing, as this is a dry run.",
+    ]
+
+
+def test_exports_nothing_if_the_source_has_none_of_them(
+    monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.source_actions = []
+    fake.source_environments = {}
+
+    def export_remote(repo: str, token: str, **options: Any) -> int:
+        raise AssertionError("exported")
+
+    monkeypatch.setattr(secret_export_remote, "export_remote", export_remote)
+    assert _copy([]) == 0
     out = capsys.readouterr().out
-    assert "Actions secret AUTOFIX_TOKEN: wouldn't copy, as s/r's [tool.repoutils.secrets] doesn't list it" in out
-    # pypi gets no secret, so it isn't created.
-    assert "would create" not in out
-    assert out.endswith(
-        "Would copy 1 of the 4 secret(s) d/r lacks from s/r, if its export holds them. "
-        "Set nothing, as this is a dry run.\n"
-    )
+    assert "Actions secret CODECOV_TOKEN: won't copy, as s/r doesn't have it" in out
+    assert out.endswith("s/r has none of the 4 secret(s) d/r lacks, so nothing was exported or copied.\n")
 
 
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        (["--source-ref", "dev"], "--source-ref only works with --dry-run"),
         ([], "found no SSH private key"),
     ],
 )

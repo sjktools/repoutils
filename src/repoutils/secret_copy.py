@@ -14,9 +14,12 @@ before it sets the environment's secrets, with the settings that DEST-REPO's
 would.
 
 It reads DEST-REPO's ``pyproject.toml`` from its default branch, unless
-``--dest-ref`` names another. ``--dry-run`` exports nothing: it reads
-SOURCE-REPO's ``pyproject.toml`` (from ``--source-ref`` if given) to tell which
-secrets SOURCE-REPO's export would hold, and prints what it would copy.
+``--dest-ref`` names another, and SOURCE-REPO's from its default branch, as the
+export runs there. Before it exports, it lists the secrets SOURCE-REPO has, so
+it knows which the export will hold: those SOURCE-REPO's ``pyproject.toml``
+lists and SOURCE-REPO has (an environment's, only if the environment sets it).
+If none of them is one DEST-REPO lacks, it exports nothing. ``--dry-run``
+never exports, and prints what it would copy.
 Values are set with ``gh secret set``, passed on its standard input. They stay
 in memory, and are never printed or written to disk.
 Stdlib-only, like every repoutils module."""
@@ -179,7 +182,6 @@ def copy(
     token: str,
     *,
     dest_ref: str | None = None,
-    source_ref: str | None = None,
     dry_run: bool = False,
     workflow: str = secret_export_remote.DEFAULT_WORKFLOW,
     interval: float = 10,
@@ -191,8 +193,8 @@ def copy(
     if source.lower() == dest.lower():
         raise ValueError(f"SOURCE-REPO and DEST-REPO are both {dest}")
     declared = load_remote(dest, token, dest_ref)
-    # Before anything is printed, so a mistyped SOURCE-REPO fails at once.
-    source_declared = load_remote(source, token, source_ref) if dry_run else None
+    # The export runs on source's default branch, so its pyproject.toml says what the export holds.
+    source_declared = load_remote(source, token, None)
     wanted = listed_secrets(declared.secrets)
     for name in declared.secrets.lists.get("dependabot", []):
         print(f"Dependabot secret {name}: skipped, as `secrets export-remote` can't export Dependabot secrets")
@@ -209,9 +211,16 @@ def copy(
     if not missing:
         print(f"{dest} has every secret it lists, so there's nothing to copy.")
         return 0
-    if source_declared is not None:
-        supplied = {secret.key for secret in listed_secrets(source_declared.secrets)}
-        return _report_dry_run(source, dest, declared, have, missing, supplied)
+    unavailable = _unavailable(source, token, source_declared, missing)
+    copying = [secret for secret in missing if secret.key not in unavailable]
+    for secret in missing:
+        if secret.key in unavailable:
+            print(f"{secret.describe()}: {'wouldn' if dry_run else 'won'}'t copy, as {unavailable[secret.key]}")
+    if dry_run:
+        return _report_dry_run(source, dest, declared, have, missing, copying)
+    if not copying:
+        print(f"{source} has none of the {len(missing)} secret(s) {dest} lacks, so nothing was exported or copied.")
+        return 0
     if shutil.which("gh") is None:
         raise ValueError("setting a secret needs gh on PATH")
     if identities is None:
@@ -239,9 +248,10 @@ def copy(
     values = parse_exports(files)
     # Again, as the export can take minutes, and a secret set meanwhile is left alone too.
     have = existing(dest, token, environments)
-    copied = skipped = 0
+    copied = 0
+    skipped = len(missing) - len(copying)
     created: set[str] = set()
-    for secret in missing:
+    for secret in copying:
         if secret.key in have.secrets:
             print(f"{secret.describe()}: set in {dest} while the export ran, so left alone")
             continue
@@ -264,9 +274,27 @@ def copy(
     print(
         f"Copied {copied} secret(s) from {source} to {dest}"
         + (f", and created {len(created)} environment(s)" if created else "")
-        + (f"; {skipped} secret(s) {dest} lacks aren't in {source}'s export." if skipped else ".")
+        + (f"; {skipped} secret(s) {dest} lacks weren't copied." if skipped else ".")
     )
     return exported
+
+
+def _unavailable(
+    source: str, token: str, declared: Declared, missing: list[Secret]
+) -> dict[tuple[str, str | None], str]:
+    """Why source's export can't hold each of missing that it can't, by its key: the
+    export holds only the secrets source's pyproject.toml lists and source has
+    (an environment's, only if the environment sets it itself)."""
+    listed = {secret.key for secret in listed_secrets(declared.secrets)}
+    have = existing(source, token, declared.secrets.environments or {})
+    reasons: dict[tuple[str, str | None], str] = {}
+    for secret in missing:
+        if secret.key not in listed:
+            reasons[secret.key] = f"{source}'s {secret_lists.TABLE} doesn't list it"
+        elif secret.key not in have.secrets:
+            where = "" if secret.environment is None else f"'s environment {secret.environment}"
+            reasons[secret.key] = f"{source}{where} doesn't have it"
+    return reasons
 
 
 def _report_dry_run(
@@ -275,14 +303,10 @@ def _report_dry_run(
     declared: Declared,
     have: Existing,
     missing: list[Secret],
-    supplied: set[tuple[str, str | None]],
+    copying: list[Secret],
 ) -> int:
-    copying = [secret for secret in missing if secret.key in supplied]
-    for secret in missing:
-        if secret.key in supplied:
-            print(f"{secret.describe()}: would copy from {source}")
-        else:
-            print(f"{secret.describe()}: wouldn't copy, as {source}'s {secret_lists.TABLE} doesn't list it")
+    for secret in copying:
+        print(f"{secret.describe()}: would copy from {source}")
     creating = sorted(
         {
             secret.environment
@@ -296,7 +320,7 @@ def _report_dry_run(
     print(
         f"Would copy {len(copying)} of the {len(missing)} secret(s) {dest} lacks from {source}"
         + (f", and create {len(creating)} environment(s)" if creating else "")
-        + ", if its export holds them. Set nothing, as this is a dry run."
+        + ". Exported and set nothing, as this is a dry run."
     )
     return 0
 
@@ -315,7 +339,8 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "DEST-REPO's [tool.repoutils.environments] gives it, if any. "
         "Sets each value with `gh secret set`, and never prints one. "
         "Uses $GITHUB_TOKEN, defaulting to `gh auth token`, for both repositories. "
-        "For SOURCE-REPO it needs what `secrets export-remote` does, or only Contents read with --dry-run. "
+        "For SOURCE-REPO it needs what `secrets export-remote` does, and Contents read, "
+        "or only the Contents, Secrets, Actions and Environments read permissions with --dry-run. "
         "For DEST-REPO it needs the Contents, Secrets, Actions and Environments read permissions "
         "(all that --dry-run needs), Secrets write to set an Actions secret, "
         "Environments write to set an environment secret, and Administration write to create an environment.",
@@ -331,12 +356,6 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
     )
     parser.add_argument(
         "--dest-ref", help="read DEST-REPO's pyproject.toml from this branch (default: its default branch)"
-    )
-    parser.add_argument(
-        "--source-ref",
-        help="with --dry-run, read SOURCE-REPO's pyproject.toml from this branch (default: its default branch). "
-        f"The export itself always runs {secret_export_remote.DEFAULT_WORKFLOW} on SOURCE-REPO's default branch, "
-        "whose pyproject.toml says what it exports",
     )
     parser.add_argument(
         "--workflow",
@@ -371,14 +390,11 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
 
 def run_args(args: argparse.Namespace) -> int:
     """Run copy as the parsed command line asks."""
-    if args.source_ref is not None and not args.dry_run:
-        raise ValueError("--source-ref only works with --dry-run: the export runs on SOURCE-REPO's default branch")
     return copy(
         args.source,
         args.dest,
         github.token(),
         dest_ref=args.dest_ref,
-        source_ref=args.source_ref,
         dry_run=args.dry_run,
         workflow=args.workflow,
         interval=args.interval,

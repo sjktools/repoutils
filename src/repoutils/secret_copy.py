@@ -305,9 +305,10 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "DEST-REPO's [tool.repoutils.environments] gives it, if any. "
         "Sets each value with `gh secret set`, and never prints one. "
         "Uses $GITHUB_TOKEN, defaulting to `gh auth token`, for both repositories. "
-        "For SOURCE-REPO it needs what `secrets export-remote` does; "
-        "for DEST-REPO, the Contents and Environments read and Secrets write permissions, "
-        "and Administration write to create an environment.",
+        "For SOURCE-REPO it needs what `secrets export-remote` does, or only Contents read with --dry-run. "
+        "For DEST-REPO it needs the Contents, Secrets, Actions and Environments read permissions "
+        "(all that --dry-run needs), Secrets write to set an Actions secret, "
+        "Environments write to set an environment secret, and Administration write to create an environment.",
     )
     parser.add_argument(
         "source", type=repository, metavar="SOURCE-REPO", help="https://github.com/OWNER/NAME or OWNER/NAME"

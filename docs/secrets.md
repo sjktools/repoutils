@@ -261,8 +261,13 @@ It prints each secret that it would copy because `SOURCE-REPO` lists the secret,
 A secret that the export of `SOURCE-REPO` does not hold does not make `copy` fail.
 
 `copy` uses one token for both repositories: `$GITHUB_TOKEN`, or `gh auth token` when that variable is not set.
-For `SOURCE-REPO`, the token needs the same permissions as `export-remote`.
-For `DEST-REPO`, the token needs the Contents `read`, Actions `read`, Environments `read` and Secrets `write` permissions, and the Administration `write` permission to create an environment.
+For `SOURCE-REPO`, the token needs the same permissions as `export-remote`, or only the Contents `read` permission with `--dry-run`.
+For `DEST-REPO`, the token needs these permissions:
+
+- Contents `read`, Secrets `read`, Actions `read` and Environments `read`, to read `pyproject.toml` and list the secrets, which is all that `--dry-run` needs.
+- Secrets `write`, to set an Actions secret.
+- Environments `write`, to set an environment secret.
+- Administration `write`, to create an environment.
 
 ## Variables
 

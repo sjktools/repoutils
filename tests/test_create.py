@@ -486,6 +486,33 @@ def test_next_steps_quote_the_directory(tmp_path: Path, capsys: pytest.CaptureFi
     assert f"2. In {quoted}, run `just github-settings-ensure`" in out
 
 
+@pytest.mark.parametrize(("private", "visibility"), [(False, "--public"), (True, "--private")])
+def test_the_repository_is_public_unless_private(
+    tmp_path: Path, private: bool, visibility: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = tmp_path / "proj"
+    assert create.main(Request(directory, private=private), Runner(), RELEASE) == 0
+    out = capsys.readouterr().out
+    assert f"`gh repo create ada/proj {visibility} --source {shlex.quote(str(directory))} --push`" in out
+    security = tomllib.loads((directory / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["repoutils"][
+        "security-settings"
+    ]
+    assert ("secret-protection" in security) is not private
+
+
+def test_command_line_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    requests: list[Request] = []
+
+    def main(request: Request) -> int:
+        requests.append(request)
+        return 0
+
+    monkeypatch.setattr(create, "main", main)
+    assert cli.main(["create", str(tmp_path / "p")]) == 0
+    assert cli.main(["create", "--private", str(tmp_path / "q")]) == 0
+    assert requests == [Request(tmp_path / "p"), Request(tmp_path / "q", private=True)]
+
+
 def test_takes_dot_dot_out_of_the_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

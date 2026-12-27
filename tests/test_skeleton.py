@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from repoutils import cli, justfile_standard, skeleton, workflows_standard
-from repoutils.commands import check_pins
+from repoutils.commands import actions_settings, check_pins, security_settings
 from repoutils.skeleton import (
     APP,
     LIBRARY,
@@ -280,6 +280,34 @@ def test_the_options_fill_the_files() -> None:
     assert "src/my_tool/__init__.py" in rendered
     assert '"3.13", "3.14"' in rendered[".github/workflows/ci.yml"]
     assert "Copyright 2030 someone\n" in render(Options("my-tool", "someone", RELEASE, year=2030))["LICENSE"]
+
+
+PRIVATE_ONLY_WITH_ADVANCED_SECURITY = {
+    "private-vulnerability-reporting",
+    "codeql-default-setup",
+    "secret-protection",
+    "push-protection",
+}
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_the_github_settings_are_repoutils_own(tmp_path: Path, private: bool) -> None:
+    rendered = render(Options("new-project", "owner", RELEASE, private=private), read_pins(ROOT))
+    (tmp_path / "pyproject.toml").write_text(rendered["pyproject.toml"], encoding="utf-8")
+    security = {setting.key: value for setting, value in security_settings.load_settings(tmp_path).items()}
+    actions = {setting.key: value for setting, value in actions_settings.load_settings(tmp_path).items()}
+    own = {setting.key: value for setting, value in security_settings.load_settings(ROOT).items()}
+    expected = {
+        key: value for key, value in own.items() if not (private and key in PRIVATE_ONLY_WITH_ADVANCED_SECURITY)
+    }
+    assert security == expected
+    assert len(own) == 7
+    assert all(own.values())
+    assert actions["retention-days"] == 30
+    assert actions["oidc.immutable-subject"] is True
+    comments = rendered["pyproject.toml"].split("[tool.repoutils.security-settings]")[0].rsplit("\n\n", 1)[1]
+    assert ("free for a public repository" in comments) is not private
+    assert ("GitHub Advanced Security" in comments) is private
 
 
 @pytest.mark.parametrize("license", skeleton.LICENSES)

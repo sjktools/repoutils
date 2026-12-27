@@ -71,6 +71,7 @@ The versions of uv, just and Python, the minimums of the development tools, and 
 | `--description` | The one-line description in `pyproject.toml` and `README.md`. | a placeholder that the prose checks accept |
 | `--python` | The oldest Python that the project supports, such as `3.13`. It can't be older than the oldest Python that repoutils supports. | the minor version before the latest one |
 | `--owner` | The GitHub user or organization of the repository, for its links. | the user that `gh` is logged in as |
+| `--private` | Says that the repository will be private, which leaves out of `[tool.repoutils.security-settings]` the settings that GitHub offers a private repository only with GitHub Advanced Security, or not at all: `private-vulnerability-reporting`, `codeql-default-setup`, `secret-protection` and `push-protection`. | off, for a public repository |
 | `--repoutils-from` | Where the project gets repoutils from: `latest` for the latest release on PyPI, or `running` for the repoutils that runs the command (see [Which repoutils the project uses](#which-repoutils-the-project-uses)). | `latest` |
 
 ## Django projects
@@ -145,7 +146,8 @@ With `--repoutils-from running`, the command refuses a build with uncommitted ch
 
 The command prints the steps for GitHub, in this order:
 
-1. Create the GitHub repository and push `main`, for example with `gh repo create <owner>/<name> --source <directory> --push` and `--public` or `--private`.
+1. Create the GitHub repository and push `main`, for example with `gh repo create <owner>/<name> --public --source <directory> --push`.
+   For a project made with `--private`, the step says `--private` instead of `--public`.
    Push `main` first, so that the first pull request has a base with a coverage status.
 2. In the directory of the project, run `just github-settings-ensure` to create the environments, rulesets, labels and deploy keys and to change the other settings (see [GitHub settings](github-settings.md)).
 3. Set the secrets and variables that `[tool.repoutils.secrets]` and `[tool.repoutils.variables]` list, and run `just github-settings-check` to find any that are missing (see [Secrets and variables](secrets.md)).

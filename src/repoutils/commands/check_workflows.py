@@ -265,11 +265,19 @@ def _concurrency_values(lines: list[str], found_key: tuple[int, re.Match[str]]) 
     if match.group(2):
         return None
     values: dict[str, str] = {}
+    # Only the block's own entries count, at the indent of its first, so a line
+    # of a block scalar, such as a folded group, isn't read as a key.
+    entry_indent: int | None = None
     for line in lines[index + 1 :]:
         if not line.strip():
             continue
         if not line[0].isspace():
             break
+        indent = len(line) - len(line.lstrip())
+        if entry_indent is None:
+            entry_indent = indent
+        if indent != entry_indent:
+            continue
         key = _KEY_RE.fullmatch(line.strip())
         if key:
             values.setdefault(key.group(2), _unquote(key.group(3)))

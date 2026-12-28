@@ -523,6 +523,10 @@ def test_queue_problems() -> None:
     ]
     # The block ends at the next top-level key.
     assert queue_problems(lines("concurrency:\n  group: x\njobs:\n  queue: max\n")) == [queue]
+    # A line of a folded group isn't a key of the block, but a key after the group is.
+    folded = "concurrency:\n  group: >-\n    bump-downstream\n    queue: max\n  cancel-in-progress: false\n"
+    assert queue_problems(lines(folded)) == [queue]
+    assert queue_problems(lines(folded.replace("    queue: max\n", "") + "  queue: max\n")) == []
 
 
 def test_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:

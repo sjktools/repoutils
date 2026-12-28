@@ -27,6 +27,8 @@ A downstream project needs no workflow of its own, but it must use `uv`.
   For a release, it leaves the pull request open for review, and the job fails if any check still fails.
   The command waits up to an hour for the checks, so the job has a 70-minute timeout.
   Later runs of the workflow wait for it, because they share the `bump-downstream` concurrency group.
+  The group sets `queue: max`, so that every waiting run waits its turn.
+  Without it, a newer waiting run would cancel an older one, even a run for a Publish run on another branch, whose jobs all skip.
 
 The workflow also makes a test run when someone starts the Publish workflow by hand on `main` and the run succeeds.
 That run publishes a dev version of `main` to TestPyPI.
@@ -272,6 +274,7 @@ To set up the workflow for another package:
      Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
      Keep it in the `bump` and `push` jobs too, where `downstream bump` checks that the release contains the commit of a pin that it moves (see [Pins at a commit](#pins-at-a-commit)).
      `check-workflows` fails if any of the three jobs lacks it.
+   - Keep the top-level `concurrency` block as it is, with `cancel-in-progress: false` and `queue: max`, because `check-workflows` requires it (see [Standard workflows](checks.md#standard-workflows)).
    - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
 4. Copy [`upgrade-issues.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/upgrade-issues.yml) from `repoutils`, and change the copy:
    - Replace `uses: $/.github/actions/downstream-upgrade-issues` with `uses: sjktools/repoutils/.github/actions/downstream-upgrade-issues@<tag>`.

@@ -78,8 +78,13 @@ on:
         description: "For a dev version, the full hash of the commit on main that its build came from"
         required: false
 
+# One run at a time, as the finish job can wait up to 70 minutes. queue: max
+# keeps every waiting run, as every completed Publish run starts one, even on
+# another branch, and a newer waiting run would otherwise replace a release's.
 concurrency:
   group: bump-downstream
+  cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

@@ -349,26 +349,45 @@ It fails when a standard workflow breaks one of these rules:
   The `plan` job checks that the commit of a test run is on the default branch.
   The `bump` and `push` jobs check that a release contains the commit of a pin that they move (see [Bumping downstream projects](downstream.md)).
 
-The command also fails when `ci.yml` does not cancel the earlier run of a pull request when a new commit is pushed to it.
-A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.
-`ci.yml` needs this top-level `concurrency` block:
+The command also fails when a standard workflow's top-level `concurrency` block is not its standard block, the block of the same workflow in `repoutils` itself.
+When concurrency is wrong, no check or test fails: runs are cancelled or dropped without a word.
+The command cannot evaluate an expression, so it requires the text of each key's value, apart from quotes and spacing.
+A folded or multi-line value counts as its lines joined.
+The block must set every standard key and no other key.
+`inspect-secrets.yml`, `export-secrets.yml` and `bump-version.yml` have no standard block, so the command does not check theirs.
 
-```yaml
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: true
-```
+The standard blocks are of three kinds:
 
-The command cannot evaluate an expression, so it requires this `group` exactly, apart from quotes and spacing, and `cancel-in-progress: true`.
-Each part of the group has a reason:
+- `ci.yml`, `attestations.yml`, `claude.yml` and `claude-code-review.yml` cancel the earlier run of a pull request when a new commit is pushed to it.
+  A macOS job, for example, waits for one of few runners, so a run that nobody needs any more holds up the run of the new commit.
+  The block of `ci.yml` is:
 
-- On a pull request, the group is the number of the pull request, so a push cancels the run of the earlier commit.
+  ```yaml
+  concurrency:
+    group: ${{ github.event_name == 'pull_request' && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}
+    cancel-in-progress: true
+  ```
+
+  On a pull request, the group is the number of the pull request, so a push cancels the run of the earlier commit.
   A group that also names `github.run_id` would never match the earlier run's group, and would cancel nothing.
-- The group starts with `ci.yml-`, because every workflow of a repository shares its concurrency groups.
-  A group copied from another workflow without its file name changed would cancel that workflow's runs.
-- Any run that is not for a pull request, such as a run on the default branch, has a group of its own, and always finishes.
-  A group keeps only one pending run, even without `cancel-in-progress`.
-  So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
+  Any other run, such as a run on the default branch, has a group of its own, and always finishes.
+  A group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
+- `publish-pypi.yml`, `testpypi-comment.yml`, `autofix-comment.yml`, `bump-downstream.yml` and `upgrade-issues.yml` run one at a time, and keep every run that waits:
+
+  ```yaml
+  concurrency:
+    group: bump-downstream
+    cancel-in-progress: false
+    queue: max
+  ```
+
+  A group keeps only one waiting run unless it sets `queue: max`, and a newer waiting run cancels the older one.
+  For example, every completed Publish run starts a run of `bump-downstream.yml`, even a Publish run on another branch, whose jobs all skip.
+  Without `queue: max`, that run would cancel the waiting run of a release, which would then never be bumped.
+- The other workflows set only a `group`, such as `group: bump-uv`, so that two runs never work at once.
+
+Every group names its workflow, because every workflow of a repository shares its concurrency groups.
+A group copied from another workflow without its file name changed would cancel or hold up that workflow's runs.
 
 The command also fails when any workflow, standard or not, breaks one of these rules:
 
@@ -437,6 +456,8 @@ A copy of `bump-downstream.yml` needs a few more changes, which [Adopting the wo
 The command accepts `$/` and `./` references only in `repoutils` itself, where the `name` in `[project]` is `repoutils`.
 
 `[tool.repoutils.workflows]` lists the standard workflows (`omit`), and the standard actions (`omit-actions`) and jobs (`omit-jobs`) of each workflow, that the project leaves out on purpose.
+`omit-checks` turns off a check for a standard workflow, such as `omit-checks = { "ci.yml" = ["concurrency"] }`, for a project whose workflow does something else on purpose.
+`concurrency` is the only check that it can turn off.
 Pass `--exit-zero` to print the same output and exit with code `0`.
 The command exits with code `1` even with `--exit-zero` when it cannot read a workflow, or when a setting is not valid.
 

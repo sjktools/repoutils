@@ -89,11 +89,13 @@ model = "opus"
 omit = ["prose-check"]
 omit-dependencies = { check = ["pyright"] }
 
-# The standard workflows, actions and jobs the project leaves out on purpose; see docs/checks.md.
+# The standard workflows, actions and jobs the project leaves out on purpose, and the
+# checks it turns off for a workflow; see docs/checks.md.
 [tool.repoutils.workflows]
 omit = ["claude-code-review.yml"]
 omit-actions = { "ci.yml" = ["export-secrets-test"] }
 omit-jobs = { "ci.yml" = ["secrets-export"] }
+omit-checks = { "fix.yml" = ["concurrency"] }
 
 # The labels that `repoutils check-dependabot` requires every Dependabot update
 # to apply, each of which [[tool.repoutils.labels]] must define; see docs/dependabot.md.

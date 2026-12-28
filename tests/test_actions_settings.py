@@ -116,7 +116,7 @@ def test_nothing_to_do(
     assert capsys.readouterr().out == expected[mode]
 
 
-DIFFERENT = MATCHING | {
+DIFFERENT: dict[str, dict[str, Any]] = MATCHING | {
     "actions/permissions": {"enabled": True, "allowed_actions": "all", "sha_pinning_required": True},
     "actions/permissions/selected-actions": {
         "github_owned_allowed": False,
@@ -331,7 +331,7 @@ def test_every_setting_has_a_distinct_key_and_field() -> None:
 
 
 # Every setting, as GitHub returns it.
-EVERYTHING = MATCHING | {
+EVERYTHING: dict[str, dict[str, Any]] = MATCHING | {
     "actions/permissions/workflow": {"default_workflow_permissions": "write", "can_approve_pull_request_reviews": True},
     "actions/oidc/customization/sub": {
         "use_default": False,
@@ -378,7 +378,9 @@ def test_dump(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
 def test_dump_leaves_out_what_it_cant_give(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    existing = {path: response for path, response in MATCHING.items() if "cache" not in path} | {
+    existing: dict[str, dict[str, Any]] = {
+        path: response for path, response in MATCHING.items() if "cache" not in path
+    } | {
         PERMISSIONS.path: {"enabled": True, "allowed_actions": "local_only"},
         "actions/permissions/fork-pr-contributor-approval": {"approval_policy": "new"},
         "actions/permissions/artifact-and-log-retention": {"days": 0},

@@ -7,7 +7,6 @@ import pytest
 from repoutils import block_yaml, config
 from repoutils.commands.check_workflows import (
     Settings,
-    concurrency_group,
     concurrency_problems,
     env_problems,
     extras,
@@ -31,6 +30,7 @@ from repoutils.workflows_standard import (
     REPOSITORY,
     WORKFLOWS,
     Workflow,
+    pull_request_group,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,11 +42,16 @@ CONCURRENCY = (
     " && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}\n"
     "  cancel-in-progress: true\n"
 )
+CI = BY_FILE["ci.yml"].concurrency
 ENV = 'env:\n  PYTHONUNBUFFERED: "1"\n'
 PERMISSIONS = "permissions: {}\n"
 
 
 CHECKOUT = "      - uses: actions/checkout@v7.0.1\n        with:\n          fetch-depth: 0\n"
+
+
+def concurrency_block(standard: tuple[tuple[str, str], ...]) -> str:
+    return "concurrency:\n" + "".join(f"  {key}: {value}\n" for key, value in standard) if standard else ""
 
 
 def write_workflow(
@@ -76,7 +81,7 @@ def write_workflow(
         f"  {job}:\n    runs-on: ubuntu-latest\n" + (f"    steps:\n{checkout(job)}" if checkout(job) else "")
         for job in rest
     )
-    concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
+    concurrency = concurrency_block(workflow.concurrency)
     top = f"name: {workflow.name}\non: push\n{concurrency}{PERMISSIONS}{ENV}"
     path.write_text(f"{top}jobs:\n  {first}:\n    steps:\n{checkout(first)}{steps}{others}")
 
@@ -279,7 +284,8 @@ def test_jobs_must_be_in_block_style(tmp_path: Path) -> None:
     path = workflows / "fix.yml"
     path.write_text(path.read_text().replace("jobs:\n  fix:\n", "jobs:\n  extra: {runs-on: x}\n  fix:\n"))
     (workflows / "deploy.yml").write_text(f"name: Deploy\n{PERMISSIONS}{ENV}jobs: {{ship: {{runs-on: x}}}}\n")
-    (workflows / "bump-uv.yml").write_text(f"name: Bump uv\n{PERMISSIONS}{ENV}jobs: {{bump: {{}}, push: {{}}}}\n")
+    uv = concurrency_block(BY_FILE["bump-uv.yml"].concurrency)
+    (workflows / "bump-uv.yml").write_text(f"name: Bump uv\n{uv}{PERMISSIONS}{ENV}jobs: {{bump: {{}}, push: {{}}}}\n")
     assert problems(tmp_path, ALL_FEATURES) == [
         "`.github/workflows/bump-uv.yml` has no top-level `jobs:` on a line of its own, with its jobs in block style"
         " under it.",
@@ -439,15 +445,43 @@ def test_omit_and_omit_actions(tmp_path: Path) -> None:
     assert problems(tmp_path, settings) == []
 
 
-def test_ci_must_cancel_superseded_pull_request_runs(tmp_path: Path) -> None:
+def test_standard_workflows_must_have_their_standard_concurrency(tmp_path: Path) -> None:
     write_standard(tmp_path)
     path = tmp_path / ".github" / "workflows" / "ci.yml"
     path.write_text(path.read_text().replace(CONCURRENCY, ""))
+    expected = ", ".join(f"`{key}: {value}`" for key, value in CI)
     assert problems(tmp_path, ALL_FEATURES) == [
-        "`.github/workflows/ci.yml` has no top-level `concurrency`,"
-        " so a push to a pull request doesn't cancel the run of its earlier commit."
+        f"`.github/workflows/ci.yml` has no top-level `concurrency`: the standard one sets {expected}."
     ]
     assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"ci.yml"}))) == []
+    omit_checks = (("ci.yml", frozenset({"concurrency"})),)
+    assert problems(tmp_path, Settings(features=FEATURES, omit_checks=omit_checks)) == []
+    bump = tmp_path / ".github" / "workflows" / "bump-downstream.yml"
+    bump.write_text(bump.read_text().replace("  queue: max\n", ""))
+    assert problems(tmp_path, Settings(features=FEATURES, omit_checks=omit_checks)) == [
+        "`.github/workflows/bump-downstream.yml` doesn't set `queue: max` in its top-level `concurrency`."
+    ]
+
+
+def test_a_workflow_without_a_standard_concurrency_may_have_any(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    assert BY_FILE["bump-version.yml"].concurrency == ()
+    path = tmp_path / ".github" / "workflows" / "bump-version.yml"
+    path.write_text(path.read_text().replace("on: push\n", "on: push\nconcurrency: anything\n"))
+    assert problems(tmp_path, ALL_FEATURES) == []
+
+
+def test_omit_checks_setting(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.workflows.omit-checks]\n"ci.yml" = ["concurrency"]\n')
+    assert Settings.from_config(tmp_path).omit_checks == (("ci.yml", frozenset({"concurrency"})),)
+    for table, error in (
+        ('"ci.yml" = ["timeouts"]', "omit-checks ci.yml has 'timeouts', which aren't standard checks of ci.yml"),
+        ('"bump-version.yml" = ["concurrency"]', "which aren't standard checks of bump-version.yml"),
+        ('"other.yml" = ["concurrency"]', "omit-checks has 'other.yml', which isn't a standard workflow"),
+    ):
+        (tmp_path / "pyproject.toml").write_text(f"[tool.repoutils.workflows.omit-checks]\n{table}\n")
+        with pytest.raises(config.ConfigError, match=re.escape(error)):
+            Settings.from_config(tmp_path)
 
 
 def lines(text: str) -> list[str]:
@@ -455,41 +489,86 @@ def lines(text: str) -> list[str]:
 
 
 def ci(lines: list[str]) -> list[str]:
-    return concurrency_problems(lines, "ci.yml")
+    return concurrency_problems(lines, CI)
+
+
+def test_standard_concurrency_of_each_workflow() -> None:
+    by_file = {workflow.file: dict(workflow.concurrency) for workflow in WORKFLOWS}
+    assert by_file["ci.yml"] == {"group": pull_request_group("ci.yml"), "cancel-in-progress": "true"}
+    assert by_file["claude.yml"]["group"] == pull_request_group("claude.yml", "self-test-")
+    # Every group names its workflow, as every workflow of a repository shares its groups.
+    for file, values in by_file.items():
+        assert not values or file.removesuffix(".yml") in values["group"]
+    # These runs wait their turn, so the group keeps every waiting run.
+    queued = {file for file, values in by_file.items() if values.get("queue") == "max"}
+    assert queued == {
+        "autofix-comment.yml",
+        "publish-pypi.yml",
+        "testpypi-comment.yml",
+        "bump-downstream.yml",
+        "upgrade-issues.yml",
+    }
+    assert all(by_file[file]["cancel-in-progress"] == "false" for file in queued)
+    assert {file for file, values in by_file.items() if not values} == {
+        "inspect-secrets.yml",
+        "export-secrets.yml",
+        "bump-version.yml",
+    }
 
 
 def test_concurrency_problems() -> None:
     assert ci(lines(CONCURRENCY)) == []
-    assert CONCURRENCY == f"concurrency:\n  group: {concurrency_group('ci.yml')}\n  cancel-in-progress: true\n"
+    assert concurrency_block(CI) == CONCURRENCY
     # Quotes and spacing don't count.
     spaced = CONCURRENCY.replace("group: ", "'group':   \"").replace("}}\n", '  }}"\n', 1)
     assert ci(lines(spaced.replace("cancel-in-progress: true", "\"cancel-in-progress\": 'true'"))) == []
+    expected = ", ".join(f"`{key}: {value}`" for key, value in CI)
     # A job's own concurrency isn't the workflow's.
     assert ci(lines("jobs:\n  test:\n" + "".join(f"    {line}\n" for line in lines(CONCURRENCY)))) == [
-        "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
+        f"has no top-level `concurrency`: the standard one sets {expected}"
     ]
     assert ci(lines("concurrency: ci-${{ github.ref }}\n")) == [
-        "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
+        f"has its top-level `concurrency` on one line: write it as a block that sets {expected}"
     ]
-    group = f"has a `concurrency` `group` other than the standard `{concurrency_group('ci.yml')}`"
-    cancel = "doesn't set `cancel-in-progress: true` in its top-level `concurrency`"
+    standard = pull_request_group("ci.yml")
+
+    def group(found: str) -> str:
+        return f"sets `group: {found}` in its top-level `concurrency`, not the standard `group: {standard}`"
+
+    missing_cancel = "doesn't set `cancel-in-progress: true` in its top-level `concurrency`"
     true = "  cancel-in-progress: true\n"
     # A group copied from another workflow, without its file name changed.
-    assert ci(lines(CONCURRENCY.replace("ci.yml-", "attestations.yml-"))) == [group]
-    assert concurrency_problems(lines(CONCURRENCY), "other.yml") == [group.replace("ci.yml", "other.yml")]
+    assert ci(lines(CONCURRENCY.replace("ci.yml-", "attestations.yml-"))) == [
+        group(pull_request_group("attestations.yml"))
+    ]
     # A group by ref drops runs on main; one with the run ID on a pull request cancels nothing.
-    by_ref = "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n"
-    assert ci(lines(by_ref + true)) == [group]
-    with_run = "format('ci.yml-{0}-{1}', github.event.pull_request.number, github.run_id)"
-    assert ci(lines(CONCURRENCY.replace("format('ci.yml-{0}', github.event.pull_request.number)", with_run))) == [group]
-    # The command reads no folded scalar, so its group isn't the standard text.
-    folded = f"concurrency:\n  group: >-\n    {concurrency_group('ci.yml')}\n"
-    assert ci(lines(folded + true)) == [group]
-    assert ci(lines(CONCURRENCY.replace("true", "false"))) == [cancel]
-    expression = "${{ github.event_name == 'pull_request' }}"
-    assert ci(lines(CONCURRENCY.replace("cancel-in-progress: true", f"cancel-in-progress: {expression}"))) == [cancel]
+    by_ref = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    assert ci(lines(f"concurrency:\n  group: {by_ref}\n{true}")) == [group(by_ref)]
+    # A folded or multi-line group is its lines joined.
+    head, tail = standard.split(" && ", 1)
+    assert ci(lines(f"concurrency:\n  group: >-\n    {head} &&\n    {tail}\n{true}")) == []
+    assert ci(lines(f"concurrency:\n  group: {head} &&\n      {tail}\n{true}")) == []
+    assert ci(lines(CONCURRENCY.replace("true", "false"))) == [
+        "sets `cancel-in-progress: false` in its top-level `concurrency`, not the standard `cancel-in-progress: true`"
+    ]
+    assert ci(lines(CONCURRENCY + "  queue: max\n")) == [
+        "sets `queue` in its top-level `concurrency`, which the standard one doesn't"
+    ]
     # The block ends at the next top-level key, and a line in it that isn't a key counts for nothing.
-    assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
+    assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [
+        f"doesn't set `group: {standard}` in its top-level `concurrency`",
+        missing_cancel,
+    ]
+    # A line of a folded group isn't a key of the block, and only the first of a repeated key counts.
+    queued = (("group", "bump-downstream"), ("cancel-in-progress", "false"), ("queue", "max"))
+    folded = "concurrency:\n  group: >-\n    bump-downstream\n    queue: max\n  cancel-in-progress: false\n"
+    assert concurrency_problems(lines(folded), queued) == [
+        "sets `group: bump-downstream queue: max` in its top-level `concurrency`,"
+        " not the standard `group: bump-downstream`",
+        "doesn't set `queue: max` in its top-level `concurrency`",
+    ]
+    repeated = "concurrency:\n  group: bump-downstream\n  cancel-in-progress: false\n  queue: max\n  queue: 1\n    x\n"
+    assert concurrency_problems(lines(repeated), queued) == []
 
 
 def test_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:
@@ -696,8 +775,8 @@ def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_standard(tmp_path, frozenset())
     assert main(root=tmp_path) == 0
     assert (
-        "has the standard workflows, with their names, actions and jobs, and the standard jactionlint config."
-        in capsys.readouterr().out
+        "has the standard workflows, with their names, actions, jobs and concurrency,"
+        " and the standard jactionlint config." in capsys.readouterr().out
     )
     (tmp_path / ".github" / "workflows" / "bump-uv.yml").unlink()
     assert main(root=tmp_path) == 1

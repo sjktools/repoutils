@@ -21,7 +21,7 @@ inputs:
     description: The just to install, the project's justfile's minimum-version.
     required: false
     # Keep in step with the justfile's minimum-version, which check-pins checks.
-    default: "1.58.0"
+    default: "1.60.0"
   python-version:
     description: The Python for uv to use, as setup-uv's python-version, or empty for the project's .python-version.
     required: false

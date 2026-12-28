@@ -1,4 +1,4 @@
-set minimum-version := '1.58.0'
+set minimum-version := '1.60.0'
 
 # Runs repoutils from this checkout. repoutils has no repoutils dependency
 # group, so this runs the project itself, without the dev group, which the

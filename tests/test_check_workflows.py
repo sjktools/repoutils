@@ -15,6 +15,7 @@ from repoutils.commands.check_workflows import (
     main,
     permissions_problems,
     problems,
+    queue_problems,
     used_actions,
     workflow_name,
 )
@@ -42,6 +43,7 @@ CONCURRENCY = (
     " && format('ci.yml-{0}', github.event.pull_request.number) || github.run_id }}\n"
     "  cancel-in-progress: true\n"
 )
+QUEUE = "concurrency:\n  group: bump-downstream\n  cancel-in-progress: false\n  queue: max\n"
 ENV = 'env:\n  PYTHONUNBUFFERED: "1"\n'
 PERMISSIONS = "permissions: {}\n"
 
@@ -76,7 +78,7 @@ def write_workflow(
         f"  {job}:\n    runs-on: ubuntu-latest\n" + (f"    steps:\n{checkout(job)}" if checkout(job) else "")
         for job in rest
     )
-    concurrency = CONCURRENCY if workflow.cancels_superseded_runs else ""
+    concurrency = CONCURRENCY if workflow.cancels_superseded_runs else QUEUE if workflow.queues_runs else ""
     top = f"name: {workflow.name}\non: push\n{concurrency}{PERMISSIONS}{ENV}"
     path.write_text(f"{top}jobs:\n  {first}:\n    steps:\n{checkout(first)}{steps}{others}")
 
@@ -490,6 +492,37 @@ def test_concurrency_problems() -> None:
     assert ci(lines(CONCURRENCY.replace("cancel-in-progress: true", f"cancel-in-progress: {expression}"))) == [cancel]
     # The block ends at the next top-level key, and a line in it that isn't a key counts for nothing.
     assert ci(lines("concurrency:\n\n  - group: x\njobs:\n  cancel-in-progress: true\n")) == [group, cancel]
+
+
+def test_bump_downstream_must_keep_every_waiting_run(tmp_path: Path) -> None:
+    write_standard(tmp_path)
+    path = tmp_path / ".github" / "workflows" / "bump-downstream.yml"
+    path.write_text(path.read_text().replace("  queue: max\n", ""))
+    assert problems(tmp_path, ALL_FEATURES) == [
+        "`.github/workflows/bump-downstream.yml` doesn't set `queue: max` in its top-level `concurrency`,"
+        " so a newer waiting run cancels an older one."
+    ]
+    assert problems(tmp_path, Settings(features=FEATURES, omit=frozenset({"bump-downstream.yml"}))) == []
+
+
+def test_queue_problems() -> None:
+    assert queue_problems(lines(QUEUE)) == []
+    # No top-level concurrency, so no run waits.
+    assert queue_problems(lines("jobs:\n  test:\n" + "".join(f"    {line}\n" for line in lines(QUEUE)))) == []
+    # Quotes don't count, and cancel-in-progress defaults to false.
+    assert queue_problems(lines("concurrency:\n  group: x\n  'queue': \"max\"\n")) == []
+    queue = "doesn't set `queue: max` in its top-level `concurrency`, so a newer waiting run cancels an older one"
+    cancel = "doesn't set `cancel-in-progress: false` in its top-level `concurrency`"
+    assert queue_problems(lines(QUEUE.replace("  queue: max\n", ""))) == [queue]
+    assert queue_problems(lines(QUEUE.replace("max", "1"))) == [queue]
+    assert queue_problems(lines(QUEUE.replace("false", "true"))) == [cancel]
+    expression = "${{ github.event_name == 'pull_request' }}"
+    assert queue_problems(lines(QUEUE.replace("false", expression))) == [cancel]
+    assert queue_problems(lines("concurrency: bump-downstream\n")) == [
+        "has its top-level `concurrency` on one line: write it as a block with `group` and `queue: max`"
+    ]
+    # The block ends at the next top-level key.
+    assert queue_problems(lines("concurrency:\n  group: x\njobs:\n  queue: max\n")) == [queue]
 
 
 def test_workflows_must_set_unbuffered_env(tmp_path: Path) -> None:

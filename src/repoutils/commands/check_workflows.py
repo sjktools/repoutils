@@ -23,6 +23,13 @@ expression, so it requires the standard group's text, up to its spacing. A group
 run, so any other group (such as ``github.ref``) on the default branch would
 drop the runs of commits that merge close together.
 
+It also checks that each standard workflow that waits its turn in a
+concurrency group, such as ``bump-downstream.yml``, keeps every waiting run,
+with ``queue: max`` and without ``cancel-in-progress: true`` in its top-level
+``concurrency``. Without ``queue: max``, a newer waiting run cancels an older
+one, even a run whose jobs all skip. A workflow with no top-level
+``concurrency`` passes, as none of its runs wait.
+
 It also checks that every workflow, standard or not:
 
 - lays out its jobs in YAML's block style: a top-level ``jobs:`` on a line
@@ -252,19 +259,11 @@ def _top_level_key(lines: list[str], key_re: re.Pattern[str]) -> tuple[int, re.M
     return None
 
 
-def concurrency_problems(lines: list[str], file: str) -> list[str]:
-    """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
-    request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
-    found_key = _top_level_key(lines, _CONCURRENCY_RE)
-    if found_key is None:
-        return [
-            "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
-        ]
+def _concurrency_values(lines: list[str], found_key: tuple[int, re.Match[str]]) -> dict[str, str] | None:
+    """The keys and values of the top-level ``concurrency`` block that found_key found, or None if it's on one line."""
     index, match = found_key
     if match.group(2):
-        return [
-            "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
-        ]
+        return None
     values: dict[str, str] = {}
     for line in lines[index + 1 :]:
         if not line.strip():
@@ -274,6 +273,43 @@ def concurrency_problems(lines: list[str], file: str) -> list[str]:
         key = _KEY_RE.fullmatch(line.strip())
         if key:
             values.setdefault(key.group(2), _unquote(key.group(3)))
+    return values
+
+
+def queue_problems(lines: list[str]) -> list[str]:
+    """What in the top-level ``concurrency`` of a workflow lets a newer waiting run cancel an older one.
+
+    A group keeps only one waiting run unless it sets ``queue: max``, and
+    ``cancel-in-progress: true`` would cancel the running one."""
+    found_key = _top_level_key(lines, _CONCURRENCY_RE)
+    if found_key is None:
+        return []
+    values = _concurrency_values(lines, found_key)
+    if values is None:
+        return ["has its top-level `concurrency` on one line: write it as a block with `group` and `queue: max`"]
+    found: list[str] = []
+    if values.get("queue") != "max":
+        found.append(
+            "doesn't set `queue: max` in its top-level `concurrency`, so a newer waiting run cancels an older one"
+        )
+    if values.get("cancel-in-progress", "false") != "false":
+        found.append("doesn't set `cancel-in-progress: false` in its top-level `concurrency`")
+    return found
+
+
+def concurrency_problems(lines: list[str], file: str) -> list[str]:
+    """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
+    request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
+    found_key = _top_level_key(lines, _CONCURRENCY_RE)
+    if found_key is None:
+        return [
+            "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
+        ]
+    values = _concurrency_values(lines, found_key)
+    if values is None:
+        return [
+            "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
+        ]
     found: list[str] = []
     # Only the standard group, up to its spacing, as the command can't evaluate an expression.
     standard = concurrency_group(file)
@@ -408,6 +444,8 @@ def problems(root: Path, settings: Settings) -> list[str]:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
         if workflow.cancels_superseded_runs:
             found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
+        if workflow.queues_runs:
+            found += [f"`{shown}` {problem}." for problem in queue_problems(lines)]
         if workflow.file not in unreadable:
             by_id = {job.id: job for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in by_id]

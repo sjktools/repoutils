@@ -370,6 +370,22 @@ Each part of the group has a reason:
   A group keeps only one pending run, even without `cancel-in-progress`.
   So a group such as `github.ref` would drop the runs of default-branch commits that merge close together, with their coverage statuses and releases.
 
+The command also fails when a standard workflow whose runs wait their turn does not keep every waiting run.
+These workflows are `publish-pypi.yml`, `testpypi-comment.yml`, `autofix-comment.yml`, `bump-downstream.yml` and `upgrade-issues.yml`.
+Each one has a top-level `concurrency` block with its own `group`, and these two keys:
+
+```yaml
+concurrency:
+  group: bump-downstream
+  cancel-in-progress: false
+  queue: max
+```
+
+A group keeps only one waiting run unless it sets `queue: max`, and a newer waiting run cancels the older one.
+For example, every completed Publish run starts a run of `bump-downstream.yml`, even a Publish run on another branch, whose jobs all skip.
+Without `queue: max`, that run would cancel the waiting run of a release, which would then never be bumped.
+The command checks only these two keys, and not the `group`, which differs from workflow to workflow.
+
 The command also fails when any workflow, standard or not, breaks one of these rules:
 
 - It sets `PYTHONUNBUFFERED: "1"` in a top-level `env` block.

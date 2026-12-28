@@ -11,6 +11,7 @@ The command checks that each standard job is there, by id, and with
 ``--extras`` lists the jobs a project has beyond them. It also checks that
 every workflow, standard or not, sets the ``ENV`` entries (``PYTHONUNBUFFERED: "1"``) in its top-level
 ``env`` and ``permissions: {}`` at the top level, and that ``ci.yml`` cancels a pull request's superseded runs.
+It checks that each workflow with ``queues_runs`` keeps every waiting run in its concurrency group.
 It also checks that ``.github/jactionlint.yaml``, which ``just lint-workflows``
 runs jactionlint with, has the contents of ``JACTIONLINT``, up to comments,
 whitespace and quoting.
@@ -73,6 +74,8 @@ class Workflow:
     feature_jobs: tuple[tuple[str, str], ...] = ()
     # Whether a push to a pull request must cancel the workflow's run of the earlier commit.
     cancels_superseded_runs: bool = False
+    # Whether its top-level concurrency, if it has one, must keep every waiting run, with `queue: max`.
+    queues_runs: bool = False
     # The ids of its jobs that need their checkout's full history, with `fetch-depth: 0`.
     full_history: tuple[str, ...] = ()
 
@@ -138,6 +141,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         "PR Fixes on comment",
         ("autofix-start", "autofix-relock"),
         jobs=("dispatch", "relock", "retry"),
+        queues_runs=True,
     ),
     Workflow(
         "claude.yml",
@@ -166,9 +170,17 @@ WORKFLOWS: tuple[Workflow, ...] = (
         ("build-dist", "prepare-publish"),
         PYPI_PUBLICATION,
         jobs=("build", "publish-testpypi", "verify-testpypi", "publish-pypi", "verify-pypi"),
+        queues_runs=True,
     ),
     Workflow("bump-version.yml", "Bump Version", ("bump-version",), PYPI_PUBLICATION, jobs=("bump-version",)),
-    Workflow("testpypi-comment.yml", "TestPyPI comment", ("testpypi-dispatch",), PYPI_PUBLICATION, jobs=("dispatch",)),
+    Workflow(
+        "testpypi-comment.yml",
+        "TestPyPI comment",
+        ("testpypi-dispatch",),
+        PYPI_PUBLICATION,
+        jobs=("dispatch",),
+        queues_runs=True,
+    ),
     Workflow(
         "attestations.yml",
         "Attestations",
@@ -186,6 +198,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         # plan checks a test run's commit is on the default branch, and bump
         # and push check a release contains the commit of a pin they move.
         full_history=("plan", "bump", "push"),
+        queues_runs=True,
     ),
     Workflow(
         "upgrade-issues.yml",
@@ -194,6 +207,7 @@ WORKFLOWS: tuple[Workflow, ...] = (
         DOWNSTREAMS,
         source=DOWNSTREAMS_SOURCE,
         jobs=("upgrade-issues",),
+        queues_runs=True,
     ),
     Workflow(
         "bump-github-releases.yml",

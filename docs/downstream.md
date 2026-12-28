@@ -274,8 +274,7 @@ To set up the workflow for another package:
      Keep `fetch-depth: 0` in the `plan` job, which reads `pyproject.toml` at the commit of a test run and checks that the commit is on the default branch.
      Keep it in the `bump` and `push` jobs too, where `downstream bump` checks that the release contains the commit of a pin that it moves (see [Pins at a commit](#pins-at-a-commit)).
      `check-workflows` fails if any of the three jobs lacks it.
-   - Keep the top-level `concurrency` block, with `cancel-in-progress: false` and `queue: max`.
-     If the workflow has a top-level `concurrency` block, `check-workflows` requires `queue: max` in it, and fails if `cancel-in-progress` is set to anything but `false` (see [Standard workflows](checks.md#standard-workflows)).
+   - Keep the top-level `concurrency` block as it is, with `cancel-in-progress: false` and `queue: max`, because `check-workflows` requires it (see [Standard workflows](checks.md#standard-workflows)).
    - If the default branch of the package is not `main`, change both `refs/heads/main` and `head_branch == 'main'` in the `if` of the `plan` job to that branch.
 4. Copy [`upgrade-issues.yml`](https://github.com/sjktools/repoutils/blob/main/.github/workflows/upgrade-issues.yml) from `repoutils`, and change the copy:
    - Replace `uses: $/.github/actions/downstream-upgrade-issues` with `uses: sjktools/repoutils/.github/actions/downstream-upgrade-issues@<tag>`.

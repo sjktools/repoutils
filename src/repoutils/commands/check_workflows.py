@@ -13,22 +13,14 @@ parser, and checks that each standard workflow:
   copy of an older version of the workflow.
 - has each of its standard jobs, by id.
 
-It also checks that ``ci.yml`` has a top-level ``concurrency`` that cancels
-a pull request's earlier run when a new commit is pushed to it, with
-``cancel-in-progress: true`` and the standard ``group``: ``ci.yml-`` and the
-pull request's number, and ``github.run_id`` for any other run. Every
-workflow of a repository shares its groups, so a group copied from another
-workflow would cancel that workflow's runs. The command can't evaluate an
-expression, so it requires the standard group's text, up to its spacing. A group keeps only one pending
-run, so any other group (such as ``github.ref``) on the default branch would
-drop the runs of commits that merge close together.
-
-It also checks that each standard workflow that waits its turn in a
-concurrency group, such as ``bump-downstream.yml``, keeps every waiting run,
-with ``queue: max`` and without ``cancel-in-progress: true`` in its top-level
-``concurrency``. Without ``queue: max``, a newer waiting run cancels an older
-one, even a run whose jobs all skip. A workflow with no top-level
-``concurrency`` passes, as none of its runs wait.
+It also checks that each standard workflow's top-level ``concurrency`` is
+its standard one, which ``Workflow.concurrency`` gives: every standard key,
+with its standard value, and no other key. Concurrency that's wrong fails
+nothing, and only cancels or drops runs without a word. The command can't
+evaluate an expression, so it compares each value's text, up to its quoting
+and spacing, with a folded or multi-line value as its lines joined.
+``[tool.repoutils.workflows] omit-checks`` turns the check off for a
+workflow, such as ``omit-checks = { "ci.yml" = ["concurrency"] }``.
 
 It also checks that every workflow, standard or not:
 
@@ -64,7 +56,7 @@ jobs in ``ci.yml``, and ``downstreams`` adds
 bumps every table's pins. ``pypi-publication`` also adds the ``release`` job
 in ``ci.yml``. ``[tool.repoutils.workflows]`` lists the standard workflows
 (``omit``), actions (``omit-actions``) and jobs (``omit-jobs``) that the
-project leaves out on purpose.
+project leaves out on purpose, and the checks (``omit-checks``) it doesn't want.
 
 With ``--extras``, it also lists what the project's workflows have beyond
 the standard: each workflow that isn't standard, with its jobs, and each job
@@ -114,6 +106,10 @@ _CONCURRENCY_RE = re.compile(r"(['\"]?)concurrency\1\s*:\s*(.*)")
 _PERMISSIONS_RE = re.compile(r"(['\"]?)permissions\1\s*:\s*(.*)")
 _ENV_RE = re.compile(r"(['\"]?)env\1\s*:\s*(.*)")
 _KEY_RE = re.compile(r"(['\"]?)([A-Za-z0-9_-]+)\1\s*:\s*(.*)")
+# The indicator of a block scalar, whose value is on the lines after its key.
+_BLOCK_INDICATOR_RE = re.compile(r"[|>][0-9+-]*")
+# The checks that omit-checks can turn off for a standard workflow.
+CONCURRENCY = "concurrency"
 
 
 @dataclass(frozen=True)
@@ -122,6 +118,7 @@ class Settings:
     omit: frozenset[str] = frozenset()
     omit_actions: tuple[tuple[str, frozenset[str]], ...] = ()
     omit_jobs: tuple[tuple[str, frozenset[str]], ...] = ()
+    omit_checks: tuple[tuple[str, frozenset[str]], ...] = ()
     # Whether the project is repoutils itself, whose workflows use its actions as $/.github/actions/<action>.
     upstream: bool = False
 
@@ -140,8 +137,14 @@ class Settings:
         omit_jobs = _omit_table(
             table, "omit-jobs", "jobs", lambda workflow: workflow.jobs + _names(workflow.feature_jobs)
         )
+        omit_checks = _omit_table(table, "omit-checks", "checks", _checks)
         return cls(
-            config.project_features(root), frozenset(omit), omit_actions, omit_jobs, _project_name(root) == "repoutils"
+            config.project_features(root),
+            frozenset(omit),
+            omit_actions,
+            omit_jobs,
+            omit_checks,
+            _project_name(root) == "repoutils",
         )
 
     def standard(self) -> list[Workflow]:
@@ -157,10 +160,19 @@ class Settings:
         omitted = dict(self.omit_jobs).get(workflow.file, frozenset())
         return [job for job in workflow.standard_jobs(self.features) if job not in omitted]
 
+    def checks(self, workflow: Workflow, check: str) -> bool:
+        """Whether the command makes check, such as CONCURRENCY, of workflow in this project."""
+        return check in _checks(workflow) and check not in dict(self.omit_checks).get(workflow.file, frozenset())
+
     def actions(self, workflow: Workflow) -> list[str]:
         """The actions of repoutils that workflow must use in this project."""
         omitted = dict(self.omit_actions).get(workflow.file, frozenset())
         return [action for action in workflow.standard_actions(self.features) if action not in omitted]
+
+
+def _checks(workflow: Workflow) -> tuple[str, ...]:
+    """The checks that the command makes of a standard workflow, beyond its name, actions and jobs."""
+    return (CONCURRENCY,) if workflow.concurrency else ()
 
 
 def _names(pairs: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
@@ -241,15 +253,6 @@ def used_actions(lines: list[str], upstream: bool = False) -> set[str]:
     return found
 
 
-def concurrency_group(file: str) -> str:
-    """The standard concurrency group of the workflow in file. On a pull request, it's the
-    pull request's number, so a push cancels the run of its earlier commit, after the
-    workflow's file name, as every workflow of a repository shares its groups. Any other
-    run gets its own group, as a group keeps only one pending run."""
-    pull_request = f"format('{file}-{{0}}', github.event.pull_request.number)"
-    return f"${{{{ github.event_name == 'pull_request' && {pull_request} || github.run_id }}}}"
-
-
 def _top_level_key(lines: list[str], key_re: re.Pattern[str]) -> tuple[int, re.Match[str]] | None:
     """The index of the first line that key_re matches, and its match, or None if no line matches."""
     for index, line in enumerate(lines):
@@ -260,14 +263,17 @@ def _top_level_key(lines: list[str], key_re: re.Pattern[str]) -> tuple[int, re.M
 
 
 def _concurrency_values(lines: list[str], found_key: tuple[int, re.Match[str]]) -> dict[str, str] | None:
-    """The keys and values of the top-level ``concurrency`` block that found_key found, or None if it's on one line."""
+    """The keys and values of the top-level ``concurrency`` block that found_key found, or None
+    if it's on one line. A value that goes on over more indented lines, such as a folded one, is
+    its lines joined, and every value is unquoted, with its runs of whitespace as one space."""
     index, match = found_key
     if match.group(2):
         return None
-    values: dict[str, str] = {}
-    # Only the block's own entries count, at the indent of its first, so a line
-    # of a block scalar, such as a folded group, isn't read as a key.
+    parts: dict[str, list[str]] = {}
+    # Only the block's own entries are keys, at the indent of its first, so a line
+    # of a value that goes on, such as a folded group, isn't read as one.
     entry_indent: int | None = None
+    current: str | None = None
     for line in lines[index + 1 :]:
         if not line.strip():
             continue
@@ -276,55 +282,44 @@ def _concurrency_values(lines: list[str], found_key: tuple[int, re.Match[str]]) 
         indent = len(line) - len(line.lstrip())
         if entry_indent is None:
             entry_indent = indent
-        if indent != entry_indent:
+        if indent > entry_indent:
+            if current is not None:
+                parts[current].append(line.strip())
             continue
-        key = _KEY_RE.fullmatch(line.strip())
-        if key:
-            values.setdefault(key.group(2), _unquote(key.group(3)))
-    return values
+        key = _KEY_RE.fullmatch(line.strip()) if indent == entry_indent else None
+        current = None
+        if key and key.group(2) not in parts:
+            name, value = key.group(2), key.group(3)
+            parts[name] = [] if _BLOCK_INDICATOR_RE.fullmatch(value) else [_unquote(value)]
+            current = name
+    return {key: " ".join(" ".join(part).split()) for key, part in parts.items()}
 
 
-def queue_problems(lines: list[str]) -> list[str]:
-    """What in the top-level ``concurrency`` of a workflow lets a newer waiting run cancel an older one.
-
-    A group keeps only one waiting run unless it sets ``queue: max``, and
-    ``cancel-in-progress: true`` would cancel the running one."""
+def concurrency_problems(lines: list[str], standard: tuple[tuple[str, str], ...]) -> list[str]:
+    """What in the top-level ``concurrency`` of a workflow differs from standard, its standard
+    keys and values. The command can't evaluate an expression, so it compares each value's text,
+    up to its quoting and spacing."""
+    expected = ", ".join(f"`{key}: {value}`" for key, value in standard)
     found_key = _top_level_key(lines, _CONCURRENCY_RE)
     if found_key is None:
-        return []
+        return [f"has no top-level `concurrency`: the standard one sets {expected}"]
     values = _concurrency_values(lines, found_key)
     if values is None:
-        return ["has its top-level `concurrency` on one line: write it as a block with `group` and `queue: max`"]
+        return [f"has its top-level `concurrency` on one line: write it as a block that sets {expected}"]
     found: list[str] = []
-    if values.get("queue") != "max":
-        found.append(
-            "doesn't set `queue: max` in its top-level `concurrency`, so a newer waiting run cancels an older one"
-        )
-    if values.get("cancel-in-progress", "false") != "false":
-        found.append("doesn't set `cancel-in-progress: false` in its top-level `concurrency`")
-    return found
-
-
-def concurrency_problems(lines: list[str], file: str) -> list[str]:
-    """What in the top-level ``concurrency`` of the workflow in file keeps a push to a pull
-    request from cancelling the run of its earlier commit, or lets any other run be cancelled."""
-    found_key = _top_level_key(lines, _CONCURRENCY_RE)
-    if found_key is None:
-        return [
-            "has no top-level `concurrency`, so a push to a pull request doesn't cancel the run of its earlier commit"
-        ]
-    values = _concurrency_values(lines, found_key)
-    if values is None:
-        return [
-            "has its top-level `concurrency` on one line: write it as a block with `group` and `cancel-in-progress`"
-        ]
-    found: list[str] = []
-    # Only the standard group, up to its spacing, as the command can't evaluate an expression.
-    standard = concurrency_group(file)
-    if " ".join(values.get("group", "").split()) != standard:
-        found.append(f"has a `concurrency` `group` other than the standard `{standard}`")
-    if values.get("cancel-in-progress") != "true":
-        found.append("doesn't set `cancel-in-progress: true` in its top-level `concurrency`")
+    for key, value in standard:
+        if key not in values:
+            found.append(f"doesn't set `{key}: {value}` in its top-level `concurrency`")
+        elif values[key] != value:
+            found.append(
+                f"sets `{key}: {values[key]}` in its top-level `concurrency`, not the standard `{key}: {value}`"
+            )
+    wanted = dict(standard)
+    found += [
+        f"sets `{key}` in its top-level `concurrency`, which the standard one doesn't"
+        for key in values
+        if key not in wanted
+    ]
     return found
 
 
@@ -450,10 +445,8 @@ def problems(root: Path, settings: Settings) -> list[str]:
         for action in settings.actions(workflow):
             if action not in used:
                 found.append(f"`{shown}` doesn't use the `{action}` action.")
-        if workflow.cancels_superseded_runs:
-            found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.file)]
-        if workflow.queues_runs:
-            found += [f"`{shown}` {problem}." for problem in queue_problems(lines)]
+        if settings.checks(workflow, CONCURRENCY):
+            found += [f"`{shown}` {problem}." for problem in concurrency_problems(lines, workflow.concurrency)]
         if workflow.file not in unreadable:
             by_id = {job.id: job for job in jobs(workflow.file, lines)}
             found += [f"`{shown}` has no `{job}` job." for job in settings.jobs(workflow) if job not in by_id]
@@ -523,7 +516,7 @@ def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False
         return 1
     if not found:
         print(
-            "The project has the standard workflows, with their names, actions and jobs,"
+            "The project has the standard workflows, with their names, actions, jobs and concurrency,"
             " and the standard jactionlint config."
         )
         if more is not None:
@@ -537,6 +530,7 @@ def main(exit_zero: bool = False, root: Path = Path(), show_extras: bool = False
         f" `uses: $/.github/actions/<action>` with `uses: {REPOSITORY}/.github/actions/<action>@<tag>`."
         f"\nList a standard workflow the project leaves out on purpose in {WHERE} omit,"
         " a standard action in omit-actions, and a standard job in omit-jobs."
+        " Turn off a check of a workflow, such as concurrency, in omit-checks."
     )
     if more is not None:
         _print_extras(more)

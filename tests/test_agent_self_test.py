@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from repoutils import agy_agent, cli, github, issue_agent
-from repoutils.commands import agent_self_test
+from repoutils.commands import agent_self_test, agy_sandbox
 from repoutils.commands.agent_self_test import Target
 
 SHA = "a" * 40
@@ -298,3 +298,23 @@ def test_main_rejects(
     assert cli.main(["agent-self-test", *argv]) == 1
     assert message in capsys.readouterr().err
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("options", "setup"),
+    [
+        (["--isolate"], [agy_sandbox.install_gh_step()]),
+        (["--isolate", "--setup", "echo a", "--setup", "echo b"], ["echo a", "echo b"]),
+        (["--isolate", "--no-setup"], []),
+        (["--on-host"], []),
+    ],
+)
+def test_main_runs_only_the_gh_setup_by_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], setup: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[tool.repoutils.agy]\nsetup = ["just ci"]\n', encoding="utf-8")
+    calls = _fake_world(monkeypatch, json.dumps({"target": 1, "title": "Fix it", "author": "simon"}))
+    assert cli.main(["agent-self-test", *options, ISSUE.url]) == 0
+    assert calls[0]["setup"] == setup

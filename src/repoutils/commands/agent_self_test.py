@@ -10,7 +10,8 @@ the current repository's latest issue and latest pull request from its owner,
 members or collaborators.
 
 It runs the agent in the current directory, which is mounted read-only with
-``--isolate``, with the same options and setup commands as ``plan-issue``.
+``--isolate``, with the same options as ``plan-issue``. Its only default setup
+command installs ``gh`` if the image lacks it, as it runs nothing from the project.
 It prints ``pass``, ``fail`` or ``couldn't read`` (with the agent's reason)
 for each target, and exits 1 if any target fails."""
 
@@ -237,6 +238,13 @@ def _validate(args: argparse.Namespace) -> list[str]:
     return agy_cmd
 
 
+def _setup(args: argparse.Namespace) -> list[str]:
+    """The setup commands for the VM: --setup's, none with --no-setup or on the host, else only gh's."""
+    if args.no_setup or not args.isolate:
+        return []
+    return list(args.setup) if args.setup is not None else [agy_sandbox.install_gh_step()]
+
+
 def _run(args: argparse.Namespace) -> int:
     agy_cmd = _validate(args)
     targets = [parse_target(text) for text in args.targets]
@@ -247,7 +255,7 @@ def _run(args: argparse.Namespace) -> int:
     expected = [read_facts(target, token) for target in targets]
 
     repo_dir = Path.cwd()
-    setup = agy_sandbox.setup_steps(args, repo_dir)
+    setup = _setup(args)
     github_token = agent_harness.vm_github_token(args, token)
     if args.isolate:
         agent_harness.prepare_isolated(args.harness, msb_cmd=msb_cmd)
@@ -309,7 +317,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Command prefix used to invoke Antigravity (default: agy; not allowed with --isolate)",
     )
-    agy_sandbox.add_setup_arguments(parser)
+    parser.add_argument(
+        "--setup",
+        action="append",
+        metavar="COMMAND",
+        help="A shell command to run in the microsandbox VM before the agent, with --isolate; repeat for more "
+        "(default: install gh if the image lacks it)",
+    )
+    parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before the agent")
     agy_sandbox.add_memory_argument(parser)
     agy_sandbox.add_microsandbox_version_argument(parser)
     agent_harness.add_github_token_argument(parser)

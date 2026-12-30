@@ -25,7 +25,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from repoutils import agent_harness, agent_trust, github, issue_agent
 from repoutils.codex_agent import printable
@@ -36,6 +36,7 @@ PROG = "repoutils agent-self-test"
 UNREADABLE = "couldn't read"
 _REPO_PATH_RE = re.compile(r"^/?([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 _TITLE_RE = re.compile(rb"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
+_COMMENT_RE = re.compile(rb"<!--.*?(?:-->|\Z)", re.DOTALL)
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # Enough of a page to hold its <title>, which belongs in its <head>.
 _PAGE_BYTES = 1 << 20
@@ -123,7 +124,8 @@ def _page_title(url: str) -> str:
     with urllib.request.urlopen(request, timeout=60) as response:
         charset = response.headers.get_content_charset() or "utf-8"
         content = response.read(_PAGE_BYTES)
-    match = _TITLE_RE.search(content)
+    # A browser ignores a <title> in a comment, as the agent's reader will.
+    match = _TITLE_RE.search(_COMMENT_RE.sub(b"", content))
     if match is None:
         raise RuntimeError(f"{url} has no <title>, so it can't be a target.")
     try:
@@ -145,7 +147,7 @@ def read_facts(target: Target, token: str) -> dict[str, str]:
         return {"head_sha": github.pr_head(target.repo, target.number, token)}
     if target.kind == "repository":
         branch = github.request("GET", api, token)["default_branch"]
-        return {"head_sha": str(github.request("GET", f"{api}/branches/{branch}", token)["commit"]["sha"])}
+        return {"head_sha": str(github.request("GET", f"{api}/branches/{quote(str(branch), safe='')}", token)["commit"]["sha"])}
     return {"title": _page_title(target.url)}
 
 

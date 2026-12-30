@@ -146,8 +146,8 @@ def read_facts(target: Target, token: str) -> dict[str, str]:
     if target.kind == "pull request":
         return {"head_sha": github.pr_head(target.repo, target.number, token)}
     if target.kind == "repository":
-        branch = github.request("GET", api, token)["default_branch"]
-        return {"head_sha": str(github.request("GET", f"{api}/branches/{quote(str(branch), safe='')}", token)["commit"]["sha"])}
+        branch = quote(str(github.request("GET", api, token)["default_branch"]), safe="")
+        return {"head_sha": str(github.request("GET", f"{api}/branches/{branch}", token)["commit"]["sha"])}
     return {"title": _page_title(target.url)}
 
 

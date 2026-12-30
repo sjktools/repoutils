@@ -113,6 +113,7 @@ def test_review_argv_forwards_the_agent_settings() -> None:
         "--microsandbox-version",
         "0.7.14",
         "--include-untrusted",
+        "--no-github-token",
         "--plan",
         "--ready",
     )
@@ -133,6 +134,7 @@ def test_review_argv_forwards_the_agent_settings() -> None:
         "a",
         "--setup",
         "b c",
+        "--no-github-token",
         "--include-untrusted",
     ]
     review_args = review_pr.parse_args(implement_review.review_argv(args, PR_URL))

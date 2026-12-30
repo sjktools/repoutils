@@ -10,7 +10,7 @@ import pytest
 
 from repoutils import agent_trust, agy_agent, github, github_comments, implement_review, issue_agent, pull_request
 from repoutils.checkout import git_env
-from repoutils.commands import implement_issue, plan_issue
+from repoutils.commands import agy_sandbox, implement_issue, plan_issue
 from tests.agent_repo_support import git, seed_origin
 
 URL = "https://github.com/o/r/issues/7"
@@ -185,7 +185,13 @@ def test_main_isolated_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert calls[0]["dangerously_skip_permissions"] is True
     assert calls[0]["name_prefix"] == "implement-issue"
     assert calls[0]["read_only"] is False
-    assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert calls[0]["setup"] == [
+        agy_sandbox.install_gh_step(),
+        "uv tool install rust-just==1.58.0",
+        "uv sync --locked --group dev",
+    ]
+    assert calls[0]["github_token"] == "tok"
+    assert "Its token works only for `api.github.com`" in calls[0]["prompt"]
     assert calls[0]["memory"] == "8G"
     assert calls[0]["msb_cmd"] == MSB_0_7_14
     assert not calls[0]["repo_dir"].parent.exists()

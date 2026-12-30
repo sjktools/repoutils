@@ -58,6 +58,21 @@ GUEST_ENV_EXPORT = (
     f'export UV_PROJECT_ENVIRONMENT={GUEST_VENV_DIR} PATH="{GUEST_VENV_DIR}/bin:{GUEST_TOOL_BIN_DIR}:$PATH"'
 )
 
+# The guest gets this variable as a placeholder, which microsandbox swaps for
+# the host's token only in the headers of requests to api.github.com. Not
+# github.com, so Git can't push over HTTPS with it, and a placeholder sent
+# anywhere else is blocked and logged.
+GUEST_GITHUB_TOKEN_VAR = "GH_TOKEN"
+GITHUB_TOKEN_OPTIONS = [
+    "--secret",
+    f"{GUEST_GITHUB_TOKEN_VAR}@api.github.com",
+    "--secret-violation-action",
+    "block-and-log",
+]
+# The gh release that the default setup installs when the image has no gh, checked
+# against the release's own checksums file.
+GH_VERSION = "2.89.0"
+
 INITIAL_SETTINGS: dict[str, Any] = {
     "trustedWorkspaces": [
         GUEST_HOME_DIR,
@@ -249,15 +264,34 @@ def _has_dev_group(repo_dir: Path) -> bool:
     return isinstance(groups, dict) and "dev" in groups
 
 
+def install_gh_step(version: str = GH_VERSION, bin_dir: str = GUEST_TOOL_BIN_DIR) -> str:
+    """The setup command that installs gh ``version`` into ``bin_dir``
+    unless the image has gh, checked against the release's checksums file."""
+    release = f"https://github.com/cli/cli/releases/download/v{version}"
+    target = shlex.quote(bin_dir)
+    # Joined with &&, as a caller such as project_command runs it in a list, where sh ignores set -e.
+    return (
+        "command -v gh >/dev/null 2>&1 || ("
+        'case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; '
+        '*) echo "No gh release for $(uname -m)" >&2; exit 1;; esac && '
+        f'name="gh_{version}_linux_$arch" && dir="$(mktemp -d)" && cd "$dir" && '
+        f'curl -fsSLO "{release}/$name.tar.gz" && curl -fsSLO "{release}/gh_{version}_checksums.txt" && '
+        f'grep " $name.tar.gz$" gh_{version}_checksums.txt | sha256sum -c - && '
+        f'tar -xzf "$name.tar.gz" && mkdir -p {target} && cp "$name/bin/gh" {target}/gh && '
+        'cd / && rm -rf "$dir")'
+    )
+
+
 def default_setup(repo_dir: Path) -> list[str]:
     """The default setup commands for ``repo_dir`` in the microsandbox VM:
+    gh, unless the image has it, and
     ``just`` at the ``justfile``'s minimum version (else latest), plus, if
     ``uv.lock`` and ``pyproject.toml`` are present, uv at ``[tool.uv]
     required-version``'s minimum (if it has one, as the image's uv may be older)
     and ``uv sync --locked`` (with ``--group dev`` when defined)."""
     just_version = check_pins.just_minimum(repo_dir)
     just_pkg = f"rust-just=={just_version}" if just_version else "rust-just"
-    steps = [f"uv tool install {shlex.quote(just_pkg)}"]
+    steps = [install_gh_step(), f"uv tool install {shlex.quote(just_pkg)}"]
     if (repo_dir / "uv.lock").is_file() and (repo_dir / config.PYPROJECT).is_file():
         with contextlib.suppress(config.ConfigError):
             steps.append(f"uv tool install {shlex.quote(f'uv=={check_pins.uv_minimum(repo_dir)}')}")
@@ -350,7 +384,7 @@ def add_setup_arguments(parser: argparse.ArgumentParser, *, needs: str = "--isol
         metavar="COMMAND",
         help="A shell command to run in the microsandbox VM before agy, with "
         f"{needs}; repeat for more "
-        "(default: [tool.repoutils.agy] setup, else pinned rust-just and uv sync --locked)",
+        "(default: [tool.repoutils.agy] setup, else gh if the image lacks it, pinned rust-just and uv sync --locked)",
     )
     parser.add_argument("--no-setup", action="store_true", help="Run no setup commands before agy")
 

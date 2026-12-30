@@ -315,7 +315,13 @@ def test_main_isolate_ensures_volume_and_passes_flag(
     assert agent_calls[-1]["isolate"] is True
     assert agent_calls[-1]["name_prefix"] == "plan-issue"
     assert agent_calls[-1]["read_only"] is True
-    assert agent_calls[-1]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert agent_calls[-1]["setup"] == [
+        agy_sandbox.install_gh_step(),
+        "uv tool install rust-just==1.58.0",
+        "uv sync --locked --group dev",
+    ]
+    assert agent_calls[-1]["github_token"] == "tok"
+    assert "Its token works only for `api.github.com`" in agent_calls[-1]["prompt"]
     assert "locked environment is installed and on `PATH`" in agent_calls[-1]["prompt"]
 
     assert agent_calls[-1]["memory"] == "4G"

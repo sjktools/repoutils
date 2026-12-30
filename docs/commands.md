@@ -83,6 +83,7 @@ Use it only with trusted code.
 Planning and review use a permission profile that extends the Codex `:read-only` profile with network access, as the legacy `read-only` sandbox has no network setting.
 If your Codex configuration sets `sandbox_mode`, Codex ignores permission profiles, so planning and review then run in the sandbox mode that it gives.
 Implementation uses `workspace-write` in a copy without `.git`, with network access on even if the Codex configuration turns it off.
+Codex runs with `approval_policy` set to `never`, whatever the Codex configuration says, as nobody can answer an approval prompt, so a command that the sandbox blocks fails.
 In both sandboxes, Codex's commands can't write under the home directory, so a tool that writes a cache there, such as `uv run`, may fail.
 The prompt tells Codex this, and for implementation asks it to say which tests and checks it couldn't run.
 For implementation, repoutils sets `TMPDIR` for Codex to a private writable directory outside the files it stages and removes the directory when Codex exits.

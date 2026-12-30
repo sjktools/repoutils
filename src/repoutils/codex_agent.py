@@ -78,6 +78,9 @@ def run(
             "--output-last-message",
             str(answer),
             *(READ_ONLY_WITH_NETWORK if read_only else ["--sandbox", "workspace-write"]),
+            # Nobody can answer an approval prompt, so a user's approval_policy only adds a warning.
+            "-c",
+            'approval_policy="never"',
         ]
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])

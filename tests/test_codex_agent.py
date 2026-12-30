@@ -129,6 +129,8 @@ def test_codex(
             else ["--sandbox", "workspace-write"]
         ),
         "-c",
+        'approval_policy="never"',
+        "-c",
         'model_reasoning_effort="high"',
         *(
             ["--model", model]

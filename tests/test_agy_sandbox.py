@@ -666,6 +666,15 @@ def test_install_gh_step(tmp_path: Path, machine: str, checksum: str, installed:
     )
     assert (result.returncode == 0) == installed, result.stderr
     assert (bin_dir / "gh").is_file() == installed
+    if (bin_dir / "gh").exists():
+        (bin_dir / "gh").unlink()
+    # In a list, as project_command runs each step, where sh ignores set -e.
+    script = f"( {step}\n) || exit\necho ran"
+    assert f"( {step}\n) || exit" in agy_sandbox.project_command([], [step])[-3]
+    listed = subprocess.run(["sh", "-c", script], env={"PATH": str(tools)}, capture_output=True, text=True, check=False)
+    assert (listed.returncode == 0) == installed, listed.stderr
+    assert ("ran" in listed.stdout) == installed
+    assert (bin_dir / "gh").is_file() == installed
     # With gh already on PATH, it downloads nothing.
     (tools / "gh").symlink_to(release / name / "bin" / "gh")
     (tools / "curl").write_text("#!/bin/sh\nexit 1\n")

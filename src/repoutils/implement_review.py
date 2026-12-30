@@ -32,7 +32,7 @@ def review_argv(args: argparse.Namespace, pr_url: str) -> list[str]:
             argv += [option, value]
     for command in args.setup or []:
         argv += ["--setup", command]
-    for flag in ("no_setup", "sandbox", "dangerously_skip_permissions", "include_untrusted"):
+    for flag in ("no_setup", "no_github_token", "sandbox", "dangerously_skip_permissions", "include_untrusted"):
         if getattr(args, flag):
             argv.append(f"--{flag.replace('_', '-')}")
     return argv

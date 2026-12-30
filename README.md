@@ -118,6 +118,7 @@ Run `repoutils --help` to list all commands, and run `repoutils <command> --help
 | [`issues`](docs/commands.md#issues) | Lists the open issues that break the label rules in `pyproject.toml`, have no labels, or have a blank body. |
 | [`plan-issue`](docs/commands.md#plan-issue) | Generates an implementation plan for an open GitHub issue with `agy`, Codex or Claude Code, and posts it as a comment on the issue. Unless you pass `--include-untrusted`, it accepts issues only from owners, members and collaborators and omits comments from untrusted authors. |
 | [`implement-issue`](docs/commands.md#implement-issue) | Implements an open GitHub issue with `agy`, Codex or Claude Code, and opens a draft pull request that closes the issue. With `--review`, it then reviews the pull request with `review-pr` once its checks finish. |
+| [`agent-self-test`](docs/commands.md#agent-self-test) | Checks what an agent can read of GitHub and the web when `plan-issue`, `implement-issue` and `review-pr` run it, by asking it for facts that only reading each target gives and checking them. |
 
 ### GitHub repository
 

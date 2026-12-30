@@ -3,6 +3,7 @@
 import errno
 import itertools
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -398,6 +399,7 @@ class FakeMicrosandbox:
         self.events: list[str] = []
         self._popen = popen
         self._remove_returncode = remove_returncode
+        self.create_envs: list[dict[str, str] | None] = []
         monkeypatch.setattr(issue_agent, "run_cmd", self._run_cmd)
         monkeypatch.setattr(subprocess, "Popen", self._fake_popen)
         monkeypatch.setattr(subprocess, "run", self._run)
@@ -411,6 +413,7 @@ class FakeMicrosandbox:
         else:
             self.events.append("create")
             self.created.append(cmd)
+            self.create_envs.append(kwargs.get("env"))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     def _fake_popen(self, cmd: list[str], **kwargs: Any) -> FakePopen:
@@ -535,6 +538,26 @@ def test_run_agent_isolate_can_mount_the_repository_writable(
     assert name.startswith("implement-issue-")
     expected_mount = f"{tmp_path.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{agy_sandbox.GUEST_UID_GID}"
     assert msb.created == [agy_sandbox.build_create_command(name, ["--memory=8G", "--mount-dir", expected_mount])]
+
+
+def test_run_agent_isolate_passes_the_github_token_as_a_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
+    monkeypatch.setenv("GH_TOKEN", "the host's own")
+    assert issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True, github_token="tok")
+    create = msb.created[0]
+    # The token itself is only in microsandbox's environment, never in an argument.
+    assert "tok" not in create
+    options = ["--secret", "GH_TOKEN@api.github.com", "--secret-violation-action", "block-and-log"]
+    assert create[create.index("--secret") : create.index("--secret") + 4] == options
+    env = msb.create_envs[0]
+    assert env is not None and env["GH_TOKEN"] == "tok"
+    assert env["PATH"] == os.environ["PATH"]
+    msb = FakeMicrosandbox(monkeypatch, FakePopen(ISOLATED_STREAM))
+    assert issue_agent.run_agent(tmp_path, "p", effort="high", agy_cmd=["agy"], isolate=True)
+    assert "--secret" not in msb.created[0]
+    assert msb.create_envs == [None]
 
 
 def test_run_agent_isolate_runs_setup_commands_first(

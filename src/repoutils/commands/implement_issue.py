@@ -7,7 +7,9 @@ with a copy of the repository's files mounted writable; with ``--on-host``, it
 runs an authenticated agent CLI from ``PATH`` on this machine. One of the two is
 required. Reads the issue and opens the pull request with ``$GITHUB_TOKEN``,
 defaulting to ``gh auth token``, and pushes with Git's own credentials, all
-on the host, so with ``--isolate`` the agent never gets a GitHub token. With
+on the host. With ``--isolate``, the agent gets that token only as a placeholder
+that microsandbox swaps for it in requests to ``api.github.com``, unless given
+``--no-github-token`` or ``--include-untrusted``, and Git can't push with it. With
 ``--on-host``, the agent runs with this process's environment and the host's
 credentials, ``$GITHUB_TOKEN`` included.
 
@@ -115,8 +117,13 @@ def build_prompt(
     dev_env_installed: bool = False,
     harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
+    github_token: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one,
+    and the note on reading references, which says whether an isolated agent has ``github_token``."""
+    github_note = agent_harness.github_note(
+        isolate=isolate, github_token=github_token, report_in="the pull request description"
+    )
     check_step = (
         "The project's locked environment is installed and on `PATH`; run the checks and tests "
         "as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -132,7 +139,7 @@ def build_prompt(
         "Instructions:\n"
         "1. Follow the repository's root `AGENTS.md` (loaded automatically) and any `AGENTS.md` "
         "files in subdirectories you work in.\n"
-        "2. Study the issue description, all comments, and the relevant parts of the codebase.\n"
+        f"2. Study the issue description, all comments, and the relevant parts of the codebase.{github_note}\n"
         "3. Implement the issue by editing the files in the current working directory, adding or "
         f"updating tests and documentation as `AGENTS.md` asks. {check_step}\n"
         "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
@@ -208,6 +215,7 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
+    agent_harness.validate_github_token_args(args)
     agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
     msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
     for option, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
@@ -267,11 +275,13 @@ def _run(args: argparse.Namespace) -> int:
 
         setup = agy_sandbox.setup_steps(args, work)
         memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
+        github_token = agent_harness.vm_github_token(args, token)
         prompt = build_prompt(
             issue_context,
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
             isolate=args.isolate,
             harness=args.harness,
+            github_token=github_token is not None,
         )
 
         agent_harness.log_run(args)
@@ -292,6 +302,7 @@ def _run(args: argparse.Namespace) -> int:
             setup=setup,
             memory=memory,
             msb_cmd=msb_cmd,
+            github_token=github_token,
         )
 
         if removed := agent_changes.remove_git_entries(work):
@@ -378,6 +389,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     agy_sandbox.add_setup_arguments(parser)
     agy_sandbox.add_memory_argument(parser)
+    agent_harness.add_github_token_argument(parser)
     agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
         "--plan",

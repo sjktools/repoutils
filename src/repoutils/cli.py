@@ -124,6 +124,7 @@ GROUPS: dict[str, list[Command]] = {
             "implement_issue",
             "Implement an issue with agy or Codex and open a draft PR that closes it",
         ),
+        Command("agent-self-test", "agent_self_test", "Check what an agent can read of GitHub and the web"),
     ],
     "GitHub repository": [
         Command("github-settings", "github_settings", "Run check, dump or ensure across all GitHub settings commands"),

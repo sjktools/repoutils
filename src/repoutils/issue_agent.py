@@ -6,6 +6,7 @@ its stream-json output. ``plan-issue``, ``implement-issue`` and ``review-pr`` us
 ``agent_trust`` decides whose text goes into the prompt."""
 
 import contextlib
+import os
 import re
 import secrets
 import shlex
@@ -148,18 +149,26 @@ def isolated_sandbox(
     setup: Sequence[str] = (),
     memory: str = agy_sandbox.DEFAULT_MEMORY,
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
+    github_token: str | None = None,
 ) -> Generator[tuple[str, str | None]]:
     """Boot a microsandbox VM named ``<name_prefix>-<random hex>`` with ``memory``
     and ``repo_dir`` mounted (read-only if ``read_only``), run each ``setup``
     command in it with ``sh -c``, yield its name and optional guest executable path,
     then remove it. ``create_vm`` builds the create command, and may call
-    ``write_prompt`` to mount the prompt's file. ``msb_cmd`` runs microsandbox."""
+    ``write_prompt`` to mount the prompt's file. ``msb_cmd`` runs microsandbox.
+    With ``github_token``, the guest gets ``GH_TOKEN`` as a placeholder that
+    microsandbox swaps for the token only in requests to ``api.github.com``."""
     name = f"{name_prefix}-{secrets.token_hex(4)}"
     mode = "ro," if read_only else ""
     mount = f"{repo_dir.resolve()}:{agy_sandbox.GUEST_REPO_DIR}:{mode}{agy_sandbox.GUEST_UID_GID}"
     print(f"Starting microsandbox VM {name}...", file=sys.stderr)
     options = [agy_sandbox.memory_option(memory), "--mount-dir", mount]
-    run_cmd(create_vm(name, options, write_prompt, msb_cmd))
+    env = None
+    if github_token is not None:
+        options += agy_sandbox.GITHUB_TOKEN_OPTIONS
+        # microsandbox reads the value from its own environment, so it never appears in an argument.
+        env = {**os.environ, agy_sandbox.GUEST_GITHUB_TOKEN_VAR: github_token}
+    run_cmd(create_vm(name, options, write_prompt, msb_cmd), env=env)
     try:
         executable = prepare_vm(name, msb_cmd) if prepare_vm is not None else None
         for step in setup:
@@ -205,12 +214,13 @@ def run_agent_result(
     msb_cmd: Sequence[str] = agy_sandbox.MSB_CMD,
     ask_model: bool = True,
     trusted_config: bool = True,
+    github_token: str | None = None,
 ) -> AgentRun:
     """Run the selected CLI in headless streaming mode, printing progress to stderr, and return its response
     and available model and effort information when ``ask_model`` is true.
 
     With ``isolate``, it runs in a microsandbox VM from ``isolated_sandbox``, given
-    ``name_prefix``, ``read_only``, ``setup``, ``memory`` and ``msb_cmd``.
+    ``name_prefix``, ``read_only``, ``setup``, ``memory``, ``msb_cmd`` and ``github_token``.
     Codex gets ``repo_dir``'s ``[tool.repoutils.agents-md] max-bytes`` only if ``trusted_config``.
     """
     spec = harness_spec(harness)
@@ -252,6 +262,7 @@ def run_agent_result(
                     setup=setup,
                     memory=memory,
                     msb_cmd=msb_cmd,
+                    github_token=github_token,
                 )
             )
             ctx = ctx._replace(sandbox_name=sandbox_name, executable=executable)

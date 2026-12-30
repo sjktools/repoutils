@@ -1,4 +1,4 @@
-"""Run Claude Code headless on the host, with its Bash sandbox, and check its stream-json output."""
+"""Run Claude Code headless on the host, in auto mode, and check its stream-json output."""
 
 import json
 import sys
@@ -15,6 +15,7 @@ DEFAULT_MODEL = "opus"
 """The model that ``--harness claude`` asks for unless given ``--model`` or ``[tool.repoutils.claude] model``,
 as Claude Code's own default for a fresh configuration can be a small model."""
 READ_ONLY_TOOLS_DENIED = "Edit,Write,NotebookEdit"
+HOST_PERMISSION_MODE = "auto"
 CREDENTIAL_WARNING = timedelta(days=7)
 _MAX_DETAIL = 200
 # Keys of a tool_use block's input to show in progress logs, in priority order.
@@ -30,17 +31,11 @@ def configured_model(repo_dir: Path) -> str:
 
 
 def sandbox_note(*, read_only: bool) -> str:
-    """The prompt's note on what the Bash sandbox and permission settings stop the agent from doing."""
-    writable = (
-        "can't write files in the repository or under your home directory, and you can't use the Edit, "
-        "Write or NotebookEdit tools"
-        if read_only
-        else "can write only in the current working directory, not under your home directory"
-    )
+    """The prompt's note on what the permission settings stop the agent from doing."""
+    if not read_only:
+        return ""
     return (
-        f" Your shell commands run in a sandbox that has no network access and {writable}, so a command that "
-        "downloads packages or writes a cache (such as `uv run`, which writes uv's cache in your home "
-        "directory) may fail."
+        " You can't use the Edit, Write or NotebookEdit tools, and don't write files in the repository by other means."
     )
 
 
@@ -59,25 +54,17 @@ def _path_rule(path: Path) -> str:
 
 
 def settings(repo_dir: Path, *, read_only: bool) -> dict[str, Any]:
-    """The ``--settings`` that turn the Bash sandbox on with no network access, and either deny every
-    edit in ``repo_dir`` (which the sandbox applies to shell writes too) or allow edits only there."""
+    """The ``--settings`` that either deny every edit in ``repo_dir`` or allow edits there.
+    Shell commands run without the Bash sandbox, with network access, as auto mode reviews them."""
     paths = sorted({str(repo_dir.absolute()), str(repo_dir.resolve())})
     rules = [_path_rule(Path(path)) for path in paths]
-    return {
-        "sandbox": {
-            "enabled": True,
-            "failIfUnavailable": True,
-            "allowUnsandboxedCommands": False,
-            "autoAllowBashIfSandboxed": True,
-            "network": {"allowedDomains": []},
-        },
-        "permissions": {"deny": rules} if read_only else {"allow": rules},
-    }
+    return {"permissions": {"deny": rules} if read_only else {"allow": rules}}
 
 
 def command(repo_dir: Path, *, model: str | None, effort: str | None, read_only: bool) -> list[str]:
     """The ``claude`` command line, which reads the prompt from stdin.
 
+    It runs in auto mode, as interactive use does, so a classifier rather than a prompt reviews each action.
     It loads only the user's settings (not the repository's hooks, ``env`` or ``apiKeyHelper``),
     connects no ``.mcp.json`` servers and runs no slash commands. It doesn't use ``--bare``,
     which ignores subscription logins and skips ``CLAUDE.md``."""
@@ -93,7 +80,7 @@ def command(repo_dir: Path, *, model: str | None, effort: str | None, read_only:
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--permission-mode",
-        "dontAsk",
+        HOST_PERMISSION_MODE,
         "--permission-prompts",
         "none",
         "--settings",
@@ -130,14 +117,18 @@ def stream(
     *,
     cwd: Path | None,
     source: IO[bytes] | int,
-    sandboxed: bool = True,
+    permission_mode: str | None = HOST_PERMISSION_MODE,
     login: str = "`claude auth login`",
 ) -> Run:
     """Run ``cmd``, which prints Claude Code's stream-json, streaming progress to stderr, and return its final
-    answer. Unless ``sandboxed`` is false, stop it if ``system/init`` doesn't report the Bash sandbox as on.
+    answer. Unless ``permission_mode`` is None, stop it if ``system/init`` reports another permission mode.
     ``login`` is the command that a warning of an expiring sign-in names."""
     session, status = read_output(
-        cmd, cwd=cwd, env=None, source=source, read=lambda lines: _progress(lines, sandboxed=sandboxed, login=login)
+        cmd,
+        cwd=cwd,
+        env=None,
+        source=source,
+        read=lambda lines: _progress(lines, permission_mode=permission_mode, login=login),
     )
     return session.check(status)
 
@@ -170,7 +161,9 @@ class _Session(NamedTuple):
         return Run(answer, self.model)
 
 
-def _progress(lines: Iterable[bytes], *, sandboxed: bool = True, login: str = "`claude auth login`") -> _Session:
+def _progress(
+    lines: Iterable[bytes], *, permission_mode: str | None = HOST_PERMISSION_MODE, login: str = "`claude auth login`"
+) -> _Session:
     model: str | None = None
     result: dict[str, Any] | None = None
     started = False
@@ -185,10 +178,11 @@ def _progress(lines: Iterable[bytes], *, sandboxed: bool = True, login: str = "`
             raise RuntimeError("Claude Code printed an event that isn't a JSON object.")
         kind, subtype = event.get("type"), event.get("subtype")
         if kind == "system" and subtype == "init":
-            if sandboxed and event.get("sandbox_enabled") is not True:
-                # Stop before the agent runs any command unsandboxed.
+            if permission_mode is not None and (reported_mode := event.get("permissionMode")) != permission_mode:
+                # Stop before the agent acts, as another mode may deny every action or allow any.
                 raise RuntimeError(
-                    "Claude Code didn't turn its Bash sandbox on (on Linux it needs bubblewrap and socat)."
+                    f"Claude Code started in permission mode {printable(str(reported_mode))}, not "
+                    f"{permission_mode}, so it may not be available to this account or model."
                 )
             started = True
             reported = event.get("model")
@@ -208,8 +202,8 @@ def _progress(lines: Iterable[bytes], *, sandboxed: bool = True, login: str = "`
             _warn_expiry(event.get("credential_expires_at"), login=login)
             if denials := _denials(event.get("permission_denials")):
                 print(f"Claude Code was denied: {denials}", file=sys.stderr)
-    if result is not None and not started and sandboxed:
-        raise RuntimeError("Claude Code reported no system/init event, so its sandbox can't be checked.")
+    if result is not None and not started and permission_mode is not None:
+        raise RuntimeError("Claude Code reported no system/init event, so its permission mode can't be checked.")
     return _Session(model, result)
 
 

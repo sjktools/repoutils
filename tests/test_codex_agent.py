@@ -116,8 +116,18 @@ def test_codex(
         assert not scratch.is_relative_to(repo.resolve())
         assert not scratch.exists()
     assert args[5:] == [
-        "--sandbox",
-        "read-only" if read_only else "workspace-write",
+        *(
+            [
+                "-c",
+                'default_permissions="repoutils-read-only"',
+                "-c",
+                'permissions.repoutils-read-only.extends=":read-only"',
+                "-c",
+                "permissions.repoutils-read-only.network.enabled=true",
+            ]
+            if read_only
+            else ["--sandbox", "workspace-write"]
+        ),
         "-c",
         'model_reasoning_effort="high"',
         *(
@@ -132,7 +142,7 @@ def test_codex(
                 "-c",
                 "sandbox_workspace_write.writable_roots=[]",
                 "-c",
-                "sandbox_workspace_write.network_access=false",
+                "sandbox_workspace_write.network_access=true",
                 "--add-dir",
                 str(scratch),
             ]

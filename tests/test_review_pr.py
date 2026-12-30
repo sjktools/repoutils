@@ -536,7 +536,13 @@ def test_main_isolated_and_posts_hide_previous(
     assert calls[0]["memory"] == "8G"
     assert calls[0]["msb_cmd"] == MSB_0_7_14
     assert calls[0]["ask_model"] is True
-    assert calls[0]["setup"] == ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"]
+    assert calls[0]["setup"] == [
+        agy_sandbox.install_gh_step(),
+        "uv tool install rust-just==1.58.0",
+        "uv sync --locked --group dev",
+    ]
+    assert calls[0]["github_token"] == "tok"
+    assert "Its token works only for `api.github.com`" in calls[0]["prompt"]
     assert f"git diff {merge_base_sha}..HEAD" in calls[0]["prompt"]
     assert "locked environment is installed and on `PATH`" in calls[0]["prompt"]
     assert "mounted read-only" in calls[0]["prompt"]

@@ -1,7 +1,9 @@
 import argparse
 import base64
+import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -307,6 +309,9 @@ def test_main_handles_called_process_error_without_stderr(
     assert capsys.readouterr().err == "repoutils agy-sandbox: command failed with exit code 3\n"
 
 
+GH = agy_sandbox.install_gh_step()
+
+
 def setup_args(*argv: str) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--isolate", action="store_true")
@@ -317,12 +322,12 @@ def setup_args(*argv: str) -> argparse.Namespace:
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
-        ({}, ["uv tool install rust-just"]),
-        ({"justfile": "default:\n"}, ["uv tool install rust-just"]),
-        ({"justfile": "set minimum-version := '1.58.0'\n"}, ["uv tool install rust-just==1.58.0"]),
+        ({}, [GH, "uv tool install rust-just"]),
+        ({"justfile": "default:\n"}, [GH, "uv tool install rust-just"]),
+        ({"justfile": "set minimum-version := '1.58.0'\n"}, [GH, "uv tool install rust-just==1.58.0"]),
         (
             {"justfile": "set minimum-version := '1.0; rm -rf /'\n"},
-            ["uv tool install 'rust-just==1.0; rm -rf /'"],
+            [GH, "uv tool install 'rust-just==1.0; rm -rf /'"],
         ),
         (
             {
@@ -330,20 +335,20 @@ def setup_args(*argv: str) -> argparse.Namespace:
                 "uv.lock": "",
                 "pyproject.toml": '[dependency-groups]\ndev = ["pytest"]\n',
             },
-            ["uv tool install rust-just==1.58.0", "uv sync --locked --group dev"],
+            [GH, "uv tool install rust-just==1.58.0", "uv sync --locked --group dev"],
         ),
         (
             {"uv.lock": "", "pyproject.toml": '[project]\nname = "demo"\n'},
-            ["uv tool install rust-just", "uv sync --locked"],
+            [GH, "uv tool install rust-just", "uv sync --locked"],
         ),
         (
             {"uv.lock": "", "pyproject.toml": "not valid toml = [\n"},
-            ["uv tool install rust-just", "uv sync --locked"],
+            [GH, "uv tool install rust-just", "uv sync --locked"],
         ),
-        ({"uv.lock": ""}, ["uv tool install rust-just"]),
+        ({"uv.lock": ""}, [GH, "uv tool install rust-just"]),
         (
             {"uv.lock": "", "pyproject.toml": '[tool.uv]\nrequired-version = ">=0.13.7, <0.14"\n'},
-            ["uv tool install rust-just", "uv tool install uv==0.13.7", "uv sync --locked"],
+            [GH, "uv tool install rust-just", "uv tool install uv==0.13.7", "uv sync --locked"],
         ),
     ],
 )
@@ -371,6 +376,7 @@ def test_setup_steps(tmp_path: Path) -> None:
     (tmp_path / "uv.lock").write_text("")
     (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
     assert agy_sandbox.setup_steps(setup_args("--isolate"), tmp_path) == [
+        GH,
         "uv tool install rust-just==1.58.0",
         "uv sync --locked --group dev",
     ]
@@ -615,3 +621,61 @@ def test_seed_volume_failure_names_the_microsandbox_version(
     with pytest.raises(subprocess.CalledProcessError):
         agy_sandbox.seed_volume("agy-auth", None, msb_cmd=["uvx", "microsandbox==0.7.14"])
     assert "`uvx microsandbox==0.7.14 volume remove agy-auth`" in capsys.readouterr().err
+
+
+_GH_TOOLS = ("sh", "grep", "sha256sum", "tar", "gzip", "mkdir", "cp", "rm", "mktemp", "cat")
+# The system's own tools, not wrappers that the user's PATH may put first.
+_SYSTEM_PATH = os.pathsep.join(["/usr/bin", "/bin", "/usr/local/bin"])
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool, path=_SYSTEM_PATH) is None for tool in _GH_TOOLS),
+    reason="needs the Linux tools that the guest has",
+)
+@pytest.mark.parametrize(
+    ("machine", "checksum", "installed"),
+    [("x86_64", "good", True), ("aarch64", "good", True), ("x86_64", "bad", False), ("riscv64", "good", False)],
+)
+def test_install_gh_step(tmp_path: Path, machine: str, checksum: str, installed: bool) -> None:
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    name = f"gh_9.9.9_linux_{arch}"
+    release = tmp_path / "release"
+    (release / name / "bin").mkdir(parents=True)
+    (release / name / "bin" / "gh").write_text("#!/bin/sh\necho fake gh\n")
+    (release / name / "bin" / "gh").chmod(0o755)
+    tarball = release / f"{name}.tar.gz"
+    subprocess.run(["tar", "-czf", str(tarball), "-C", str(release), name], check=True)
+    digest = hashlib.sha256(tarball.read_bytes() if checksum == "good" else b"other").hexdigest()
+    (release / "gh_9.9.9_checksums.txt").write_text(
+        f"{'0' * 64}  gh_9.9.9_linux_other.tar.gz\n{digest}  {name}.tar.gz\n"
+    )
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for tool in _GH_TOOLS:
+        (tools / tool).symlink_to(str(shutil.which(tool, path=_SYSTEM_PATH)))
+    (tools / "uname").write_text(f"#!/bin/sh\necho {machine}\n")
+    # Each download is the release file that the URL ends with.
+    (tools / "curl").write_text(f'#!/bin/sh\nfor url; do :; done\ncat "{release}/${{url##*/}}" > "${{url##*/}}"\n')
+    for fake in ("uname", "curl"):
+        (tools / fake).chmod(0o755)
+    bin_dir = tmp_path / "home" / "bin"
+    step = agy_sandbox.install_gh_step("9.9.9", str(bin_dir))
+    assert "https://github.com/cli/cli/releases/download/v9.9.9" in step
+    result = subprocess.run(
+        ["sh", "-c", step], env={"PATH": str(tools)}, capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    assert (result.returncode == 0) == installed, result.stderr
+    assert (bin_dir / "gh").is_file() == installed
+    if (bin_dir / "gh").exists():
+        (bin_dir / "gh").unlink()
+    # In a list, as project_command runs each step, where sh ignores set -e.
+    script = f"( {step}\n) || exit\necho ran"
+    assert f"( {step}\n) || exit" in agy_sandbox.project_command([], [step])[-3]
+    listed = subprocess.run(["sh", "-c", script], env={"PATH": str(tools)}, capture_output=True, text=True, check=False)
+    assert (listed.returncode == 0) == installed, listed.stderr
+    assert ("ran" in listed.stdout) == installed
+    assert (bin_dir / "gh").is_file() == installed
+    # With gh already on PATH, it downloads nothing.
+    (tools / "gh").symlink_to(release / name / "bin" / "gh")
+    (tools / "curl").write_text("#!/bin/sh\nexit 1\n")
+    assert subprocess.run(["sh", "-c", step], env={"PATH": str(tools)}, check=False).returncode == 0

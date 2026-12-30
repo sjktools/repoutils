@@ -5,7 +5,10 @@ Both modes require ``gh`` on ``PATH`` for cloning. On the host, sign in to
 ``agy`` (the default), ``codex`` or ``claude`` and put the selected CLI on ``PATH``.
 With ``--isolate``, ``uvx`` runs ``microsandbox`` with the selected CLI in its image.
 Reads and posts comments with
-``$GITHUB_TOKEN``, defaulting to ``gh auth token``. The comment starts with the
+``$GITHUB_TOKEN``, defaulting to ``gh auth token``. With ``--isolate``, the agent
+gets that token as a placeholder that microsandbox swaps for it only in requests
+to ``api.github.com``, unless given ``--no-github-token`` or ``--include-untrusted``.
+The comment starts with the
 hidden marker ``<!-- repoutils-<name> -->`` so later runs can update or hide it
 without picking up another repository's ``comment-prefix`` setting. It ends with
 a footer naming the agent and any known model.
@@ -151,10 +154,11 @@ def generate_plan(
     msb_cmd: Sequence[str],
     dangerously_skip_permissions: bool,
     ask_model: bool,
+    github_token: str | None = None,
 ) -> tuple[str, str, agent_harness.AgentModel | None]:
     """Clone ``repo`` into a temporary directory, run the agent to generate a
     plan, and return ``(plan_md, head_commit, model)``, querying the harness for attribution
-    only if ``ask_model``."""
+    only if ``ask_model``. An isolated agent gets ``github_token`` for ``api.github.com``."""
     with tempfile.TemporaryDirectory(prefix="issue-plan-") as tmp:
         repo_dir = Path(tmp) / "repo"
 
@@ -173,6 +177,7 @@ def generate_plan(
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
             isolate=args.isolate,
             harness=args.harness,
+            github_token=github_token is not None,
         )
         agent_run = issue_agent.run_agent_result(
             repo_dir,
@@ -190,6 +195,7 @@ def generate_plan(
             memory=memory,
             msb_cmd=msb_cmd,
             ask_model=ask_model,
+            github_token=github_token,
         )
     return agent_run.response, commit, agent_run.model
 
@@ -245,6 +251,7 @@ def ensure_plan(
         dangerously_skip_permissions=args.isolate or args.dangerously_skip_permissions,
         # An unposted plan on a dry run needs no footer.
         ask_model=not args.dry_run,
+        github_token=agent_harness.vm_github_token(args, token),
     )
     if args.dry_run:
         # The unposted plan goes only into the implementation prompt, so it gets no footer.
@@ -278,8 +285,11 @@ def build_prompt(
     dev_env_installed: bool = False,
     harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
+    github_token: bool = False,
 ) -> str:
-    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one."""
+    """Build the headless agent prompt, with ``harness``'s sandbox note, if it has one,
+    and the note on reading references, which says whether an isolated agent has ``github_token``."""
+    github_note = agent_harness.github_note(isolate=isolate, github_token=github_token, report_in="the plan")
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run read-only "
         "checks or tests, run them as `AGENTS.md` says (for a repoutils project, `just check` "
@@ -295,7 +305,7 @@ def build_prompt(
         "Instructions:\n"
         "1. Follow the repository's root `AGENTS.md` (loaded automatically) and check for "
         "any relevant `AGENTS.md` files in subdirectories you inspect.\n"
-        "2. Study the issue description, all comments, and the relevant parts of the codebase.\n"
+        f"2. Study the issue description, all comments, and the relevant parts of the codebase.{github_note}\n"
         f"3. Do NOT modify any files or run destructive commands; this is a planning-only pass.{env_note}\n"
         "4. Output ONLY the Markdown implementation plan (no preamble or conversational "
         "filler), structured clearly so it can be posted directly as a GitHub issue comment. "
@@ -319,6 +329,7 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError("--agy-cmd must not be empty.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
+    agent_harness.validate_github_token_args(args)
     agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
     msb_cmd = agy_sandbox.microsandbox_command(args.microsandbox_version)
     token = github.token()
@@ -381,6 +392,7 @@ def _run(args: argparse.Namespace) -> int:
         dangerously_skip_permissions=args.dangerously_skip_permissions,
         # A dry run prints no footer.
         ask_model=not args.dry_run,
+        github_token=agent_harness.vm_github_token(args, token),
     )
 
     if args.dry_run:
@@ -459,6 +471,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     agy_sandbox.add_setup_arguments(parser)
     agy_sandbox.add_memory_argument(parser)
+    agent_harness.add_github_token_argument(parser)
     agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
         "--sandbox",

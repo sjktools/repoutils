@@ -12,6 +12,17 @@ from typing import IO, Any, NamedTuple
 
 from repoutils.commands import codex_usage
 
+# The legacy read-only sandbox has no network setting, so a permission profile extends it with network access.
+_PROFILE = "repoutils-read-only"
+READ_ONLY_WITH_NETWORK = [
+    "-c",
+    f'default_permissions="{_PROFILE}"',
+    "-c",
+    f'permissions.{_PROFILE}.extends=":read-only"',
+    "-c",
+    f"permissions.{_PROFILE}.network.enabled=true",
+]
+
 
 def _setting(value: object) -> str | None:
     # Only publish identifiers, never arbitrary guest output or RPC diagnostics.
@@ -66,8 +77,10 @@ def run(
             "--ephemeral",
             "--output-last-message",
             str(answer),
-            "--sandbox",
-            "read-only" if read_only else "workspace-write",
+            *(READ_ONLY_WITH_NETWORK if read_only else ["--sandbox", "workspace-write"]),
+            # Nobody can answer an approval prompt, so a user's approval_policy only adds a warning.
+            "-c",
+            'approval_policy="never"',
         ]
         if effort:
             cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
@@ -90,9 +103,9 @@ def run(
                     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                     "-c",
                     "sandbox_workspace_write.writable_roots=[]",
-                    # A user's config.toml could turn network access on, which the docs say is off.
+                    # Commands can read GitHub and the web, as agy's can, whatever a user's config.toml says.
                     "-c",
-                    "sandbox_workspace_write.network_access=false",
+                    "sandbox_workspace_write.network_access=true",
                     "--add-dir",
                     str(scratch),
                 ]

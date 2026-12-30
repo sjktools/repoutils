@@ -149,5 +149,5 @@ def run(
     """Run Claude Code in VM ``name``, streaming progress to stderr, and return its final answer."""
     cmd = command(name, msb_cmd, executable=executable, model=model, effort=effort)
     return claude_agent.stream(
-        cmd, cwd=None, source=subprocess.DEVNULL, sandboxed=False, login=login_command(msb_cmd) + _ALONE
+        cmd, cwd=None, source=subprocess.DEVNULL, permission_mode=None, login=login_command(msb_cmd) + _ALONE
     )

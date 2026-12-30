@@ -13,7 +13,7 @@ import pytest
 from repoutils import agent_comments, agent_harness, claude_agent, config, issue_agent
 from repoutils.commands import implement_issue, plan_issue, review_pr
 
-INIT = {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "sandbox_enabled": True}
+INIT = {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "auto"}
 RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": "Final answer"}
 
 
@@ -55,16 +55,8 @@ def _rules(repo: Path) -> list[str]:
 def test_command(tmp_path: Path, read_only: bool) -> None:
     cmd = claude_agent.command(tmp_path, model="opus", effort="max", read_only=read_only)
     settings = json.loads(cmd[cmd.index("--settings") + 1])
-    assert settings == {
-        "sandbox": {
-            "enabled": True,
-            "failIfUnavailable": True,
-            "allowUnsandboxedCommands": False,
-            "autoAllowBashIfSandboxed": True,
-            "network": {"allowedDomains": []},
-        },
-        "permissions": {"deny" if read_only else "allow": _rules(tmp_path)},
-    }
+    # No Bash sandbox, so commands can reach the network, as auto mode reviews them.
+    assert settings == {"permissions": {"deny" if read_only else "allow": _rules(tmp_path)}}
     assert cmd == [
         "claude",
         "-p",
@@ -77,7 +69,7 @@ def test_command(tmp_path: Path, read_only: bool) -> None:
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--permission-mode",
-        "dontAsk",
+        "auto",
         "--permission-prompts",
         "none",
         "--settings",
@@ -205,8 +197,8 @@ def test_run_without_init_model(
         ([INIT, {**RESULT, "result": "  \n"}], "0", "Claude Code returned no final message."),
         ([INIT, {**RESULT, "result": None}], "0", "Claude Code returned no final message."),
         ([RESULT], "0", "reported no system/init event"),
-        ([{**INIT, "sandbox_enabled": False}, RESULT], "0", "didn't turn its Bash sandbox on"),
-        ([{**INIT, "sandbox_enabled": None}, RESULT], "0", "needs bubblewrap and socat"),
+        ([{**INIT, "permissionMode": "dontAsk"}, RESULT], "0", "started in permission mode dontAsk, not auto"),
+        ([{**INIT, "permissionMode": 1}, RESULT], "0", "may not be available to this account or model"),
         (["not json"], "0", "isn't JSON"),
         (["[1]"], "0", "isn't a JSON object"),
     ],
@@ -220,11 +212,13 @@ def test_run_failures(
         claude_agent.run(repo, "p", model=None, effort=None, read_only=True)
 
 
-def test_sandbox_off_stops_claude(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("EVENTS", _events({**INIT, "sandbox_enabled": False}))
+@pytest.mark.parametrize("mode", ["default", None])
+def test_other_permission_mode_stops_claude(repo: Path, monkeypatch: pytest.MonkeyPatch, mode: str | None) -> None:
+    init = {key: value for key, value in INIT.items() if key != "permissionMode"}
+    monkeypatch.setenv("EVENTS", _events({**init, "permissionMode": mode} if mode else init))
     monkeypatch.setenv("HANG", "1")
     started = datetime.now(UTC)
-    with pytest.raises(RuntimeError, match="sandbox"):
+    with pytest.raises(RuntimeError, match=f"started in permission mode {mode}, not auto"):
         claude_agent.run(repo, "p", model=None, effort=None, read_only=True)
     assert datetime.now(UTC) - started < timedelta(seconds=30)
 
@@ -381,6 +375,5 @@ _IMPLEMENT_NOTE = " Say in the description which tests and checks you couldn't r
 def test_sandbox_note(read_only: bool) -> None:
     note = agent_harness.sandbox_note("claude", read_only=read_only, isolate=False)
     assert note == claude_agent.sandbox_note(read_only=read_only) + ("" if read_only else _IMPLEMENT_NOTE)
-    assert "no network access" in note
+    assert "network" not in note
     assert ("can't use the Edit, Write or NotebookEdit tools" in note) == read_only
-    assert ("can write only in the current working directory" in note) == (not read_only)

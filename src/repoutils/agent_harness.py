@@ -104,9 +104,8 @@ def codex_sandbox_note(*, read_only: bool) -> str:
         else "can write only in the current working directory and in `$TMPDIR`, not under your home directory"
     )
     return (
-        f" Your commands run in a sandbox that has no network access and {writable}, so a command that "
-        "downloads packages or writes a cache (such as `uv run`, which writes uv's cache in your home "
-        "directory) may fail."
+        f" Your commands run in a sandbox that {writable}, so a command that writes a cache "
+        "(such as `uv run`, which writes uv's cache in your home directory) may fail."
     )
 
 
@@ -338,6 +337,45 @@ def prepare_isolated(harness: str, *, msb_cmd: Sequence[str] = agy_sandbox.MSB_C
     """Prepare any host-side microsandbox volume required before an isolated run."""
     if harness_spec(harness).seeds_sandbox_volume:
         agy_agent.ensure_sandbox_volume(msb_cmd=msb_cmd)
+
+
+def github_note(*, isolate: bool, github_token: bool, report_in: str) -> str:
+    """The prompt's note on reading what the prompt refers to, for a run in the VM if ``isolate``,
+    with the GitHub token if ``github_token``. ``report_in`` names where the agent says what it couldn't read."""
+    note = (
+        " To read an issue, a pull request, a repository or a page that this refers to, or that you need, "
+        "use `gh` (such as `gh issue view`, `gh pr view` or `gh api`) or fetch it. "
+        "Use `gh` only to read: don't comment, push or change anything on GitHub."
+    )
+    if isolate and github_token:
+        note += " Its token works only for `api.github.com`, so `git` can't fetch a private repository."
+    elif isolate:
+        note += " There is no GitHub token here, so you can read only public repositories, at 60 requests an hour."
+    return f"{note} If you need something that you couldn't read, say so in {report_in} rather than guess what it says."
+
+
+def add_github_token_argument(parser: argparse.ArgumentParser) -> None:
+    """Add --no-github-token, which ``vm_github_token`` reads."""
+    parser.add_argument(
+        "--no-github-token",
+        action="store_true",
+        help="With --isolate, don't give the agent this command's GitHub token, which it otherwise gets for "
+        "api.github.com only, so it can read private repositories (off anyway with --include-untrusted)",
+    )
+
+
+def validate_github_token_args(args: argparse.Namespace) -> None:
+    """Reject --no-github-token without --isolate, before any network or clone work."""
+    if args.no_github_token and not args.isolate:
+        raise ValueError("--no-github-token needs --isolate, as an agent on the host has the host's credentials.")
+
+
+def vm_github_token(args: argparse.Namespace, token: str) -> str | None:
+    """``token``, for the VM of an ``--isolate`` run, unless given --no-github-token or --include-untrusted,
+    as untrusted text could steer the agent to write to GitHub with it."""
+    if not args.isolate or args.no_github_token or getattr(args, "include_untrusted", False):
+        return None
+    return token
 
 
 def add_harness_argument(parser: argparse.ArgumentParser) -> None:

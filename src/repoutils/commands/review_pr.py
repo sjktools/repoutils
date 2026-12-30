@@ -6,9 +6,11 @@ selected CLI in a microsandbox microVM through ``uvx`` and ``microsandbox``,
 with the cloned repository mounted read-only; with ``--on-host``, it runs an
 authenticated agent CLI from ``PATH`` on this machine. One of the two is required.
 Reads the pull request and posts comments with ``$GITHUB_TOKEN``, defaulting to
-``gh auth token``, all on the host, so with ``--isolate`` the agent never gets a
-GitHub token. With ``--on-host``, the agent runs with this process's environment and the
-host's credentials, ``$GITHUB_TOKEN`` included.
+``gh auth token``, on the host. With ``--isolate``, the agent gets that token only
+as a placeholder that microsandbox swaps for it in requests to ``api.github.com``,
+so it can read other issues and repositories, unless given ``--no-github-token`` or
+``--include-untrusted``. With ``--on-host``, the agent runs with this process's
+environment and the host's credentials, ``$GITHUB_TOKEN`` included.
 
 The comment starts with the hidden marker ``<!-- repoutils-<name> -->`` so later
 runs can hide or update it without picking up another repository's
@@ -76,8 +78,11 @@ def build_prompt(
     dev_env_installed: bool = False,
     harness: str = agent_harness.DEFAULT_HARNESS,
     isolate: bool = False,
+    github_token: bool = False,
 ) -> str:
-    """Build the headless agent code review prompt, with ``harness``'s sandbox note, if it has one."""
+    """Build the headless agent code review prompt, with ``harness``'s sandbox note, if it has one,
+    and the note on reading references, which says whether an isolated agent has ``github_token``."""
+    github_note = agent_harness.github_note(isolate=isolate, github_token=github_token, report_in="the review")
     env_note = (
         " The project's locked environment is installed and on `PATH`; if you run checks or tests, "
         "run them as `AGENTS.md` says (for a repoutils project, `just check` and `just test`) rather "
@@ -100,7 +105,8 @@ def build_prompt(
         f"`git log {merge_base}..HEAD` (base branch `{base_ref}`), and read surrounding files as needed for context.\n"
         f"3. Do NOT modify any files or run destructive commands; this is a read-only code review pass.{env_note}\n"
         "4. Review the changes against the pull request description and any linked issues for "
-        "correctness, edge cases, security, adherence to repository conventions, test coverage, and clarity.\n"
+        "correctness, edge cases, security, adherence to repository conventions, test coverage, and clarity."
+        f"{github_note}\n"
         "5. End with your Markdown code review, written to be posted directly as a GitHub pull request comment, "
         f"preceded by a line containing only `{PR_REVIEW_START}` and followed by a line containing "
         f"only `{PR_REVIEW_END}` (not wrapped in a code fence). Everything outside those marker lines "
@@ -203,6 +209,7 @@ def _validate(args: argparse.Namespace) -> list[str]:
         raise ValueError("--expect-head must be a full commit SHA in lowercase hex.")
     agy_sandbox.validate_setup_args(args)
     agy_sandbox.validate_memory_args(args)
+    agent_harness.validate_github_token_args(args)
     agy_sandbox.validate_microsandbox_version(args.microsandbox_version, isolate=args.isolate)
     return agy_cmd
 
@@ -275,8 +282,10 @@ def _review(
     args: argparse.Namespace,
     agy_cmd: list[str],
     msb_cmd: Sequence[str],
+    token: str,
 ) -> _Review:
-    """Check out the pull request in a temporary directory, and review it with the agent."""
+    """Check out the pull request in a temporary directory, and review it with the agent,
+    which gets ``token`` for ``api.github.com`` if ``vm_github_token`` allows it."""
     pr = conversation.pr
     with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
         repo_dir = Path(tmp) / "repo"
@@ -299,6 +308,7 @@ def _review(
         memory = (
             agy_sandbox.memory(args.memory, repo_dir) if trusted_config else (args.memory or agy_sandbox.DEFAULT_MEMORY)
         )
+        github_token = agent_harness.vm_github_token(args, token)
         prompt = build_prompt(
             pr_context,
             base_ref=base_ref,
@@ -306,6 +316,7 @@ def _review(
             dev_env_installed=args.isolate and agy_sandbox.has_synced_env(setup),
             isolate=args.isolate,
             harness=args.harness,
+            github_token=github_token is not None,
         )
 
         agent_harness.log_run(args)
@@ -328,6 +339,7 @@ def _review(
             trusted_config=not args.include_untrusted,
             # A dry run prints no footer.
             ask_model=not args.dry_run,
+            github_token=github_token,
         )
         work_dirs = (Path(agy_sandbox.GUEST_REPO_DIR),) if args.isolate else (repo_dir, repo_dir.resolve())
         review_md = agent_output.rewrite_file_links(extract_pr_review(agent_run.response), work_dirs).strip()
@@ -363,7 +375,7 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.isolate:
         agent_harness.prepare_isolated(args.harness, msb_cmd=msb_cmd)
-    review = _review(repo, number, marker, conversation, args, agy_cmd, msb_cmd)
+    review = _review(repo, number, marker, conversation, args, agy_cmd, msb_cmd, token)
     if not review.markdown:
         # Posting it would hide the earlier reviews, and --skip-if-current would then skip this head.
         raise RuntimeError(f"{agent_harness.agent_name(args.harness)}'s review of {repo}#{number} is empty.")
@@ -445,6 +457,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     agy_sandbox.add_setup_arguments(parser)
     agy_sandbox.add_memory_argument(parser)
+    agent_harness.add_github_token_argument(parser)
     agy_sandbox.add_microsandbox_version_argument(parser)
     parser.add_argument(
         "--sandbox",

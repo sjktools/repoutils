@@ -91,13 +91,15 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/release_pins.py` is the format of the pins file that `github-releases bump` writes, kept apart from the command for length.
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
-- `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue` and `review-pr` share, kept apart from the commands for length.
+- `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue`, `review-pr` and `agent-self-test` share, kept apart from the commands for length.
   It parses issue and PR URLs, reads issues and comments, and runs the selected harness on the host or in a microsandbox VM.
   `src/repoutils/agent_harness.py` holds the `HARNESSES` table and the `--harness` option.
   The table gives each harness's names, CLI limits, prompt notes and execution hooks.
+  `agent_harness.py` also holds `--no-github-token` and the prompt's note on reading references.
+  Its `vm_github_token` says whether the VM gets the GitHub token as a `microsandbox` secret for `api.github.com`.
   For `--harness agy`, `src/repoutils/agy_agent.py` builds agy's command and logs the progress in its stream-json output.
   It also asks agy which model it runs.
-  For `--harness claude`, `src/repoutils/claude_agent.py` runs Claude Code on the host with its Bash sandbox, and checks its stream-json output.
+  For `--harness claude`, `src/repoutils/claude_agent.py` runs Claude Code on the host in auto mode, and checks its stream-json output, including that it started in auto mode.
   For `--harness codex`, `src/repoutils/codex_agent.py` runs Codex on the host and checks the JSON stream in both modes.
   `src/repoutils/codex_sandbox.py` selects the Codex image, creates or reuses the separate `codex-auth` volume and runs Codex in the VM.
   Before setup it resolves the Codex executable, deletes everything in the volume but a regular file `auth.json`, and checks the guest login through the `codex-usage` app-server client.
@@ -112,7 +114,8 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/commands/agy_sandbox.py` holds those setup commands, which `agy-sandbox --project` also runs before the command it's given, such as `bash`.
   They come from `--setup` or `[tool.repoutils.agy] setup`.
   It also gives the VM's memory, from `--memory` or `[tool.repoutils.agy] memory` (default 4G), as microsandbox's default of 512M lets the out-of-memory killer stop agy.
-  By default, they install `rust-just` at the `justfile`'s minimum version (or latest).
+  By default, they install `gh` from a pinned release checked against its checksums if the image lacks it.
+  They then install `rust-just` at the `justfile`'s minimum version (or latest).
   When `uv.lock` exists, they also install uv at `[tool.uv] required-version`'s minimum, as the image's uv may be older, and run `uv sync --locked`.
   `agy_sandbox.py` also gives the command that runs microsandbox, `uvx microsandbox`, pinned to the version that `--microsandbox-version` or the `REPOUTILS_MICROSANDBOX_VERSION` environment variable gives.
   That version has no `pyproject.toml` setting, as it depends on the machine and not on the project.
@@ -122,6 +125,7 @@ This page describes what each module of repoutils does, for contributors and cod
   `review_pr.py` filters the PR's own comments and reviews with `agent_trust.py`.
   `src/repoutils/pr_review_comment.py` is the format of `review-pr`'s marked comment, and the check that `--skip-if-current` makes of it.
   Both are kept apart from the command for length.
+- `src/repoutils/commands/agent_self_test.py` is `agent-self-test`, which asks the agent for a fact about each target that only reading it gives, and checks the answers against what it reads itself.
 - `src/repoutils/implement_review.py` is `implement-issue --review`, which waits for the checks on the new PR with `pr_checks.settle()` and then runs `review-pr` with the same agent settings, kept apart from the command for length.
 - `src/repoutils/agent_output.py` extracts delimited Markdown sections from agy's output and rewrites local `file://` URLs into repository-relative inline code, shared by `implement-issue` and `review-pr`.
 - `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.

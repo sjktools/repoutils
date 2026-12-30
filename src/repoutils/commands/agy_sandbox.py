@@ -269,15 +269,16 @@ def install_gh_step(version: str = GH_VERSION, bin_dir: str = GUEST_TOOL_BIN_DIR
     unless the image has gh, checked against the release's checksums file."""
     release = f"https://github.com/cli/cli/releases/download/v{version}"
     target = shlex.quote(bin_dir)
+    # Joined with &&, as a caller such as project_command runs it in a list, where sh ignores set -e.
     return (
-        "command -v gh >/dev/null 2>&1 || (set -e; "
+        "command -v gh >/dev/null 2>&1 || ("
         'case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; '
-        '*) echo "No gh release for $(uname -m)" >&2; exit 1;; esac; '
-        f'name="gh_{version}_linux_$arch"; dir="$(mktemp -d)"; cd "$dir"; '
-        f'curl -fsSLO "{release}/$name.tar.gz"; curl -fsSLO "{release}/gh_{version}_checksums.txt"; '
-        f'grep " $name.tar.gz$" gh_{version}_checksums.txt | sha256sum -c -; '
-        f'tar -xzf "$name.tar.gz"; mkdir -p {target}; cp "$name/bin/gh" {target}/gh; '
-        'cd /; rm -rf "$dir")'
+        '*) echo "No gh release for $(uname -m)" >&2; exit 1;; esac && '
+        f'name="gh_{version}_linux_$arch" && dir="$(mktemp -d)" && cd "$dir" && '
+        f'curl -fsSLO "{release}/$name.tar.gz" && curl -fsSLO "{release}/gh_{version}_checksums.txt" && '
+        f'grep " $name.tar.gz$" gh_{version}_checksums.txt | sha256sum -c - && '
+        f'tar -xzf "$name.tar.gz" && mkdir -p {target} && cp "$name/bin/gh" {target}/gh && '
+        'cd / && rm -rf "$dir")'
     )
 
 

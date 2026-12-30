@@ -67,19 +67,31 @@ def _api(responses: dict[str, Any], calls: list[str] | None = None) -> Callable[
     return request
 
 
-ISSUES = "/repos/o/r/issues?state=all&sort=created&direction=desc&per_page=50"
-PULLS = "/repos/o/r/pulls?state=all&sort=created&direction=desc&per_page=1"
+ISSUES = f"/repos/o/r/issues?state=all&sort=created&direction=desc&per_page={github.PER_PAGE}&page="
+PULLS = f"/repos/o/r/pulls?state=all&sort=created&direction=desc&per_page={github.PER_PAGE}&page="
+OWNER = {"author_association": "OWNER"}
 
 
 def test_default_targets(monkeypatch: pytest.MonkeyPatch) -> None:
-    issues = [{"pull_request": {}, "number": 9, "html_url": "x"}, {"number": 3, "html_url": ISSUE.url}]
-    monkeypatch.setattr(github, "request", _api({ISSUES: [issues], PULLS: [[{"number": 5, "html_url": PULL.url}]]}))
+    # A full first page of pull requests and an untrusted issue, so the issue is on the second page.
+    first = [{"pull_request": {}, **OWNER}] * (github.PER_PAGE - 1) + [{"number": 8, "author_association": "NONE"}]
+    pulls = [
+        {"number": 6, "html_url": "x", "author_association": "CONTRIBUTOR"},
+        {"number": 5, "html_url": PULL.url, **OWNER},
+    ]
+    responses = {
+        f"{ISSUES}1": [first],
+        f"{ISSUES}2": [[{"number": 3, "html_url": ISSUE.url, "author_association": "MEMBER"}]],
+        f"{PULLS}1": [pulls],
+    }
+    monkeypatch.setattr(github, "request", _api(responses))
     assert agent_self_test.default_targets("o/r", "tok") == [ISSUE, PULL]
 
 
 def test_default_targets_needs_something_to_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(github, "request", _api({ISSUES: [[{"pull_request": {}}]], PULLS: [[]]}))
-    with pytest.raises(RuntimeError, match="no issues or pull requests"):
+    responses = {f"{ISSUES}1": [[{"pull_request": {}, **OWNER}]], f"{PULLS}1": [[{"number": 1}]]}
+    monkeypatch.setattr(github, "request", _api(responses))
+    with pytest.raises(RuntimeError, match="no issues or pull requests from its owner, members or collaborators"):
         agent_self_test.default_targets("o/r", "tok")
 
 
@@ -119,7 +131,7 @@ def test_read_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert agent_self_test.read_facts(ISSUE, "tok") == {"title": "Fix it", "author": "simon"}
     assert agent_self_test.read_facts(PULL, "tok") == {"head_sha": SHA}
     assert agent_self_test.read_facts(REPO, "tok") == {"head_sha": SHA2}
-    assert agent_self_test.read_facts(PAGE, "tok") == {"title": "\n  Café &amp; co\n"}
+    assert agent_self_test.read_facts(PAGE, "tok") == {"title": "\n  Café & co\n"}
     assert requests[0].full_url == PAGE.url
 
 
@@ -167,14 +179,14 @@ def test_parse_answers() -> None:
     }
 
 
-def _never() -> dict[str, str]:
-    raise AssertionError("should not read again")
-
-
 @pytest.mark.parametrize(
     ("expected", "answer", "result"),
     [
-        ({"title": "A  b &amp; c"}, {"title": " A b & c\n"}, ("pass", "")),
+        ({"title": "A  b & c"}, {"title": " A b & c\n"}, ("pass", "")),
+        # An issue title is plain text, so an entity in it isn't decoded.
+        ({"title": "A &amp; B"}, {"title": "A & B"}, ("fail", 'title is "A & B", not "A &amp; B"')),
+        ({"title": "t"}, {"title": "t", "unreadable": None}, ("pass", "")),
+        ({"title": "t"}, {"title": "u", "unreadable": " "}, ("fail", 'title is "u", not "t"')),
         ({"author": "Simon"}, {"author": "@simon"}, ("pass", "")),
         ({"head_sha": SHA}, {"head_sha": SHA.upper()}, ("pass", "")),
         ({"title": "t"}, None, ("fail", "no answer")),
@@ -182,7 +194,8 @@ def _never() -> dict[str, str]:
     ],
 )
 def test_check(expected: dict[str, str], answer: dict[str, object] | None, result: tuple[str, str]) -> None:
-    assert agent_self_test.check(expected, answer, _never) == result
+    # A wrong answer reads the facts again, and gets the same ones.
+    assert agent_self_test.check(expected, answer, lambda: expected) == result
 
 
 def test_check_reads_a_moved_head_again() -> None:
@@ -205,8 +218,8 @@ def _fake_world(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[dict[str, 
             {
                 "/repos/o/r/issues/3": {"title": "Fix it", "user": {"login": "simon"}},
                 "/repos/o/r/pulls/5": {"head": {"sha": SHA}},
-                ISSUES: [[{"number": 3, "html_url": ISSUE.url}]],
-                PULLS: [[{"number": 5, "html_url": PULL.url}]],
+                f"{ISSUES}1": [[{"number": 3, "html_url": ISSUE.url, **OWNER}]],
+                f"{PULLS}1": [[{"number": 5, "html_url": PULL.url, **OWNER}]],
             }
         ),
     )

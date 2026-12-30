@@ -6,7 +6,8 @@ commit of a repository's default branch, or the ``<title>`` of a web page.
 It then checks each answer against what it reads itself, so a guessed answer
 fails. A target is an issue or pull request URL, a repository (``owner/repo``
 or its URL) or any other ``http`` or ``https`` URL. With no targets, it uses
-the current repository's latest issue and latest pull request.
+the current repository's latest issue and latest pull request from its owner,
+members or collaborators.
 
 It runs the agent in the current directory, which is mounted read-only with
 ``--isolate``, with the same options and setup commands as ``plan-issue``.
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from repoutils import agent_harness, github, issue_agent
+from repoutils import agent_harness, agent_trust, github, issue_agent
 from repoutils.codex_agent import printable
 from repoutils.commands import agy_sandbox
 from repoutils.docstrings import summary
@@ -97,21 +98,22 @@ def parse_target(text: str) -> Target:
 
 
 def default_targets(repo: str, token: str) -> list[Target]:
-    """``repo``'s latest issue and latest pull request, each if it has one."""
+    """``repo``'s latest issue and latest pull request opened by its owner, a member or a collaborator, each
+    if it has one, as the agent may hold a token that untrusted text could steer it to write with."""
     targets: list[Target] = []
-    issues = github.request(
-        "GET", f"{github.API_URL}/repos/{repo}/issues?state=all&sort=created&direction=desc&per_page=50", token
-    )
+    query = "state=all&sort=created&direction=desc"
     # The issues list includes pull requests.
-    if issue := next((item for item in issues if "pull_request" not in item), None):
+    issues = github.paginate(f"{github.API_URL}/repos/{repo}/issues?{query}", token)
+    if issue := next((item for item in issues if "pull_request" not in item and agent_trust.is_trusted(item)), None):
         targets.append(Target("issue", str(issue["html_url"]), repo, int(issue["number"])))
-    pulls = github.request(
-        "GET", f"{github.API_URL}/repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=1", token
-    )
-    if pulls:
-        targets.append(Target("pull request", str(pulls[0]["html_url"]), repo, int(pulls[0]["number"])))
+    pulls = github.paginate(f"{github.API_URL}/repos/{repo}/pulls?{query}", token)
+    if pull := next((item for item in pulls if agent_trust.is_trusted(item)), None):
+        targets.append(Target("pull request", str(pull["html_url"]), repo, int(pull["number"])))
     if not targets:
-        raise RuntimeError(f"{repo} has no issues or pull requests, so name the targets to read.")
+        raise RuntimeError(
+            f"{repo} has no issues or pull requests from its owner, members or collaborators, "
+            "so name the targets to read."
+        )
     return targets
 
 
@@ -124,9 +126,10 @@ def _page_title(url: str) -> str:
     if match is None:
         raise RuntimeError(f"{url} has no <title>, so it can't be a target.")
     try:
-        return match.group(1).decode(charset, errors="replace")
+        text = match.group(1).decode(charset, errors="replace")
     except LookupError:
-        return match.group(1).decode("utf-8", errors="replace")
+        text = match.group(1).decode("utf-8", errors="replace")
+    return html.unescape(text)
 
 
 def read_facts(target: Target, token: str) -> dict[str, str]:
@@ -147,7 +150,7 @@ def read_facts(target: Target, token: str) -> dict[str, str]:
 
 def _normal(key: str, value: str) -> str:
     if key == "title":
-        return " ".join(html.unescape(value).split())
+        return " ".join(value.split())
     # SHAs and logins don't depend on case, and an author may come with its @.
     return value.strip().removeprefix("@").lower()
 
@@ -201,8 +204,8 @@ def check(
     """Compare ``answer`` with ``expected``, then with ``reread()``, as a head may move while the agent runs."""
     if answer is None:
         return Result("fail", "no answer")
-    if "unreadable" in answer:
-        return Result(UNREADABLE, printable(str(answer["unreadable"])))
+    if isinstance(reason := answer.get("unreadable"), str) and reason.strip():
+        return Result(UNREADABLE, printable(reason))
     wrong = _wrong(expected, answer)
     if wrong and (fresh := reread()) != expected:
         wrong = _wrong(fresh, answer)

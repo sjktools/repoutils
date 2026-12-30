@@ -17,14 +17,14 @@ for each target, and exits 1 if any target fails."""
 
 import argparse
 import functools
-import html
+import html.parser
 import json
 import re
 import shlex
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, override
 from urllib.parse import quote, urlparse
 
 from repoutils import agent_harness, agent_trust, github, issue_agent
@@ -35,8 +35,6 @@ from repoutils.docstrings import summary
 PROG = "repoutils agent-self-test"
 UNREADABLE = "couldn't read"
 _REPO_PATH_RE = re.compile(r"^/?([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
-_TITLE_RE = re.compile(rb"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
-_COMMENT_RE = re.compile(rb"<!--.*?(?:-->|\Z)", re.DOTALL)
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # Enough of a page to hold its <title>, which belongs in its <head>.
 _PAGE_BYTES = 1 << 20
@@ -119,20 +117,45 @@ def default_targets(repo: str, token: str) -> list[Target]:
     return targets
 
 
+class _TitleParser(html.parser.HTMLParser):
+    """Keeps the text of the first ``<title>``, skipping comments and attributes as a browser does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] | None = None
+        self.done = False
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "title" and not self.done and self.parts is None:
+            self.parts = []
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title" and self.parts is not None:
+            self.done = True
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if self.parts is not None and not self.done:
+            self.parts.append(data)
+
+
 def _page_title(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "repoutils-agent-self-test"})
     with urllib.request.urlopen(request, timeout=60) as response:
         charset = response.headers.get_content_charset() or "utf-8"
         content = response.read(_PAGE_BYTES)
-    # A browser ignores a <title> in a comment, as the agent's reader will.
-    match = _TITLE_RE.search(_COMMENT_RE.sub(b"", content))
-    if match is None:
-        raise RuntimeError(f"{url} has no <title>, so it can't be a target.")
     try:
-        text = match.group(1).decode(charset, errors="replace")
+        text = content.decode(charset, errors="replace")
     except LookupError:
-        text = match.group(1).decode("utf-8", errors="replace")
-    return html.unescape(text)
+        text = content.decode("utf-8", errors="replace")
+    parser = _TitleParser()
+    parser.feed(text)
+    parser.close()
+    if parser.parts is None:
+        raise RuntimeError(f"{url} has no <title>, so it can't be a target.")
+    return "".join(parser.parts)
 
 
 def read_facts(target: Target, token: str) -> dict[str, str]:

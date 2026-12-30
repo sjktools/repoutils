@@ -148,6 +148,8 @@ def test_page_title(monkeypatch: pytest.MonkeyPatch) -> None:
     assert agent_self_test.read_facts(PAGE, "tok") == {"title": "ok"}
     _page(monkeypatch, b"<!-- <title>Old</title> --><title>Real</title>")
     assert agent_self_test.read_facts(PAGE, "tok") == {"title": "Real"}
+    _page(monkeypatch, b'<meta content="<!--"><title>A &amp;lt; b</title><title>Second</title>')
+    assert agent_self_test.read_facts(PAGE, "tok") == {"title": "A &lt; b"}
     _page(monkeypatch, b"<html>no title</html><!-- <title>unclosed</title>")
     with pytest.raises(RuntimeError, match="has no <title>"):
         agent_self_test.read_facts(PAGE, "tok")

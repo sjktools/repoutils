@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from repoutils import github, sandbox_volume
+from repoutils import checkout, github, sandbox_volume
 from repoutils.agent_harness import DEFAULT_HARNESS, AgentRun, AgentRunContext, CreateVm, PrepareVm, harness_spec
 from repoutils.commands import agy_sandbox
 
@@ -271,3 +271,41 @@ def run_agent_result(
             return outcome if ask_model else outcome._replace(model=None)
         used = spec.resolve_model(ctx) if ask_model and spec.resolve_model is not None else None
     return AgentRun(outcome, used)
+
+
+# What a fresh ``gh repo clone`` writes to .git/config: ``upstream`` and ``gh-resolved`` for a fork,
+# ``branch.<name>.rebase`` with ``branch.autoSetupRebase``, and a dotted remote name from ``clone.defaultRemoteName``.
+_CLONE_CORE_KEYS = frozenset(
+    {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase", "precomposeunicode", "symlinks"}
+)
+_CLONE_KEY_RE = re.compile(
+    r"remote\..+\.(?:url|fetch|gh-resolved)|branch\..+\.(?:remote|merge|rebase)|extensions\.[^.]+"
+)
+
+
+def check_git_config(repo_dir: Path) -> None:
+    """Reject anything in a fresh clone's .git/config that a clone doesn't
+    write, and credentials in its remote URLs, before setup or the agent
+    sees it, raising RuntimeError without naming the setting or its value."""
+    try:
+        config = run_cmd(
+            ["git", "config", "--file", ".git/config", "--null", "--list"],
+            cwd=repo_dir,
+            env=checkout.git_env(),
+        ).stdout
+    except (RuntimeError, OSError, UnicodeError):
+        # Git's diagnostics can include the offending configuration.
+        raise RuntimeError("Could not verify the clone's Git configuration.") from None
+
+    for entry in filter(None, config.split("\0")):
+        name, _, value = entry.partition("\n")
+        key = name.lower()
+        section, _, rest = key.partition(".")
+        if not (section == "core" and rest in _CLONE_CORE_KEYS) and not _CLONE_KEY_RE.fullmatch(key):
+            # A key can hold a credential too, as in url.<url>.insteadOf.
+            raise RuntimeError("The clone's Git configuration has a setting that a fresh clone doesn't write.")
+        if key.endswith(".url"):
+            # GitHub SSH remotes use git@host:path or ssh://git@host/path.
+            remote = value.removeprefix("ssh://").removeprefix("git@")
+            if "@" in remote or "?" in remote or "#" in remote:
+                raise RuntimeError("The clone's Git configuration may contain credentials in a URL.")

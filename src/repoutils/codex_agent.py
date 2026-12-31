@@ -92,11 +92,9 @@ def run(
             scratch = (Path(tmp) / "scratch").resolve()
             scratch.mkdir(mode=0o700)
             env = {**os.environ, "TMPDIR": str(scratch)}
-            # implement-issue exports the working files without .git.
             # The host stages and pushes from a sibling checkout under the same temporary root.
             cmd.extend(
                 [
-                    "--skip-git-repo-check",
                     "-c",
                     "sandbox_workspace_write.exclude_slash_tmp=true",
                     "-c",

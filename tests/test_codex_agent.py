@@ -136,7 +136,6 @@ def test_codex(
             ["--model", model]
             if read_only
             else [
-                "--skip-git-repo-check",
                 "-c",
                 "sandbox_workspace_write.exclude_slash_tmp=true",
                 "-c",

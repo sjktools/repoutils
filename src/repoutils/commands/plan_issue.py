@@ -164,9 +164,10 @@ def generate_plan(
 
         print(f"Cloning {repo} into {repo_dir}...", file=sys.stderr)
         issue_agent.run_cmd(
-            ["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--depth", "1"],
+            ["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir)],
             env=checkout.git_env(),
         )
+        issue_agent.check_git_config(repo_dir)
         commit = _head_commit(repo_dir)
 
         setup = agy_sandbox.setup_steps(args, repo_dir)

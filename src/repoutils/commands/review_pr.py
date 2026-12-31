@@ -136,6 +136,7 @@ def _checkout_pr(
     issue_agent.run_cmd(
         ["gh", "repo", "clone", f"github.com/{repo}", str(repo_dir), "--", "--origin", "origin"], env=env
     )
+    issue_agent.check_git_config(repo_dir)
     issue_agent.run_cmd(["git", "fetch", "origin", f"refs/pull/{number}/head"], cwd=repo_dir, env=env)
     issue_agent.run_cmd(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=repo_dir, env=env)
 

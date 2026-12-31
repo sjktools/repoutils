@@ -93,7 +93,7 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     def fake_run_cmd(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
         if cmd[:3] == ["gh", "repo", "clone"]:
-            assert cmd[3] == "github.com/o/r"
+            assert cmd == ["gh", "repo", "clone", "github.com/o/r", cmd[4]]
             return real_run_cmd(["git", "clone", "--quiet", str(bare), cmd[4]])
         return real_run_cmd(cmd, **kw)
 
@@ -106,19 +106,19 @@ def _agent(
     edits: dict[str, str],
     calls: list[dict[str, Any]],
     *,
-    plant_git: bool = True,
+    plant_git: bool = False,
     response: str | None = None,
 ) -> Any:
     def fake(repo_dir: Path, prompt: str, **kw: Any) -> str:
         calls.append({"repo_dir": repo_dir, "prompt": prompt, **kw})
-        assert not (repo_dir / ".git").exists()
+        assert git(repo_dir, "branch", "--show-current") == "main"
+        assert git(repo_dir, "status", "--porcelain") == ""
         for name, text in edits.items():
             (repo_dir / name).parent.mkdir(parents=True, exist_ok=True)
             (repo_dir / name).write_text(text)
         if plant_git:
-            # A Git directory the agent makes is never used.
-            (repo_dir / ".git").mkdir()
-            (repo_dir / ".git" / "config").write_text("[core]\n\tfsmonitor = false\n")
+            (repo_dir / "nested").mkdir()
+            (repo_dir / "nested" / ".GiT").write_text("unexpected")
         return response.format(repo_dir=repo_dir) if response is not None else "## Summary\n\nAdded a thing."
 
     return fake
@@ -141,7 +141,7 @@ def test_main_pushes_and_opens_a_draft(
     assert implement_issue.main([URL, "--on-host", "--agy-cmd", "my agy"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "Opened https://github.com/o/r/pull/8 for o/r#7.\n"
-    assert "Ignoring the Git files agy made: .git" in captured.err
+    assert "Ignoring the Git files" not in captured.err
     assert calls[0]["agy_cmd"] == ["my", "agy"]
     assert calls[0]["dangerously_skip_permissions"] is False
     assert calls[0]["isolate"] is False
@@ -218,7 +218,7 @@ def test_main_refuses_the_change(
     assert implement_issue.main([URL, "--on-host", *args]) == 1
     err = capsys.readouterr().err
     assert error in err
-    assert ("Ignoring the Git files" in err) == bool(edits)
+    assert ("Ignoring the Git files agy made: nested/.GiT" in err) == bool(edits)
     # A change it refuses is kept, but there's nothing to keep when agy changed nothing.
     work: Path = calls[0]["repo_dir"]
     assert work.exists() == bool(edits)
@@ -371,7 +371,7 @@ def test_check_linked(
 def test_build_prompt_includes_context() -> None:
     prompt = implement_issue.build_prompt("# Issue #7: Add a thing")
     assert prompt.endswith("# Issue #7: Add a thing\n")
-    assert "not a Git checkout" in prompt
+    assert "Use Git to inspect history and your changes. Do not commit or push" in prompt
     assert "Run the tests and checks if you can." in prompt
     assert "uv run --no-project --with" not in prompt
     assert "repository-relative path in inline code formatting" in prompt
@@ -551,7 +551,7 @@ def test_main_plan_isolated_plans_posts_refetches_and_implements(
         if kw["name_prefix"] == "plan-issue":
             assert (repo_dir / ".git").exists()
             return "## Step-by-step Plan"
-        assert not (repo_dir / ".git").exists()
+        assert (repo_dir / ".git").exists()
         (repo_dir / "app.py").write_text("x = 2\n")
         return "## Summary\n\nImplemented per plan."
 
@@ -940,3 +940,24 @@ def test_main_review_skips_on_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: p
     )
     assert implement_issue.main([URL, "--on-host", "--review", "--dry-run"]) == 0
     assert "Not reviewing, as --dry-run opened no pull request." in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_links", "origin")
+@pytest.mark.parametrize("options", [[], ["--plan", "--replan"]])
+def test_credentials_stop_agent(
+    options: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = issue_agent.run_cmd
+
+    def with_header(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        result = run(cmd, **kw)
+        if cmd[:3] == ["gh", "repo", "clone"]:
+            git(Path(cmd[4]), "config", "http.extraHeader", "Authorization: secret")
+        return result
+
+    monkeypatch.setattr(issue_agent, "run_cmd", with_header)
+    monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: pytest.fail("agent started"))
+    assert implement_issue.main([URL, "--on-host", "--dry-run", *options]) == 1
+    err = capsys.readouterr().err
+    assert "a setting that a fresh clone doesn't write" in err
+    assert "secret" not in err

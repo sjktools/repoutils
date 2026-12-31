@@ -154,7 +154,15 @@ def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url:
     timeout = args.review_timeout or DEFAULT_TIMEOUT
     quiet = args.review_quiet_period or DEFAULT_QUIET_PERIOD
     deadline = monotonic() + timeout
-    initial: tuple[str, str] | None = _new_pull(repo, token, number, deadline)
+    try:
+        initial: tuple[str, str] | None = _new_pull(repo, token, number, deadline)
+    except urllib.error.HTTPError:
+        print(
+            f"Couldn't read {url}, so didn't review it. The pull request is still open; run `{review_pr.PROG}` on it "
+            "later.",
+            file=sys.stderr,
+        )
+        raise
     while True:
         outcome = wait(repo, token, number, deadline=deadline, quiet=quiet, initial=initial)
         initial = None

@@ -147,7 +147,9 @@ def test_initial_read_preserves_the_last_error(
         assert error.read() == b"details"
     assert fake.head_reads == retries + 1
     assert fake.now == sum(github.RETRY_DELAYS[:retries])
-    assert capsys.readouterr().err.count("retrying") == retries
+    err = capsys.readouterr().err
+    assert err.count("retrying") == retries
+    assert f"Couldn't read {PR_URL}, so didn't review it. The pull request is still open" in err
     assert not reviews
 
 
@@ -329,9 +331,12 @@ def test_says_the_pull_request_is_open_when_the_review_fails(
     )
 
 
-def test_refuses_a_closed_pull_request(monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]]) -> None:
+@pytest.mark.parametrize("failures", [0, 1])
+def test_refuses_a_closed_pull_request(
+    failures: int, monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]]
+) -> None:
     fake = GitHub(monkeypatch, [[run("a")]], state="closed")
-    fake.errors[1] = _error()
+    fake.errors = {i + 1: _error() for i in range(failures)}
     with pytest.raises(RuntimeError, match="is no longer open, so there's nothing to review"):
         _review()
     assert reviews == []

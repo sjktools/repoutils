@@ -959,5 +959,5 @@ def test_credentials_stop_agent(
     monkeypatch.setattr(issue_agent, "run_agent", lambda *a, **kw: pytest.fail("agent started"))
     assert implement_issue.main([URL, "--on-host", "--dry-run", *options]) == 1
     err = capsys.readouterr().err
-    assert "authentication settings" in err
+    assert "a setting that a fresh clone doesn't write" in err
     assert "secret" not in err

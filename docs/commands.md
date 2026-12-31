@@ -109,7 +109,12 @@ Every agent requires `--isolate` and either `--no-setup` or an explicit `--setup
 The prompt gives the agent the issue or pull request and its trusted comments, and nothing that they refer to, such as a parent issue, another pull request, another repository or a link.
 The prompt tells the agent to read what it needs with `gh` or by fetching it, to use `gh` only to read, and to say in the plan, the review or the description of the pull request what it couldn't read, rather than guess.
 For `plan-issue` and `implement-issue`, the agent can read the full Git history without fetching it.
-Before setup or the agent runs, both commands stop if they can't read `.git/config` or find credential settings, extra HTTP headers or signs of credentials in remote URLs.
+Before setup or the agent runs, `plan-issue`, `implement-issue` and `review-pr` each stop in these cases:
+
+- They can't read the clone's `.git/config`.
+- `.git/config` has a setting that a fresh clone doesn't write.
+- A remote URL in `.git/config` looks like it holds credentials.
+
 What the agent can read depends on where it runs:
 
 - With `--on-host`, every agent runs with the network access, the environment and the credentials of the host, `gh`'s sign-in included.

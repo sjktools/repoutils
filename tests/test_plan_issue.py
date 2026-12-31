@@ -296,6 +296,8 @@ def test_main_isolate_ensures_volume_and_passes_flag(
             (repo_dir / "uv.lock").write_text("")
             (repo_dir / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["git", "config"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout=f"{SHA_A}\n", stderr="")
 
     monkeypatch.setattr(issue_agent, "run_cmd", fake_run_cmd)

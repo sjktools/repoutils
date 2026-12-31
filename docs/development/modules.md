@@ -92,7 +92,8 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
 - `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue`, `review-pr` and `agent-self-test` share, kept apart from the commands for length.
-  Both issue commands clone the full history and use `check_git_config` to look for credentials before setup or the agent runs.
+  Both issue commands clone the full history.
+  They and `review-pr` use `check_git_config` to refuse a clone whose `.git/config` has a setting that a fresh clone doesn't write, or credentials in a remote URL, before setup or the agent runs.
   It parses issue and PR URLs, reads issues and comments, and runs the selected harness on the host or in a microsandbox VM.
   `src/repoutils/agent_harness.py` holds the `HARNESSES` table and the `--harness` option.
   The table gives each harness's names, CLI limits, prompt notes and execution hooks.

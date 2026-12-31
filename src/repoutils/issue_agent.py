@@ -273,8 +273,17 @@ def run_agent_result(
     return AgentRun(outcome, used)
 
 
+# What a fresh ``gh repo clone`` writes to .git/config (``upstream`` and ``gh-resolved`` for a fork).
+_CLONE_CORE_KEYS = frozenset(
+    {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase", "precomposeunicode", "symlinks"}
+)
+_CLONE_KEY_RE = re.compile(r"remote\.[^.]+\.(?:url|fetch|gh-resolved)|branch\..+\.(?:remote|merge)|extensions\.[^.]+")
+
+
 def check_git_config(repo_dir: Path) -> None:
-    """Reject credentials in a fresh clone before setup or the agent sees it."""
+    """Reject anything in a fresh clone's .git/config that a clone doesn't
+    write, and credentials in its remote URLs, before setup or the agent
+    sees it, raising RuntimeError without naming the setting or its value."""
     try:
         config = run_cmd(
             ["git", "config", "--file", ".git/config", "--null", "--list"],
@@ -285,12 +294,14 @@ def check_git_config(repo_dir: Path) -> None:
         # Git's diagnostics can include the offending configuration.
         raise RuntimeError("Could not verify the clone's Git configuration.") from None
 
-    for entry in config.split("\0"):
+    for entry in filter(None, config.split("\0")):
         name, _, value = entry.partition("\n")
         key = name.lower()
-        if key.startswith("credential.") or key.endswith(".extraheader"):
-            raise RuntimeError("The clone's Git configuration contains authentication settings.")
-        if key.endswith((".url", ".pushurl", ".proxy")):
+        section, _, rest = key.partition(".")
+        if not (section == "core" and rest in _CLONE_CORE_KEYS) and not _CLONE_KEY_RE.fullmatch(key):
+            # A key can hold a credential too, as in url.<url>.insteadOf.
+            raise RuntimeError("The clone's Git configuration has a setting that a fresh clone doesn't write.")
+        if key.endswith(".url"):
             # GitHub SSH remotes use git@host:path or ssh://git@host/path.
             remote = value.removeprefix("ssh://").removeprefix("git@")
             if "@" in remote or "?" in remote or "#" in remote:

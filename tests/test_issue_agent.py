@@ -598,3 +598,28 @@ def test_run_agent_isolate_uses_msb_cmd(
     assert result == "## Isolated Plan"
     assert [cmd[:2] for cmd in [*msb.created, *msb.setups, msb.execs[0][0], *msb.removed]] == [msb_cmd] * 4
     assert f"`uvx microsandbox==0.7.14 remove --force {msb.name}`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("url", ["https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r"])
+def test_check_git_config_accepts_clone_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text(f'[remote "origin"]\nurl = {url}\n', encoding="utf-8")
+    issue_agent.check_git_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        '[remote "origin"]\nurl = https://secret@github.com/o/r',
+        '[remote "origin"]\npushurl = https://user:secret@github.com/o/r',
+        '[http "https://github.com/"]\nextraHeader = AUTHORIZATION: secret',
+        "[credential]\nhelper = secret",
+        "[invalid secret",
+    ],
+)
+def test_check_git_config_redacts_errors(tmp_path: Path, config: str) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text(config, encoding="utf-8")
+    with pytest.raises(RuntimeError) as error:
+        issue_agent.check_git_config(tmp_path)
+    assert "secret" not in str(error.value)

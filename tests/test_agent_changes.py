@@ -48,17 +48,33 @@ def _plant(script_dir: Path, marker: Path) -> Path:
     return script
 
 
-def test_export_worktree_leaves_out_git(clone: Path, tmp_path: Path) -> None:
+def test_export_worktree_copies_history_independently(clone: Path, tmp_path: Path) -> None:
     (clone / "link").symlink_to("keep.txt")
+    _git(clone, "add", "link")
+    _git(clone, "commit", "-m", "second")
     work = tmp_path / "work"
     agent_changes.export_worktree(clone, work)
-    assert sorted(path.relative_to(work).as_posix() for path in work.rglob("*")) == [
-        "drop.txt",
-        "keep.txt",
-        "link",
-        "sub",
-        "sub/edit.txt",
-    ]
+    head = _git(clone, "rev-parse", "HEAD")
+    objects = Path(".git/objects")
+    for path in (clone / objects).rglob("*"):
+        if path.is_file():
+            assert not path.samefile(work / path.relative_to(clone))
+    assert _git(work, "rev-parse", "HEAD") == head
+    assert _git(work, "branch", "--show-current") == "main"
+    assert _git(work, "status", "--porcelain") == ""
+    assert "link" in _git(work, "ls-files").splitlines()
+    assert _git(work, "log", "--format=%s") == "second\nstart"
+    assert _git(work, "show", "HEAD~1:keep.txt") == "keep"
+    assert "keep" in _git(work, "blame", "keep.txt")
+    (work / "keep.txt").write_text("changed\n")
+    assert "+changed" in _git(work, "diff")
+    _git(work, "config", "test.agent", "yes")
+    _git(work, "commit", "-am", "agent")
+    assert _git(clone, "rev-parse", "HEAD") == head
+    assert _git(clone, "status", "--porcelain") == ""
+    assert "test.agent" not in _git(clone, "config", "--local", "--list")
+    agent_changes.remove_git_entries(work)
+    assert agent_changes.stage(clone / ".git", work) == [Change("keep.txt", 1, 1)]
     assert (work / "link").is_symlink()
 
 
@@ -145,7 +161,6 @@ def test_stage_commit_and_push_never_run_what_the_agent_planted(clone: Path, tmp
     (work / "sub" / "edit.txt").write_text("two\n")
     (work / "new.bin").write_bytes(b"\0\1\2")
     planted = work / ".git" / "hooks"
-    planted.mkdir(parents=True)
     (planted / "pre-commit").symlink_to(script)
     (work / ".git" / "config").write_text(f"[core]\n\tfsmonitor = {script}\n\thooksPath = {planted}\n")
     (work / "sub" / ".git").write_text(f"gitdir: {clone / '.git'}\n")
@@ -175,7 +190,6 @@ def test_stage_ignores_an_agent_git_directory_left_in_place(clone: Path, tmp_pat
     agent_changes.export_worktree(clone, work)
     marker = tmp_path / "ran"
     script = _plant(tmp_path, marker)
-    (work / ".git").mkdir()
     (work / ".git" / "config").write_text(f"[core]\n\tfsmonitor = {script}\n")
     assert agent_changes.stage(clone / ".git", work) == []
     assert not marker.exists()

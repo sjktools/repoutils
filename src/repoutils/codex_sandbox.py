@@ -158,7 +158,6 @@ def run(
     executable: str,
     model: str | None,
     effort: str | None,
-    read_only: bool,
     project_doc_max_bytes: int | None = None,
 ) -> str:
     """The VM and its repository mount enforce isolation, including read-only access."""
@@ -190,8 +189,6 @@ def run(
         cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
     if project_doc_max_bytes is not None:
         cmd.extend(["-c", f"project_doc_max_bytes={project_doc_max_bytes}"])
-    if not read_only:
-        cmd.append("--skip-git-repo-check")
     if model:
         cmd.extend(["--model", model])
     answer = codex_agent.stream([*cmd, "-"], cwd=None, env=None, source=subprocess.DEVNULL)

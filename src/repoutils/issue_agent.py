@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from repoutils import github, sandbox_volume
+from repoutils import checkout, github, sandbox_volume
 from repoutils.agent_harness import DEFAULT_HARNESS, AgentRun, AgentRunContext, CreateVm, PrepareVm, harness_spec
 from repoutils.commands import agy_sandbox
 
@@ -271,3 +271,27 @@ def run_agent_result(
             return outcome if ask_model else outcome._replace(model=None)
         used = spec.resolve_model(ctx) if ask_model and spec.resolve_model is not None else None
     return AgentRun(outcome, used)
+
+
+def check_git_config(repo_dir: Path) -> None:
+    """Reject credentials in a fresh clone before setup or the agent sees it."""
+    try:
+        config = run_cmd(
+            ["git", "config", "--file", ".git/config", "--null", "--list"],
+            cwd=repo_dir,
+            env=checkout.git_env(),
+        ).stdout
+    except (RuntimeError, OSError, UnicodeError):
+        # Git's diagnostics can include the offending configuration.
+        raise RuntimeError("Could not verify the clone's Git configuration.") from None
+
+    for entry in config.split("\0"):
+        name, _, value = entry.partition("\n")
+        key = name.lower()
+        if key.startswith("credential.") or key.endswith(".extraheader"):
+            raise RuntimeError("The clone's Git configuration contains authentication settings.")
+        if key.endswith((".url", ".pushurl", ".proxy")):
+            # GitHub SSH remotes use git@host:path or ssh://git@host/path.
+            remote = value.removeprefix("ssh://").removeprefix("git@")
+            if "@" in remote or "?" in remote or "#" in remote:
+                raise RuntimeError("The clone's Git configuration may contain credentials in a URL.")

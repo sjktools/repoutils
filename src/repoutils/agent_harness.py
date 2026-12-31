@@ -178,7 +178,6 @@ def _run_codex(ctx: AgentRunContext) -> str:
             executable=ctx.executable,
             model=ctx.model,
             effort=ctx.effort,
-            read_only=ctx.read_only,
             project_doc_max_bytes=ctx.project_doc_max_bytes,
         )
     return codex_agent.run(

@@ -92,6 +92,7 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/workflows.py` reads the workflows in `.github/workflows` for the secrets and variables they use and each job's environment, without a YAML parser.
   `secrets check-workflows` and `variables check-workflows` use it.
 - `src/repoutils/issue_agent.py` is the code that `plan-issue`, `implement-issue`, `review-pr` and `agent-self-test` share, kept apart from the commands for length.
+  Both issue commands clone the full history and use `check_git_config` to look for credentials before setup or the agent runs.
   It parses issue and PR URLs, reads issues and comments, and runs the selected harness on the host or in a microsandbox VM.
   `src/repoutils/agent_harness.py` holds the `HARNESSES` table and the `--harness` option.
   The table gives each harness's names, CLI limits, prompt notes and execution hooks.
@@ -128,9 +129,10 @@ This page describes what each module of repoutils does, for contributors and cod
 - `src/repoutils/commands/agent_self_test.py` is `agent-self-test`, which asks the agent for a fact about each target that only reading it gives, and checks the answers against what it reads itself.
 - `src/repoutils/implement_review.py` is `implement-issue --review`, which waits for the checks on the new PR with `pr_checks.settle()` and then runs `review-pr` with the same agent settings, kept apart from the command for length.
 - `src/repoutils/agent_output.py` extracts delimited Markdown sections from agy's output and rewrites local `file://` URLs into repository-relative inline code, shared by `implement-issue` and `review-pr`.
-- `src/repoutils/agent_changes.py` is how `implement-issue` brings agy's changes back, kept apart from the command for length.
-  agy works on a copy of the checkout's files without `.git`.
-  The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that agy could write.
+- `src/repoutils/agent_changes.py` is how `implement-issue` brings the agent's changes back, kept apart from the command for length.
+  The agent works on an independent copy of the prepared checkout, including `.git`.
+  The host deletes every `.git` entry from the copy when the agent finishes.
+  The host then stages that copy with the checkout's own Git directory, with hooks and `core.fsmonitor` turned off, so the host never runs Git against a `.git` that the agent could write.
   It also refuses a change over a size limit.
 - `src/repoutils/commands/variables.py` shares its table format, and most of its workings, with `secrets.py` and `secret_lists.py`.
 - `src/repoutils/release_versions.py` reads release versions (X.Y.Z) and dev versions (X.Y.Z.devN), for `downstream bump`, `check-pins` and `check-build-hooks`.

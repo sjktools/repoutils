@@ -1,12 +1,12 @@
 """Bringing an agent's changes back from the directory it worked in, for
 ``implement-issue``, kept apart from the command for length.
 
-The agent gets a copy of the checkout's files without its ``.git``, and this
+The agent gets a copy of the full checkout including its ``.git``, and this
 module runs Git on the host with the checkout's own Git directory and that
 copy as the work tree. So the host never runs Git against a ``.git`` the agent
 could write, where a planted hook, ``core.fsmonitor`` or ``core.hooksPath``
 would run on the host. Every Git command here also turns hooks and fsmonitor
-off, and ``remove_git_entries`` deletes any ``.git`` the agent made before
+off, and ``remove_git_entries`` deletes the copied Git directory and any nested ones before
 Git reads the copy.
 
 Git still reads the copy's ``.gitattributes`` and ``.gitignore``, so a filter
@@ -37,9 +37,8 @@ class Change:
 
 
 def export_worktree(checkout_dir: Path, work: Path) -> None:
-    """Copy checkout_dir's files to work (which mustn't exist yet), without
-    any ``.git``, keeping symbolic links as links."""
-    shutil.copytree(checkout_dir, work, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    """Copy the checkout with independent Git metadata, preserving symbolic links."""
+    shutil.copytree(checkout_dir, work, symlinks=True)
 
 
 def remove_git_entries(work: Path) -> list[str]:

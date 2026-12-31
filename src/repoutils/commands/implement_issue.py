@@ -142,7 +142,7 @@ def build_prompt(
         f"2. Study the issue description, all comments, and the relevant parts of the codebase.{github_note}\n"
         "3. Implement the issue by editing the files in the current working directory, adding or "
         f"updating tests and documentation as `AGENTS.md` asks. {check_step}\n"
-        "4. The directory is not a Git checkout. Do not create one, and do not commit or push: "
+        "4. Use Git to inspect history and your changes. Do not commit or push: "
         "the changes are committed for you once you finish.\n"
         f"5. End with a Markdown summary of the change, written to be the body of the pull request, "
         f"preceded by a line containing only `{PR_DESCRIPTION_START}` and followed by a line containing "
@@ -267,11 +267,12 @@ def _run(args: argparse.Namespace) -> int:
     try:
         print(f"Cloning {repo} into {checkout_dir}...", file=sys.stderr)
         issue_agent.run_cmd(
-            ["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir), "--", "--depth", "1"],
+            ["gh", "repo", "clone", f"github.com/{repo}", str(checkout_dir)],
             env=checkout.git_env(),
         )
         base = pull_request.prepare(checkout_dir, branch)
         agent_changes.export_worktree(checkout_dir, work)
+        issue_agent.check_git_config(work)
 
         setup = agy_sandbox.setup_steps(args, work)
         memory = agy_sandbox.memory(args.memory, work) if args.isolate else agy_sandbox.DEFAULT_MEMORY
@@ -305,7 +306,8 @@ def _run(args: argparse.Namespace) -> int:
             github_token=github_token,
         )
 
-        if removed := agent_changes.remove_git_entries(work):
+        removed = [path for path in agent_changes.remove_git_entries(work) if path != ".git"]
+        if removed:
             print(f"Ignoring the Git files {agent} made: {', '.join(removed)}", file=sys.stderr)
         git_dir = checkout_dir / ".git"
         changes = agent_changes.stage(git_dir, work)

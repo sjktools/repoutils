@@ -121,8 +121,9 @@ def test_main_dry_run_and_post(
         == 0
     )
     assert capsys.readouterr().out.strip() == "## My Plan"
-    assert clone_cmds[0][:4] == ["gh", "repo", "clone", "github.com/o/r"]
-    assert clone_cmds[1] == ["git", "rev-parse", "HEAD"]
+    assert clone_cmds[0] == ["gh", "repo", "clone", "github.com/o/r", clone_cmds[0][4]]
+    assert clone_cmds[1][:2] == ["git", "config"]
+    assert clone_cmds[2] == ["git", "rev-parse", "HEAD"]
     assert agy_calls[-1]["agy_cmd"] == ["msb", "run", "img", "--", "agy"]
     assert agy_calls[-1]["sandbox"] is True
     assert agy_calls[-1]["dangerously_skip_permissions"] is True

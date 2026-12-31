@@ -188,7 +188,7 @@ def test_vm_recreation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
             assert execute[-3:] == ["--model", "example", "-"]
         else:
             assert "--model" not in execute
-        assert ("--skip-git-repo-check" in execute) == (mode == "")
+        assert "--skip-git-repo-check" not in execute
         assert remove == ["remove", "--force", "--quiet", name]
     assert len(names) == 2
     err = capsys.readouterr().err

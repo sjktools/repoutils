@@ -1,6 +1,9 @@
 """Tests for repoutils.implement_review."""
 
 import argparse
+import urllib.error
+from email.message import Message
+from io import BytesIO
 from typing import Any
 
 import pytest
@@ -43,6 +46,7 @@ class GitHub:
         bases: list[str] | None = None,
     ) -> None:
         self.now = 0.0
+        self.errors: dict[int, urllib.error.HTTPError] = {}
         self.polls = polls
         self.heads = heads or ["c"]
         self.state = state
@@ -52,6 +56,7 @@ class GitHub:
         self.reads = 0
         self.head_reads = 0
         self.shas: list[str] = []
+        monkeypatch.setattr(implement_review, "sleep", self.sleep)
         monkeypatch.setattr(pr_checks, "sleep", self.sleep)
         monkeypatch.setattr(pr_checks, "monotonic", lambda: self.now)
         monkeypatch.setattr(implement_review, "monotonic", lambda: self.now)
@@ -71,6 +76,8 @@ class GitHub:
             sha = self.heads[min(self.head_reads, len(self.heads) - 1)]
             base = self.bases[min(self.head_reads, len(self.bases) - 1)]
             self.head_reads += 1
+            if self.head_reads in self.errors:
+                raise self.errors[self.head_reads]
             return {"state": self.state, "html_url": PR_URL, "head": {"sha": sha}, "base": {"ref": base}}
         if "/check-runs?" in url:
             self.shas.append(url.split("/commits/")[1].split("/")[0])
@@ -95,6 +102,72 @@ def reviews(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 def _review(*argv: str) -> int:
     return implement_review.review(_args("--on-host", "--review", *argv), "o/r", "tok", number=8, url=PR_URL)
+
+
+def _error(code: int = 404) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(PULLS, code, "Error", Message(), BytesIO(b"details"))
+
+
+@pytest.mark.parametrize("failures", [0, 1, len(github.RETRY_DELAYS)])
+def test_retries_only_until_the_new_pull_is_visible(
+    failures: int, monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = GitHub(monkeypatch, [[]])
+    fake.errors = {i + 1: _error() for i in range(failures)}
+    assert _review() == 0
+    delays = github.RETRY_DELAYS[:failures]
+    assert fake.now == sum(delays) + implement_review.DEFAULT_QUIET_PERIOD
+    assert fake.head_reads == failures + 1 + fake.reads
+    assert all(error.closed for error in fake.errors.values())
+    assert [line for line in capsys.readouterr().err.splitlines() if "retrying" in line] == [
+        f"Reading o/r#8 returned 404, retrying in {delay:g} seconds." for delay in delays
+    ]
+    assert len(reviews) == 1
+    assert reviews[0][-2:] == ["--expect-head", "c"]
+
+
+@pytest.mark.parametrize(
+    ("code", "timeout", "retries"),
+    [(404, 100, len(github.RETRY_DELAYS)), (404, 7, 1), (404, 1, 0), (403, 100, 0)],
+)
+def test_initial_read_preserves_the_last_error(
+    code: int,
+    timeout: int,
+    retries: int,
+    monkeypatch: pytest.MonkeyPatch,
+    reviews: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = GitHub(monkeypatch, [[]])
+    fake.errors = {i + 1: _error(code) for i in range(retries + 1)}
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        _review("--review-timeout", str(timeout))
+    assert raised.value is fake.errors[retries + 1]
+    with raised.value as error:
+        assert error.read() == b"details"
+    assert fake.head_reads == retries + 1
+    assert fake.now == sum(github.RETRY_DELAYS[:retries])
+    assert capsys.readouterr().err.count("retrying") == retries
+    assert not reviews
+
+
+def test_does_not_retry_a_later_404(monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]]) -> None:
+    fake = GitHub(monkeypatch, [[]])
+    fake.errors[2] = _error()
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        _review()
+    assert raised.value is fake.errors[2]
+    raised.value.close()
+    assert fake.head_reads == 2
+    assert not reviews
+
+
+def test_initial_retry_counts_against_check_timeout(monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]]) -> None:
+    fake = GitHub(monkeypatch, [[]])
+    fake.errors[1] = _error()
+    assert _review("--review-timeout", "61") == 1
+    assert fake.now == 61
+    assert not reviews
 
 
 def test_review_argv_forwards_the_agent_settings() -> None:
@@ -257,7 +330,8 @@ def test_says_the_pull_request_is_open_when_the_review_fails(
 
 
 def test_refuses_a_closed_pull_request(monkeypatch: pytest.MonkeyPatch, reviews: list[list[str]]) -> None:
-    GitHub(monkeypatch, [[run("a")]], state="closed")
+    fake = GitHub(monkeypatch, [[run("a")]], state="closed")
+    fake.errors[1] = _error()
     with pytest.raises(RuntimeError, match="is no longer open, so there's nothing to review"):
         _review()
     assert reviews == []

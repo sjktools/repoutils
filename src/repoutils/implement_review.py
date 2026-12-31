@@ -5,7 +5,8 @@ command for length. Stdlib-only, like every repoutils module."""
 
 import argparse
 import sys
-from time import monotonic
+import urllib.error
+from time import monotonic, sleep
 
 from repoutils import dependabot_merge, github, pr_checks
 from repoutils.commands import review_pr
@@ -85,8 +86,29 @@ def _pull(repo: str, token: str, number: int) -> tuple[str, str]:
     return str(pull["head"]["sha"]), str(pull["base"]["ref"])
 
 
+def _new_pull(repo: str, token: str, number: int, deadline: float) -> tuple[str, str]:
+    """GitHub may return 404 briefly after we open the pull request."""
+    for delay in github.RETRY_DELAYS:
+        try:
+            return _pull(repo, token, number)
+        except urllib.error.HTTPError as e:
+            if e.code != 404 or monotonic() + delay >= deadline:
+                raise
+            github.close_error(e)
+            print(f"Reading {repo}#{number} returned 404, retrying in {delay:g} seconds.", file=sys.stderr)
+            sleep(delay)
+    return _pull(repo, token, number)
+
+
 def wait(
-    repo: str, token: str, number: int, *, deadline: float, quiet: float, interval: float = POLL
+    repo: str,
+    token: str,
+    number: int,
+    *,
+    deadline: float,
+    quiet: float,
+    interval: float = POLL,
+    initial: tuple[str, str] | None = None,
 ) -> pr_checks.Outcome:
     """The checks on pull request number once they've all finished, whether
     they passed, failed or were skipped, or what it was still waiting for at
@@ -94,7 +116,7 @@ def wait(
     branch's rulesets require, and allows a pull request that gets no checks.
     If the head or the base branch changes, it waits for the new head, or the
     new base branch's checks, instead, unless the deadline has passed."""
-    sha, base = _pull(repo, token, number)
+    sha, base = initial or _pull(repo, token, number)
 
     def head() -> str:
         now, now_base = _pull(repo, token, number)
@@ -132,8 +154,10 @@ def review(args: argparse.Namespace, repo: str, token: str, *, number: int, url:
     timeout = args.review_timeout or DEFAULT_TIMEOUT
     quiet = args.review_quiet_period or DEFAULT_QUIET_PERIOD
     deadline = monotonic() + timeout
+    initial: tuple[str, str] | None = _new_pull(repo, token, number, deadline)
     while True:
-        outcome = wait(repo, token, number, deadline=deadline, quiet=quiet)
+        outcome = wait(repo, token, number, deadline=deadline, quiet=quiet, initial=initial)
+        initial = None
         if outcome.timed_out:
             print(
                 f"Gave up after {timeout:g} seconds waiting for {', '.join(outcome.waiting)} on {url} at "

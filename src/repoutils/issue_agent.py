@@ -273,11 +273,14 @@ def run_agent_result(
     return AgentRun(outcome, used)
 
 
-# What a fresh ``gh repo clone`` writes to .git/config (``upstream`` and ``gh-resolved`` for a fork).
+# What a fresh ``gh repo clone`` writes to .git/config: ``upstream`` and ``gh-resolved`` for a fork,
+# ``branch.<name>.rebase`` with ``branch.autoSetupRebase``, and a dotted remote name from ``clone.defaultRemoteName``.
 _CLONE_CORE_KEYS = frozenset(
     {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase", "precomposeunicode", "symlinks"}
 )
-_CLONE_KEY_RE = re.compile(r"remote\.[^.]+\.(?:url|fetch|gh-resolved)|branch\..+\.(?:remote|merge)|extensions\.[^.]+")
+_CLONE_KEY_RE = re.compile(
+    r"remote\..+\.(?:url|fetch|gh-resolved)|branch\..+\.(?:remote|merge|rebase)|extensions\.[^.]+"
+)
 
 
 def check_git_config(repo_dir: Path) -> None:

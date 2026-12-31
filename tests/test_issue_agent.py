@@ -615,7 +615,9 @@ def test_check_git_config_accepts_a_fork_clone(tmp_path: Path) -> None:
         '[remote "origin"]\nurl = https://github.com/me/r\nfetch = +refs/heads/*:refs/remotes/origin/*\n'
         '[branch "release/1.2"]\nremote = origin\nmerge = refs/heads/release/1.2\n'
         '[remote "upstream"]\nurl = https://github.com/o/r\nfetch = +refs/heads/*:refs/remotes/upstream/*\n'
-        "gh-resolved = base\n",
+        "gh-resolved = base\n"
+        '[remote "company.origin"]\nurl = https://github.com/o/r\nfetch = +refs/heads/*:refs/remotes/company.origin/*\n'
+        '[branch "main"]\nremote = company.origin\nmerge = refs/heads/main\nrebase = true\n',
         encoding="utf-8",
     )
     issue_agent.check_git_config(tmp_path)

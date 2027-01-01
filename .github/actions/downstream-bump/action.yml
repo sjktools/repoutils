@@ -92,7 +92,7 @@ runs:
       run: |
         python3 -m repoutils downstream bump --version "$VERSION" --directory "$DIRECTORY" \
           ${PACKAGE:+--package "$PACKAGE"} ${COMMIT:+--commit "$COMMIT"}
-        # The push job checks the downstream hasn't moved on from this commit.
+        # The commit the lock files are from, which the push job passes to `bump --lock-commit`.
         mkdir "$RUNNER_TEMP/downstream-bump"
         git -C "$DIRECTORY" rev-parse HEAD > "$RUNNER_TEMP/downstream-bump/commit"
         if [ -f "$DIRECTORY/uv.lock" ]; then

@@ -21,7 +21,11 @@ A downstream project needs no workflow of its own, but it must use `uv`.
 - The `push` job runs the `downstream-push` action once for each downstream project, in an environment that only the default branch can deploy to.
   The action checks out the downstream project with a token from that environment, and runs `downstream bump --pr --lock-file <file> --actions-lock-file <file>`.
   The command copies `uv.lock` and `actions.lock` from the artifact as data, and checks `actions.lock` with `gh actions-lock --verify`.
-  The action fails if the default branch of the downstream project changed after the `bump` job.
+  It also passes `--lock-commit <commit>`, the commit that the `bump` job checked out.
+  The default branch of the downstream project may have changed after the `bump` job.
+  Then the command does nothing if the branch already has the bump, or a pull request for the version is open.
+  Otherwise it opens the pull request from that commit, behind the default branch, for a later run to rebuild.
+  So a re-run of the workflow opens no second pull request, and fails no `push` job whose pull request is open or merged.
 - The `finish` job runs the `downstream-finish` action once for each downstream project, in the same environment as the `push` job.
   The action runs `downstream finish`, which waits for the checks on the pull request, and re-runs failed jobs once.
   For a release, it leaves the pull request open for review, and the job fails if any check still fails.

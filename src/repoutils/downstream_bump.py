@@ -6,7 +6,10 @@ rebuild or leave one, `_apply` changes the files and puts them back if
 anything fails, and `_body` writes the pull request's description."""
 
 import os
+import re
+import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +21,7 @@ from repoutils import (
     downstream_pins,
     downstream_prs,
     downstream_sources,
+    github,
     markdown_actions,
     pull_request,
     pypi_provenance,
@@ -60,6 +64,8 @@ class _OpenBumps:
     kept: list[downstream_prs.Bump] = field(default_factory=list[downstream_prs.Bump])
     rebuilding: downstream_prs.Bump | None = None
     closing: list[int] = field(default_factory=list[int])
+    # The earlier commit of the base branch that a new pull request starts from, if any.
+    started_from: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,6 +91,7 @@ def bump(
     commit: str | None = None,
     just: str = "just",
     upstream_root: Path = Path(),
+    lock_commit: str | None = None,
 ) -> int:
     """Move directory's pins of package to version, and re-lock its uv.lock,
     or copy lock_file over it if given. Move its uses of upstream's actions to
@@ -100,59 +107,96 @@ def bump(
     For a release, a pin at an upstream commit moves to the release if its
     tag contains the commit, which the upstream's checkout at upstream_root,
     with its full history, tells: a `uses:` at a full commit hash moves to
-    the tag, and a Git or TestPyPI source of package goes."""
+    the tag, and a Git or TestPyPI source of package goes.
+
+    lock_commit, with pr, is the commit of directory's branch that lock_file
+    and actions_lock_file were made at. If the branch has moved on from it,
+    bump still does nothing if the branch already has the bump, or an open
+    pull request already bumps to version, but leaves one that is behind its
+    base as it is, rather than rebuild it. Otherwise it opens the new pull
+    request from lock_commit, behind its base, for a later bump to rebuild."""
     plan = _plan(directory, package, version, upstream, commit, upstream_root)
     if plan is None:
         return 0
-    new_lock = _new_lock(directory, package, version, lock_file)
-    new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
+    if lock_commit is not None and not pr:
+        raise RuntimeError("A lock commit needs --pr")
+    moved = _moved(directory, lock_commit)
+    new_lock: bytes | None = None
+    new_actions_lock: bytes | None = None
+    if not moved:
+        new_lock = _new_lock(directory, package, version, lock_file)
+        new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
     files = pypi_provenance.check(package, version, upstream, plan.index)
     print(f"{plan.index_name}'s provenance names {upstream} as the publisher of {', '.join(files)}")
 
     bumps = _OpenBumps(downstream_prs.branch_name(package, version))
     if pr:
-        done = _open_bumps(directory, repo, token, package, version, upstream, marker, plan.dev, bumps)
+        done = _open_bumps(directory, repo, token, package, version, upstream, marker, plan.dev, bumps, moved=moved)
         if done is not None:
             return done
+    # Where the checkout's branch was, for it to go back to if it moves to lock_commit.
+    tip = pull_request.git(directory, "rev-parse", "HEAD") if moved else ""
+    try:
+        if moved:
+            # _moved gives False unless lock_commit is set.
+            assert lock_commit is not None
+            _go_back(directory, repo, token, bumps.base, lock_commit)
+            bumps.started_from = lock_commit
+            # The files the new pull request changes are lock_commit's.
+            plan = _plan(directory, package, version, upstream, commit, upstream_root)
+            if plan is None:
+                return 0
+            new_lock = _new_lock(directory, package, version, lock_file)
+            new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
+        if lock_commit is not None:
+            # Re-locking here would run the downstream's build backends alongside the token.
+            for given, name in ((lock_file, "uv.lock"), (actions_lock_file, ACTIONS_LOCK.as_posix())):
+                if given is None and (directory / name).is_file():
+                    raise RuntimeError(f"{lock_commit} has {name}, but no lock file for it was given, so it stops here")
 
-    applied = _apply(directory, package, version, plan, new_lock, new_actions_lock, str(actions_lock_file), pr, just)
-    what, change = _describe(plan, package, version)
-    print(f"Bumped {what} {change} in {', '.join(applied.names)}")
-    for problem in applied.justfile.remaining:
-        print(f"Left in the justfile: {problem}", file=sys.stderr)
-    if not pr:
-        return 0
-
-    title = f"Bump {package} to {version}"
-    message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
-    body = _body(plan, package, version, upstream, marker, change, applied.justfile, bumps)
-
-    def follow_up(number: int) -> int:
-        return downstream_prs.follow_up(
-            directory, repo, token, bumps.earlier, bumps.kept, number, package, version, marker
+        applied = _apply(
+            directory, package, version, plan, new_lock, new_actions_lock, str(actions_lock_file), pr, just
         )
+        what, change = _describe(plan, package, version)
+        print(f"Bumped {what} {change} in {', '.join(applied.names)}")
+        for problem in applied.justfile.remaining:
+            print(f"Left in the justfile: {problem}", file=sys.stderr)
+        if not pr:
+            return 0
 
-    if bumps.rebuilding is not None:
-        downstream_prs.rebuild(
-            directory, repo, token, bumps.rebuilding, paths=applied.names, title=title, message=message, body=body
+        title = f"Bump {package} to {version}"
+        message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
+        body = _body(plan, package, version, upstream, marker, change, applied.justfile, bumps)
+
+        def follow_up(number: int) -> int:
+            return downstream_prs.follow_up(
+                directory, repo, token, bumps.earlier, bumps.kept, number, package, version, marker
+            )
+
+        if bumps.rebuilding is not None:
+            downstream_prs.rebuild(
+                directory, repo, token, bumps.rebuilding, paths=applied.names, title=title, message=message, body=body
+            )
+            print(f"Rebuilt {bumps.rebuilding.url}")
+            return follow_up(bumps.rebuilding.number)
+        url = pull_request.submit(
+            directory,
+            repo,
+            token,
+            branch=bumps.branch,
+            base=bumps.base,
+            paths=applied.names,
+            title=title,
+            message=message,
+            pr_title=TEST_TITLE if plan.dev else None,
+            draft=plan.dev,
+            body=body,
         )
-        print(f"Rebuilt {bumps.rebuilding.url}")
-        return follow_up(bumps.rebuilding.number)
-    url = pull_request.submit(
-        directory,
-        repo,
-        token,
-        branch=bumps.branch,
-        base=bumps.base,
-        paths=applied.names,
-        title=title,
-        message=message,
-        pr_title=TEST_TITLE if plan.dev else None,
-        draft=plan.dev,
-        body=body,
-    )
-    print(f"Opened {url}")
-    return follow_up(int(url.rsplit("/", 1)[1]))
+        print(f"Opened {url}")
+        return follow_up(int(url.rsplit("/", 1)[1]))
+    finally:
+        if moved and pull_request.git(directory, "branch", "--show-current") == bumps.base:
+            pull_request.git(directory, "reset", "--hard", "--quiet", tip)
 
 
 def _plan(
@@ -179,6 +223,38 @@ def _plan(
         )
         return None
     return _Plan(ref, dev, index, index_name, moving, sourcing, unsourcing, using, md_using)
+
+
+def _moved(directory: Path, lock_commit: str | None) -> bool:
+    """Whether directory's checkout has moved on from lock_commit, if given,
+    raising RuntimeError if it isn't a full commit hash."""
+    if lock_commit is None:
+        return False
+    # It's data from a job that ran the downstream's code.
+    if not re.fullmatch(r"[0-9a-f]{40}", lock_commit):
+        raise RuntimeError(f"The lock commit {lock_commit!r} isn't a full commit hash")
+    return pull_request.git(directory, "rev-parse", "HEAD") != lock_commit
+
+
+def _go_back(directory: Path, repo: str, token: str, base: str, lock_commit: str) -> None:
+    """Reset directory's base branch to lock_commit, an earlier commit of
+    base on GitHub, fetching it if the checkout lacks it, and raising
+    RuntimeError if base on GitHub doesn't contain it."""
+    quoted = urllib.parse.quote(base, safe="")
+    compared: dict[str, object] = github.request(
+        "GET", f"{github.API_URL}/repos/{repo}/compare/{lock_commit}...{quoted}", token
+    )
+    if compared["behind_by"] != 0:
+        raise RuntimeError(
+            f"{base} on GitHub doesn't contain {lock_commit}, which the lock files are from, so run the bump again"
+        )
+    try:
+        pull_request.git(directory, "cat-file", "-e", f"{lock_commit}^{{commit}}")
+    except subprocess.CalledProcessError:
+        # The checkout may be shallow, as actions/checkout's is.
+        pull_request.git(directory, "fetch", "--quiet", "--no-tags", "--depth=1", pull_request.REMOTE, lock_commit)
+    pull_request.git(directory, "reset", "--hard", "--quiet", lock_commit)
+    print(f"{base} has moved on from {lock_commit}, which the lock files are from, so the pull request starts from it")
 
 
 def _new_lock(directory: Path, package: str, version: str, lock_file: Path | None) -> bytes | None:
@@ -218,10 +294,14 @@ def _open_bumps(
     marker: str,
     dev: bool,
     bumps: _OpenBumps,
+    *,
+    moved: bool = False,
 ) -> int | None:
     """Fill in bumps from repo's open bump pull requests, and prepare directory's
     branch for this bump's. Returns the exit code if there's nothing more to do,
-    as an open pull request already bumps to version or a newer one, else None."""
+    as an open pull request already bumps to version or a newer one, else None.
+    If moved, as the lock files are from an earlier commit than the checkout's,
+    a pull request for version that is behind its base stays as it is."""
     key = release_versions.release_key(version)
     found = downstream_prs.open_bumps(repo, token, package, version, marker)
     if newer := [b for b in found if release_versions.release_key(b.version) > key]:
@@ -264,6 +344,12 @@ def _open_bumps(
             f"and is behind {current.base}, but has other commits, so it stays as it is"
         )
         return downstream_prs.report_stale(repo, token, current, version, marker) | finish(current.number, current.url)
+    if moved:
+        print(
+            f"Pull request {current.url} already bumps {package} to {version}, and is behind {current.base}, "
+            "but the lock files are from an earlier commit, so it stays as it is: run the bump again to rebuild it"
+        )
+        return finish(current.number, current.url)
     base = pull_request.prepare(directory, current.branch, allow_existing=True)
     # Else the rebuilt branch would still be behind its base.
     if (at := pull_request.git(directory, "rev-parse", "HEAD")) != tip:
@@ -423,6 +509,7 @@ def _body(
         for note in [
             *downstream_justfile.pr_notes(justfile),
             *downstream_prs.body_notes(package, upstream, bumps.kept, bumps.closing),
+            *_started_note(bumps),
         ]
     )
     # What the bump moved, if not the pins.
@@ -438,6 +525,17 @@ def _body(
         f"{notes}"
         f"Opened by `repoutils downstream bump --pr`{run}."
     )
+
+
+def _started_note(bumps: _OpenBumps) -> list[str]:
+    """The note that a pull request starts from an earlier commit of its base, if it does."""
+    if not bumps.started_from:
+        return []
+    return [
+        f"This pull request starts from {bumps.started_from}, as `{bumps.base}` moved on while the bump ran, "
+        f"so it's behind `{bumps.base}`. Running the bump again rebuilds it from `{bumps.base}`, "
+        "unless someone has pushed to it."
+    ]
 
 
 def _stale_markdown(directory: Path, upstream: str, version: str, ref: str) -> list[markdown_actions.Reference]:

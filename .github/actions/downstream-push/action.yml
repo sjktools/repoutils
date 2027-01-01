@@ -80,11 +80,13 @@ runs:
         token: ${{ inputs.token }}
         persist-credentials: true
 
-    # The bump job re-locked the downstream as it was at that commit.
-    - name: Check the downstream hasn't moved on
+    # The bump job re-locked the downstream as it was at that commit. If the
+    # downstream has moved on since, `bump --pr --lock-commit` does nothing if
+    # it already has the bump or an open pull request for it, and otherwise
+    # opens the pull request from that commit.
+    - name: Read the bump job's commit
+      id: commit
       shell: bash
-      env:
-        DIRECTORY: ${{ inputs.path }}
       run: |
         commit=$(cat "$RUNNER_TEMP/downstream-bump/commit")
         # It's data from a job that ran the downstream's code.
@@ -92,10 +94,7 @@ runs:
           echo "::error::The bump job's commit file doesn't hold a commit."
           exit 1
         fi
-        if [ "$(git -C "$DIRECTORY" rev-parse HEAD)" != "$commit" ]; then
-          echo "::error::The downstream has moved on from $commit, so run the workflow again."
-          exit 1
-        fi
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
     # Keep just-version in step with the justfile's minimum-version.
     - name: Install just
@@ -117,6 +116,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GITHUB_TOKEN: ${{ inputs.token }}
         COMMIT: ${{ inputs.commit }}
+        LOCK_COMMIT: ${{ steps.commit.outputs.commit }}
         PACKAGE: ${{ inputs.package }}
         REPOSITORY: ${{ inputs.repository }}
         VERSION: ${{ inputs.version }}
@@ -125,20 +125,17 @@ runs:
       run: |
         git -C "$DIRECTORY" config user.name "github-actions[bot]"
         git -C "$DIRECTORY" config user.email "github-actions[bot]@users.noreply.github.com"
+        # With --lock-commit, bump fails rather than re-lock if the commit it
+        # bumps has a uv.lock or actions.lock that the artifact lacks, as
+        # re-locking here would run the downstream's build backends alongside
+        # the token. It checks actions.lock with gh actions-lock --verify
+        # before it commits it.
         lock=()
         if [ -f "$RUNNER_TEMP/downstream-bump/uv.lock" ]; then
           lock=(--lock-file "$RUNNER_TEMP/downstream-bump/uv.lock")
-        elif [ -f "$DIRECTORY/uv.lock" ]; then
-          # Re-locking here would run the downstream's build backends alongside the token.
-          echo "::error::The bump job's artifact has no uv.lock, but the downstream has one, so this job won't re-lock it."
-          exit 1
         fi
-        # bump --pr checks it with gh actions-lock --verify before it commits it.
         if [ -f "$RUNNER_TEMP/downstream-bump/actions.lock" ]; then
           lock+=(--actions-lock-file "$RUNNER_TEMP/downstream-bump/actions.lock")
-        elif [ -f "$DIRECTORY/.github/workflows/actions.lock" ]; then
-          echo "::error::The bump job's artifact has no actions.lock, but the downstream has one."
-          exit 1
         fi
         python3 -m repoutils downstream bump --pr --repo "$REPOSITORY" --version "$VERSION" \
-          --directory "$DIRECTORY" ${PACKAGE:+--package "$PACKAGE"} ${COMMIT:+--commit "$COMMIT"} "${lock[@]}"
+          --directory "$DIRECTORY" --lock-commit "$LOCK_COMMIT" ${PACKAGE:+--package "$PACKAGE"} ${COMMIT:+--commit "$COMMIT"} "${lock[@]}"

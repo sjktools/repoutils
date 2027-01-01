@@ -34,6 +34,11 @@ If `gh actions-lock --verify` then fails, it relocks with `gh actions-lock --rel
 The bump fails if the relock moves an action already in the old lock to another commit, as relocking can advance floating refs.
 The `push` job opens the PR with the `DOWNSTREAM_TOKEN` secret, and takes `uv.lock` and `actions.lock` from the `bump` job as data.
 It moves the `uses:` again itself.
+It passes `--lock-commit`, the commit that the `bump` job checked out, in case the downstream's default branch has moved on since.
+Then it skips a downstream that already has the bump or an open PR for it.
+Otherwise it opens the PR from the `bump` job's commit, behind its base.
+A re-run of one failed `bump` job re-runs every `push` job, as they need the whole `bump` matrix.
+Without `--lock-commit`, the other push jobs would fail.
 Before it commits `actions.lock`, it checks the file with `gh actions-lock --verify`, and checks that no other action's commit changed.
 That secret lives in the main-only `downstream` environment, and needs Contents and Pull requests write on each downstream.
 It also needs Workflows write on each downstream where the PR changes a file in `.github/workflows`, such as a workflow or `actions.lock` that uses repoutils' actions.

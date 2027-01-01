@@ -80,11 +80,13 @@ runs:
         token: ${{ inputs.token }}
         persist-credentials: true
 
-    # The bump job re-locked the downstream as it was at that commit.
-    - name: Check the downstream hasn't moved on
+    # The bump job re-locked the downstream as it was at that commit. If the
+    # downstream has moved on since, `bump --pr --lock-commit` does nothing if
+    # it already has the bump or an open pull request for it, and otherwise
+    # opens the pull request from that commit.
+    - name: Read the bump job's commit
+      id: commit
       shell: bash
-      env:
-        DIRECTORY: ${{ inputs.path }}
       run: |
         commit=$(cat "$RUNNER_TEMP/downstream-bump/commit")
         # It's data from a job that ran the downstream's code.
@@ -92,10 +94,7 @@ runs:
           echo "::error::The bump job's commit file doesn't hold a commit."
           exit 1
         fi
-        if [ "$(git -C "$DIRECTORY" rev-parse HEAD)" != "$commit" ]; then
-          echo "::error::The downstream has moved on from $commit, so run the workflow again."
-          exit 1
-        fi
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
     # Keep just-version in step with the justfile's minimum-version.
     - name: Install just
@@ -117,6 +116,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GITHUB_TOKEN: ${{ inputs.token }}
         COMMIT: ${{ inputs.commit }}
+        LOCK_COMMIT: ${{ steps.commit.outputs.commit }}
         PACKAGE: ${{ inputs.package }}
         REPOSITORY: ${{ inputs.repository }}
         VERSION: ${{ inputs.version }}
@@ -141,4 +141,4 @@ runs:
           exit 1
         fi
         python3 -m repoutils downstream bump --pr --repo "$REPOSITORY" --version "$VERSION" \
-          --directory "$DIRECTORY" ${PACKAGE:+--package "$PACKAGE"} ${COMMIT:+--commit "$COMMIT"} "${lock[@]}"
+          --directory "$DIRECTORY" --lock-commit "$LOCK_COMMIT" ${PACKAGE:+--package "$PACKAGE"} ${COMMIT:+--commit "$COMMIT"} "${lock[@]}"

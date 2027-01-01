@@ -134,61 +134,69 @@ def bump(
         done = _open_bumps(directory, repo, token, package, version, upstream, marker, plan.dev, bumps, moved=moved)
         if done is not None:
             return done
-    if moved:
-        # _moved gives False unless lock_commit is set.
-        assert lock_commit is not None
-        _go_back(directory, repo, token, bumps.base, lock_commit)
-        bumps.started_from = lock_commit
-        # The files the new pull request changes are lock_commit's.
-        plan = _plan(directory, package, version, upstream, commit, upstream_root)
-        if plan is None:
+    # Where the checkout's branch was, for it to go back to if it moves to lock_commit.
+    tip = pull_request.git(directory, "rev-parse", "HEAD") if moved else ""
+    try:
+        if moved:
+            # _moved gives False unless lock_commit is set.
+            assert lock_commit is not None
+            _go_back(directory, repo, token, bumps.base, lock_commit)
+            bumps.started_from = lock_commit
+            # The files the new pull request changes are lock_commit's.
+            plan = _plan(directory, package, version, upstream, commit, upstream_root)
+            if plan is None:
+                return 0
+            new_lock = _new_lock(directory, package, version, lock_file)
+            new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
+        if lock_commit is not None:
+            # Re-locking here would run the downstream's build backends alongside the token.
+            for given, name in ((lock_file, "uv.lock"), (actions_lock_file, ACTIONS_LOCK.as_posix())):
+                if given is None and (directory / name).is_file():
+                    raise RuntimeError(f"{lock_commit} has {name}, but no lock file for it was given, so it stops here")
+
+        applied = _apply(
+            directory, package, version, plan, new_lock, new_actions_lock, str(actions_lock_file), pr, just
+        )
+        what, change = _describe(plan, package, version)
+        print(f"Bumped {what} {change} in {', '.join(applied.names)}")
+        for problem in applied.justfile.remaining:
+            print(f"Left in the justfile: {problem}", file=sys.stderr)
+        if not pr:
             return 0
-        # The push job checked only the tip for these, and re-locking here would run
-        # the downstream's build backends alongside its token.
-        for given, name in ((lock_file, "uv.lock"), (actions_lock_file, ACTIONS_LOCK.as_posix())):
-            if given is None and (directory / name).is_file():
-                raise RuntimeError(f"{lock_commit} has {name}, but no lock file for it was given, so it stops here")
-        new_lock = _new_lock(directory, package, version, lock_file)
-        new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
 
-    applied = _apply(directory, package, version, plan, new_lock, new_actions_lock, str(actions_lock_file), pr, just)
-    what, change = _describe(plan, package, version)
-    print(f"Bumped {what} {change} in {', '.join(applied.names)}")
-    for problem in applied.justfile.remaining:
-        print(f"Left in the justfile: {problem}", file=sys.stderr)
-    if not pr:
-        return 0
+        title = f"Bump {package} to {version}"
+        message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
+        body = _body(plan, package, version, upstream, marker, change, applied.justfile, bumps)
 
-    title = f"Bump {package} to {version}"
-    message = f"Bumps {what} {change}.\n\n{downstream_prs.TRAILER}"
-    body = _body(plan, package, version, upstream, marker, change, applied.justfile, bumps)
+        def follow_up(number: int) -> int:
+            return downstream_prs.follow_up(
+                directory, repo, token, bumps.earlier, bumps.kept, number, package, version, marker
+            )
 
-    def follow_up(number: int) -> int:
-        return downstream_prs.follow_up(
-            directory, repo, token, bumps.earlier, bumps.kept, number, package, version, marker
+        if bumps.rebuilding is not None:
+            downstream_prs.rebuild(
+                directory, repo, token, bumps.rebuilding, paths=applied.names, title=title, message=message, body=body
+            )
+            print(f"Rebuilt {bumps.rebuilding.url}")
+            return follow_up(bumps.rebuilding.number)
+        url = pull_request.submit(
+            directory,
+            repo,
+            token,
+            branch=bumps.branch,
+            base=bumps.base,
+            paths=applied.names,
+            title=title,
+            message=message,
+            pr_title=TEST_TITLE if plan.dev else None,
+            draft=plan.dev,
+            body=body,
         )
-
-    if bumps.rebuilding is not None:
-        downstream_prs.rebuild(
-            directory, repo, token, bumps.rebuilding, paths=applied.names, title=title, message=message, body=body
-        )
-        print(f"Rebuilt {bumps.rebuilding.url}")
-        return follow_up(bumps.rebuilding.number)
-    url = pull_request.submit(
-        directory,
-        repo,
-        token,
-        branch=bumps.branch,
-        base=bumps.base,
-        paths=applied.names,
-        title=title,
-        message=message,
-        pr_title=TEST_TITLE if plan.dev else None,
-        draft=plan.dev,
-        body=body,
-    )
-    print(f"Opened {url}")
-    return follow_up(int(url.rsplit("/", 1)[1]))
+        print(f"Opened {url}")
+        return follow_up(int(url.rsplit("/", 1)[1]))
+    finally:
+        if moved and pull_request.git(directory, "branch", "--show-current") == bumps.base:
+            pull_request.git(directory, "reset", "--hard", "--quiet", tip)
 
 
 def _plan(

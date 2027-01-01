@@ -50,7 +50,7 @@ def test_opens_the_pr_from_the_lock_commit(
     upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     down = upstream / "down"
-    before, _ = move_on(down)
+    before, after = move_on(down)
     fakes = Fakes(monkeypatch)
     assert downstream.run(args(before)) == 0
     out = capsys.readouterr().out
@@ -66,6 +66,8 @@ def test_opens_the_pr_from_the_lock_commit(
     ) in body
     assert fakes.created[0]["base"] == "main"
     assert git(down, "branch", "--show-current") == "main"
+    # main goes back to where it was.
+    assert git(down, "rev-parse", "HEAD") == after
     assert not git(down, "status", "--porcelain")
 
 
@@ -225,3 +227,29 @@ def test_refuses_to_lock_a_lock_commit_that_has_a_lock_file_without_one_given(
     assert fakes.locked == []
     assert fakes.actions_locked == []
     assert fakes.created == []
+
+
+def test_refuses_to_lock_the_tip_without_a_lock_file_if_it_has_not_moved_on(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = git(upstream / "down", "rev-parse", "HEAD")
+    fakes = Fakes(monkeypatch)
+    assert downstream.run([*PR_ARGS, "--lock-commit", head]) == 1
+    assert capsys.readouterr().err == f"{head} has uv.lock, but no lock file for it was given, so it stops here\n"
+    assert fakes.locked == []
+    assert fakes.created == []
+    assert remote_branches(upstream) == ["refs/heads/main"]
+
+
+def test_puts_the_branch_back_if_the_bump_fails_after_moving_it(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    down = upstream / "down"
+    before, after = move_on(down)
+    fakes = Fakes(monkeypatch)
+    command = [*PR_ARGS, "--lock-commit", before]
+    assert downstream.run(command) == 1
+    assert "has uv.lock, but no lock file for it was given" in capsys.readouterr().err
+    assert fakes.created == []
+    assert git(down, "rev-parse", "HEAD") == after
+    assert not git(down, "status", "--porcelain")

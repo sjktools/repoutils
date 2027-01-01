@@ -18,6 +18,7 @@ from tests.downstream_support import (
     make_upstream,
     pull,
     remote_branches,
+    with_actions,
 )
 
 
@@ -197,3 +198,30 @@ def test_does_nothing_if_the_lock_commit_already_has_the_bump(
     assert capsys.readouterr().out.endswith("already pins pkg 0.4.0, so there's nothing to bump\n")
     assert fakes.created == []
     assert remote_branches(upstream) == ["refs/heads/main"]
+
+
+@pytest.mark.parametrize("removed", ["uv.lock", ".github/workflows/actions.lock"])
+def test_refuses_to_lock_a_lock_commit_that_has_a_lock_file_without_one_given(
+    upstream: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], removed: str
+) -> None:
+    down = with_actions(upstream / "down")
+    git(down, "push", "--quiet", "origin", "main")
+    before = git(down, "rev-parse", "HEAD")
+    # The tip has no such file, so the push job's own check passed.
+    git(down, "rm", "--quiet", removed)
+    git(down, "commit", "--quiet", "--message", "drop")
+    git(down, "push", "--quiet", "origin", "main")
+    fakes = Fakes(monkeypatch)
+    (upstream / "new.actions.lock").write_text(
+        (down / ".github/workflows/actions.lock").read_text() if removed == "uv.lock" else ""
+    )
+    command = [*PR_ARGS, "--lock-commit", before]
+    if removed == ".github/workflows/actions.lock":
+        command += ["--lock-file", "new.lock"]
+    else:
+        command += ["--actions-lock-file", "new.actions.lock"]
+    assert downstream.run(command) == 1
+    assert capsys.readouterr().err == (f"{before} has {removed}, but no lock file for it was given, so it stops here\n")
+    assert fakes.locked == []
+    assert fakes.actions_locked == []
+    assert fakes.created == []

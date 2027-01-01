@@ -143,6 +143,11 @@ def bump(
         plan = _plan(directory, package, version, upstream, commit, upstream_root)
         if plan is None:
             return 0
+        # The push job checked only the tip for these, and re-locking here would run
+        # the downstream's build backends alongside its token.
+        for given, name in ((lock_file, "uv.lock"), (actions_lock_file, ACTIONS_LOCK.as_posix())):
+            if given is None and (directory / name).is_file():
+                raise RuntimeError(f"{lock_commit} has {name}, but no lock file for it was given, so it stops here")
         new_lock = _new_lock(directory, package, version, lock_file)
         new_actions_lock = _new_actions_lock(directory, actions_lock_file) if plan.using else None
 
